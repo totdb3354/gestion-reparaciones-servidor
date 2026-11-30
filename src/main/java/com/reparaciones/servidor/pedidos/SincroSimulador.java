@@ -5,14 +5,20 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
 /** Plan puro (sin Spring ni base de datos) de la sincronizacion con la pestana «Registro actividad» del Simulador.
- *  Compara las lineas leidas del Sheet con las filas que el ERP ya tiene y dice que insertar, cerrar, marcar y corregir.
- *  Manda el Simulador: la columna L siempre gana. La identidad de una linea es pedido + SKU + su orden entre las lineas
- *  del mismo pedido y SKU en el Sheet (nunca el numero de fila del Sheet). */
+ *  Compara las lineas leidas del Sheet con las filas que el ERP ya tiene y dice que insertar, cerrar, marcar, corregir y a que
+ *  filas cerradas quitar el IMEI. Manda el Simulador: la columna L siempre gana y el ERP la refleja. La identidad de una linea
+ *  es pedido + SKU (sin distinguir mayusculas) + su orden entre las lineas del mismo pedido y SKU en el Sheet (nunca el numero
+ *  de fila del Sheet); antes, cada fila cerrada con IMEI se empareja con la linea que tiene ese mismo IMEI.
+ *  Una linea sin fecha cuenta como de hoy: entra como reciente, con FECHA = hoy y FECHA_COMPRA = null.
+ *  Solo se tocan las marcas del Simulador (nota que empieza por {@link #PREFIJO_NOTA}); una marca puesta a mano no se toca.
+ *  Sin cliente (nulo o en blanco) el plan va vacio. */
 public final class SincroSimulador {
 
     public static final String ORIGEN = "SIMULADOR";
@@ -28,7 +34,11 @@ public final class SincroSimulador {
     public record Nota(int idFila, String marca, String nota) {}
     /** Fila cerrada: imei nuevo de la L, o null = reabrir sin IMEI. */
     public record Correccion(int idFila, String imei) {}
-    public record Plan(List<FilaPedido> insertar, List<Cierre> cerrar, List<Nota> notas, List<Correccion> corregir) {}
+    /** {@code insertar}: filas nuevas; traen el IMEI si la L lo tiene (se cierran al insertarlas) y {@code marca}/{@code marcaNota}
+     *  si la L tiene texto (se marcan al insertarlas). {@code quitarImei}: ids de filas cerradas con IMEI cuya linea ya no esta en
+     *  el Sheet; el ERP les quita el IMEI y siguen cerradas. */
+    public record Plan(List<FilaPedido> insertar, List<Cierre> cerrar, List<Nota> notas, List<Correccion> corregir,
+                       List<Integer> quitarImei) {}
 
     public static boolean esMovil(String sku) {
         return sku != null && sku.strip().matches("(?i)^i(\\d|air).*");
@@ -53,16 +63,19 @@ public final class SincroSimulador {
         List<Cierre> cerrar = new ArrayList<>();
         List<Nota> notas = new ArrayList<>();
         List<Correccion> corregir = new ArrayList<>();
+        List<Integer> quitarImei = new ArrayList<>();
+        // Sin cliente no se sabe que lineas son nuestras: no se toca nada (tampoco se cierran pedidos).
+        if (cliente == null || cliente.isBlank()) return new Plan(insertar, cerrar, notas, corregir, quitarImei);
 
         // 1. Lineas del cliente, de movil y con pedido, agrupadas por pedido y SKU en el orden del Sheet.
         Map<String, Map<String, List<Linea>>> porPedido = new LinkedHashMap<>();
-        String cli = cliente == null ? "" : cliente.strip();
+        String cli = cliente.strip();
         for (Linea l : lineas) {
             if (l.cliente() == null || !l.cliente().strip().equalsIgnoreCase(cli)) continue;
             if (!esMovil(l.sku())) continue;
             if (l.orderId() == null || l.orderId().isBlank()) continue;
             porPedido.computeIfAbsent(l.orderId().strip(), k -> new LinkedHashMap<>())
-                    .computeIfAbsent(l.sku().strip(), k -> new ArrayList<>()).add(l);
+                    .computeIfAbsent(claveSku(l.sku()), k -> new ArrayList<>()).add(l);
         }
 
         Map<String, List<FilaPedido>> erpPorPedido = new LinkedHashMap<>();
@@ -90,50 +103,71 @@ public final class SincroSimulador {
                 continue;
             }
 
-            // 3. Pedido que ya existe: parejas por SKU y orden.
+            // 3. Pedido que ya existe. Las lineas anadidas entran detras de la mayor POSICION del pedido entero.
             int maxPos = erp.stream().map(FilaPedido::posicion).filter(p -> p != null).mapToInt(Integer::intValue).max().orElse(0);
+            // Las cerradas sin IMEI no se emparejan: solo vienen de una linea que ya desaparecio.
             Map<String, List<FilaPedido>> erpPorSku = new LinkedHashMap<>();
             for (FilaPedido f : erp) {
-                erpPorSku.computeIfAbsent(f.sku() == null ? "" : f.sku().strip(), k -> new ArrayList<>()).add(f);
+                if (!f.viva() && f.imei() == null) continue;
+                erpPorSku.computeIfAbsent(claveSku(f.sku()), k -> new ArrayList<>()).add(f);
             }
             for (List<FilaPedido> g : erpPorSku.values()) {
                 g.sort(Comparator.comparing(FilaPedido::posicion, Comparator.nullsLast(Comparator.naturalOrder())));
             }
-            for (var s : porSku.entrySet()) {
-                List<Linea> sheet = s.getValue();
-                List<FilaPedido> filas = erpPorSku.getOrDefault(s.getKey(), List.of());
+            Set<String> skus = new LinkedHashSet<>(porSku.keySet());
+            skus.addAll(erpPorSku.keySet());
+            for (String sku : skus) {
+                List<Linea> sheet = new ArrayList<>(porSku.getOrDefault(sku, List.of()));
+                List<FilaPedido> filas = new ArrayList<>(erpPorSku.getOrDefault(sku, List.of()));
+                // A. Cada cerrada con IMEI se queda con la linea que tiene ese mismo IMEI: nada que hacer.
+                for (var it = filas.iterator(); it.hasNext(); ) {
+                    FilaPedido f = it.next();
+                    if (f.viva()) continue;
+                    for (int i = 0; i < sheet.size(); i++) {
+                        if (texto(sheet.get(i)).equals(f.imei())) {
+                            sheet.remove(i);
+                            it.remove();
+                            break;
+                        }
+                    }
+                }
+                // B. El resto, por orden: filas del ERP por POSICION y lineas en el orden del Sheet.
                 int n = Math.min(sheet.size(), filas.size());
                 for (int i = 0; i < n; i++) emparejar(sheet.get(i), filas.get(i), cerrar, notas, corregir);
+                // C. Filas sin pareja (la viva se cierra sin IMEI, a la cerrada se le quita) y lineas sobrantes (entran detras).
+                for (int i = n; i < filas.size(); i++) sinLinea(filas.get(i), cerrar, quitarImei);
                 for (int i = n; i < sheet.size(); i++) insertar.add(nueva(sheet.get(i), pedido, ++maxPos, hoy));
-            }
-            // Filas vivas del ERP que se quedan sin pareja.
-            for (var s : erpPorSku.entrySet()) {
-                int enSheet = porSku.getOrDefault(s.getKey(), List.of()).size();
-                List<FilaPedido> filas = s.getValue();
-                for (int i = enSheet; i < filas.size(); i++) {
-                    if (filas.get(i).viva()) cerrar.add(new Cierre(filas.get(i).id(), null));
-                }
             }
         }
 
-        // 4. Filas vivas de pedidos que ya no salen en las lineas.
+        // 4. Pedidos que ya no salen en las lineas: cada fila es una fila sin pareja.
         for (var e : erpPorPedido.entrySet()) {
             if (porPedido.containsKey(e.getKey())) continue;
-            for (FilaPedido f : e.getValue()) if (f.viva()) cerrar.add(new Cierre(f.id(), null));
+            for (FilaPedido f : e.getValue()) sinLinea(f, cerrar, quitarImei);
         }
-        return new Plan(insertar, cerrar, notas, corregir);
+        return new Plan(insertar, cerrar, notas, corregir, quitarImei);
+    }
+
+    /** Fila del ERP cuya linea ya no esta en el Sheet. Una cerrada sin IMEI ya esta como debe. */
+    private static void sinLinea(FilaPedido f, List<Cierre> cerrar, List<Integer> quitarImei) {
+        if (f.viva()) cerrar.add(new Cierre(f.id(), null));
+        else if (f.imei() != null) quitarImei.add(f.id());
     }
 
     private static void emparejar(Linea l, FilaPedido f, List<Cierre> cerrar, List<Nota> notas, List<Correccion> corregir) {
         String t = texto(l);
         if (f.viva()) {
+            boolean marcaDelSimulador = f.marcaNota() != null && f.marcaNota().startsWith(PREFIJO_NOTA);
+            // Una marca puesta a mano no la toca el Simulador: ni la quita ni la cambia.
+            boolean marcaAjena = f.marca() != null && !marcaDelSimulador;
             if (esImei(t)) {
                 cerrar.add(new Cierre(f.id(), t));
+                // Al cerrar con el IMEI se quita la marca que puso el Simulador.
+                if (marcaDelSimulador) notas.add(new Nota(f.id(), null, null));
             } else if (t.isEmpty()) {
-                // Solo se quitan las marcas puestas por el Simulador.
-                if (f.marcaNota() != null && f.marcaNota().startsWith(PREFIJO_NOTA)) notas.add(new Nota(f.id(), null, null));
-            } else {
-                String marca = esCancelacion(t) ? "CANCELADO" : "EN_REVISION";
+                if (marcaDelSimulador) notas.add(new Nota(f.id(), null, null));
+            } else if (!marcaAjena) {
+                String marca = marcaDe(t);
                 String nota = PREFIJO_NOTA + t;
                 if (!(marca.equals(f.marca()) && nota.equals(f.marcaNota()))) notas.add(new Nota(f.id(), marca, nota));
             }
@@ -147,13 +181,25 @@ public final class SincroSimulador {
         }
     }
 
+    /** Clave del SKU para agrupar y emparejar: sin espacios alrededor y sin distinguir mayusculas. */
+    private static String claveSku(String sku) {
+        return sku == null ? "" : sku.strip().toUpperCase(Locale.ROOT);
+    }
+
+    private static String marcaDe(String texto) {
+        return esCancelacion(texto) ? "CANCELADO" : "EN_REVISION";
+    }
+
     private static String texto(Linea l) {
         return l.imeiOTexto() == null ? "" : l.imeiOTexto().strip();
     }
 
+    /** Fila nueva con el SKU tal como viene. Con IMEI en la L lo trae puesto; con texto, trae la marca del Simulador. */
     private static FilaPedido nueva(Linea l, String pedido, int pos, LocalDate hoy) {
         String t = texto(l);
+        boolean conTexto = !t.isEmpty() && !esImei(t);
         return new FilaPedido(0, l.fecha() != null ? l.fecha() : hoy, l.cliente(), l.sku().strip(), esImei(t) ? t : null, pedido,
-                l.fecha(), ORIGEN, Canal.SIMULADOR, pos, null, null, null, null);
+                l.fecha(), ORIGEN, Canal.SIMULADOR, pos, null, null, null, null, null, null, null, null, null,
+                conTexto ? marcaDe(t) : null, conTexto ? PREFIJO_NOTA + t : null, null, null);
     }
 }
