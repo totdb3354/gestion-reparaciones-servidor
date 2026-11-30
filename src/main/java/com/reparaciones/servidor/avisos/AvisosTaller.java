@@ -1,0 +1,116 @@
+package com.reparaciones.servidor.avisos;
+
+import jakarta.annotation.PreDestroy;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+import java.io.IOException;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
+
+/** Avisos en directo del taller (spec 2026-11-30): los canales SSE abiertos (uno por pestaña) y el aviso
+ *  «taller-cambiado», sin datos, agrupado en ventanas de {@value #VENTANA_MS} ms. Los envíos van en un hilo propio,
+ *  nunca en el de la petición que escribió: un cliente lento no retrasa ninguna respuesta. */
+@Service
+public class AvisosTaller {
+
+    private static final Logger log = LoggerFactory.getLogger(AvisosTaller.class);
+
+    public static final String EVENTO = "taller-cambiado";
+    /** El servidor cierra cada canal a los 10 min; la web reconecta con su token vigente (un usuario desactivado o con la
+     *  sesión caducada se queda fuera ahí). */
+    static final long VIDA_MS = 600_000;
+    /** Comentario SSE para que ni nginx ni la red corten un canal en silencio. */
+    static final long LATIDO_MS = 25_000;
+    static final long VENTANA_MS = 500;
+
+    private final Set<SseEmitter> emisores = ConcurrentHashMap.newKeySet();
+    private final AtomicBoolean pendiente = new AtomicBoolean();
+    private final ScheduledExecutorService planificador;
+    private final boolean activo;
+
+    @Autowired
+    public AvisosTaller(@Value("${avisos.en-directo.activo:true}") boolean activo) {
+        this(activo, Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "avisos-taller");
+            t.setDaemon(true);
+            return t;
+        }));
+        if (activo) planificador.scheduleAtFixedRate(this::latir, LATIDO_MS, LATIDO_MS, TimeUnit.MILLISECONDS);
+    }
+
+    /** Para tests: no programa el latido. */
+    AvisosTaller(boolean activo, ScheduledExecutorService planificador) {
+        this.activo = activo;
+        this.planificador = planificador;
+    }
+
+    public boolean activo() {
+        return activo;
+    }
+
+    public int conectados() {
+        return emisores.size();
+    }
+
+    /** Un canal nuevo, ya registrado; sale del registro al completarse, caducar o fallar. */
+    public SseEmitter abrir() {
+        SseEmitter e = crearEmisor();
+        emisores.add(e);
+        e.onCompletion(() -> emisores.remove(e));
+        e.onTimeout(() -> {
+            emisores.remove(e);
+            e.complete();
+        });
+        e.onError(t -> emisores.remove(e));
+        return e;
+    }
+
+    protected SseEmitter crearEmisor() {
+        return new SseEmitter(VIDA_MS);
+    }
+
+    /** Algo del taller ha cambiado. Desde cualquier hilo, sin bloquear: lo que llegue en {@value #VENTANA_MS} ms sale en un
+     *  único aviso. */
+    public void avisarCambio() {
+        if (!activo) return;
+        if (pendiente.compareAndSet(false, true)) planificador.schedule(this::emitir, VENTANA_MS, TimeUnit.MILLISECONDS);
+    }
+
+    void emitir() {
+        pendiente.set(false);
+        enviarATodos(() -> SseEmitter.event().name(EVENTO).data(""));
+    }
+
+    void latir() {
+        enviarATodos(() -> SseEmitter.event().comment("ping"));
+    }
+
+    private void enviarATodos(Supplier<SseEmitter.SseEventBuilder> evento) {
+        for (SseEmitter e : emisores) {
+            try {
+                e.send(evento.get());
+            } catch (IOException | IllegalStateException ex) {
+                // El cliente se fue (pestaña cerrada, red caída) o el emisor ya estaba completado.
+                emisores.remove(e);
+                log.debug("Canal de avisos cerrado al enviar: {}", ex.toString());
+            }
+        }
+    }
+
+    @PreDestroy
+    void parar() {
+        planificador.shutdownNow();
+        emisores.forEach(SseEmitter::complete);
+        emisores.clear();
+    }
+}
