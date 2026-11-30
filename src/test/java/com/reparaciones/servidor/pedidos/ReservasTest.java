@@ -411,4 +411,47 @@ class ReservasTest {
         verify(dao, never()).reservar(anyInt(), anyString(), anyString(), any());
         verify(dao).apuntarSinStock(2, AHORA);
     }
+    // ---------------------------------------------------------------- Simulador: sin bot y apagado
+
+    private static FilaPedido simuladorReservada(int id, String reservado) {
+        return new FilaPedido(id, HOY, "Simulador", SKU, null, "S-" + id, HOY, SincroSimulador.ORIGEN, Canal.SIMULADOR, 1, null,
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                reservado, reservado == null ? null : AHORA.minusHours(1), null);
+    }
+
+    @Test void conAlBotUnaReservaDelSimuladorEnPedidosRealizadosSeSuelta() {
+        // las reservas del Simulador nunca van al bot: «de pedido» es que se vendio por otro lado
+        when(dao.reservadosAlBot()).thenReturn(true);
+        filas(simuladorReservada(1, IMEI_1), reservada(2, IMEI_2));
+        reservados(movil(IMEI_1, "Pedidos realizados", EstadoMovil.DE_PEDIDO), movil(IMEI_2, "Pedidos realizados", EstadoMovil.DE_PEDIDO));
+        stock();
+        reservas.pasada(AHORA);
+        verify(dao).soltarReserva(1, IMEI_1, Reservas.EN_PEDIDOS_REALIZADOS, AHORA);
+        verify(dao, never()).soltarReserva(eq(2), any(), any(), any());
+    }
+
+    @Test void motivoParaSoltarDeUnaDelSimuladorIgnoraAlBot() {
+        MovilNsys dePedido = movil(IMEI_1, "Pedidos realizados", EstadoMovil.DE_PEDIDO);
+        Function<MovilNsys, LoQueVale.Valor> vale = m -> new LoQueVale.Valor(m.color(), m.grade(), m.sku(), null, null, null, false);
+        assertEquals(Reservas.EN_PEDIDOS_REALIZADOS, Reservas.motivoParaSoltar(simuladorReservada(1, IMEI_1), dePedido, vale, false, true));
+        assertNull(Reservas.motivoParaSoltar(reservada(2, IMEI_1), dePedido, vale, false, true));
+    }
+
+    @Test void conElSimuladorApagadoSusReservasSeSueltanYSusFilasNoEsperan() {
+        Reservas apagado = new Reservas(dao, nsys, taller, false);
+        filas(simuladorReservada(1, IMEI_1), reservada(2, IMEI_2), simuladorReservada(3, null), esperando(4));
+        reservados(enStock(IMEI_1), enStock(IMEI_2));
+        stock(enStock(IMEI_1), enStock(IMEI_3));
+        apagado.pasada(AHORA);
+        verify(dao).soltarReserva(1, IMEI_1, Reservas.SIMULADOR_APAGADO, AHORA);
+        verify(dao, never()).soltarReserva(eq(2), any(), any(), any());
+        verify(dao, never()).reservar(eq(1), anyString(), anyString(), any());
+        verify(dao, never()).reservar(eq(3), anyString(), anyString(), any());
+        // el que suelta el Simulador queda libre para las demas
+        verify(dao).reservar(eq(4), anyString(), anyString(), eq(AHORA));
+    }
+
+    @Test void simuladorApagadoNoEsUnaSalida() {
+        assertFalse(FilasDAO.SQL_RESERVAS_QUE_SALIERON.contains(Reservas.SIMULADOR_APAGADO));
+    }
 }

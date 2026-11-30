@@ -18,7 +18,9 @@ import java.util.Set;
  *  de fila del Sheet); antes, cada fila cerrada con IMEI se empareja con la linea que tiene ese mismo IMEI.
  *  Una linea sin fecha cuenta como de hoy: entra como reciente, con FECHA = hoy y FECHA_COMPRA = null.
  *  Solo se tocan las marcas del Simulador (nota que empieza por {@link #PREFIJO_NOTA}); una marca puesta a mano no se toca.
- *  Sin cliente (nulo o en blanco) el plan va vacio. */
+ *  Sin cliente (nulo o en blanco) el plan va vacio. Solo se leen las ultimas filas del Sheet: un pedido con una linea en la
+ *  primera fila leida esta cortado y no se toca, y uno que ya no sale solo se da por desaparecido si es posterior a lo mas
+ *  antiguo leido. */
 public final class SincroSimulador {
 
     public static final String ORIGEN = "SIMULADOR";
@@ -56,9 +58,20 @@ public final class SincroSimulador {
         return Set.of("cancelar", "cancelado", "cancelada", "no").contains(t);
     }
 
-    /** @param existentes todas las filas SIMULADOR (vivas y cerradas) de los pedidos que salen en {@code lineas}
-     *                    mas las vivas de cualquier pedido. */
+    /** Como si se hubiera leido la hoja entera: ningun pedido cortado y cualquier pedido ausente se da por desaparecido. */
     public static Plan de(List<Linea> lineas, List<FilaPedido> existentes, String cliente, LocalDate hoy, int diasEntrada) {
+        return de(lineas, existentes, cliente, hoy, diasEntrada, 0, LocalDate.MIN);
+    }
+
+    /** @param existentes      todas las filas SIMULADOR (vivas y cerradas) de los pedidos que salen en {@code lineas}
+     *                         mas las vivas de cualquier pedido.
+     *  @param primeraFila     la primera fila (la mas antigua) de lo leido; 0 = se leyo la hoja entera. El pedido que tiene una
+     *                         linea en ella esta cortado (sus otras lineas pueden quedar por encima, sin leer): no se toca nada suyo.
+     *  @param fechaMasAntigua la fecha mas antigua de lo leido ({@link LocalDate#MIN} con la hoja entera; null si no se leyo
+     *                         ninguna). Un pedido que ya no sale solo se da por desaparecido si su FECHA es posterior: si no,
+     *                         puede haber salido de la ventana por arriba y se deja como esta. */
+    public static Plan de(List<Linea> lineas, List<FilaPedido> existentes, String cliente, LocalDate hoy, int diasEntrada,
+                          int primeraFila, LocalDate fechaMasAntigua) {
         List<FilaPedido> insertar = new ArrayList<>();
         List<Cierre> cerrar = new ArrayList<>();
         List<Nota> notas = new ArrayList<>();
@@ -78,6 +91,12 @@ public final class SincroSimulador {
                     .computeIfAbsent(claveSku(l.sku()), k -> new ArrayList<>()).add(l);
         }
 
+        // Pedidos cortados por la ventana: los de la primera fila leida (de cualquier cliente o SKU, que el pedido es el mismo).
+        Set<String> cortados = new LinkedHashSet<>();
+        if (primeraFila > 0)
+            for (Linea l : lineas)
+                if (l.fila() == primeraFila && l.orderId() != null && !l.orderId().isBlank()) cortados.add(l.orderId().strip());
+
         Map<String, List<FilaPedido>> erpPorPedido = new LinkedHashMap<>();
         for (FilaPedido f : existentes) {
             if (f.pedido() != null) erpPorPedido.computeIfAbsent(f.pedido().strip(), k -> new ArrayList<>()).add(f);
@@ -85,6 +104,7 @@ public final class SincroSimulador {
 
         for (var entrada : porPedido.entrySet()) {
             String pedido = entrada.getKey();
+            if (cortados.contains(pedido)) continue;
             Map<String, List<Linea>> porSku = entrada.getValue();
             List<FilaPedido> erp = erpPorPedido.get(pedido);
 
@@ -131,21 +151,53 @@ public final class SincroSimulador {
                         }
                     }
                 }
-                // B. El resto, por orden: filas del ERP por POSICION y lineas en el orden del Sheet.
-                int n = Math.min(sheet.size(), filas.size());
-                for (int i = 0; i < n; i++) emparejar(sheet.get(i), filas.get(i), cerrar, notas, corregir);
+                // B. El resto, por orden (filas del ERP por POSICION y lineas en el orden del Sheet): primero las lineas con IMEI
+                // con las cerradas y las vacias o con texto con las vivas; despues, lo que sobre de cada lado entre si. Asi, borrar
+                // una linea no reabre una cerrada a la vez que cierra una viva.
+                List<Linea> conImei = new ArrayList<>();
+                List<Linea> sinImei = new ArrayList<>();
+                for (Linea l : sheet) (esImei(texto(l)) ? conImei : sinImei).add(l);
+                List<FilaPedido> cerradas = new ArrayList<>();
+                List<FilaPedido> vivas = new ArrayList<>();
+                for (FilaPedido f : filas) (f.viva() ? vivas : cerradas).add(f);
+                emparejarEnOrden(conImei, cerradas, cerrar, notas, corregir);
+                emparejarEnOrden(sinImei, vivas, cerrar, notas, corregir);
+                emparejarEnOrden(conImei, vivas, cerrar, notas, corregir);
+                emparejarEnOrden(sinImei, cerradas, cerrar, notas, corregir);
                 // C. Filas sin pareja (la viva se cierra sin IMEI, a la cerrada se le quita) y lineas sobrantes (entran detras).
-                for (int i = n; i < filas.size(); i++) sinLinea(filas.get(i), cerrar, quitarImei);
-                for (int i = n; i < sheet.size(); i++) insertar.add(nueva(sheet.get(i), pedido, ++maxPos, hoy));
+                List<FilaPedido> sobrantes = new ArrayList<>(vivas);
+                sobrantes.addAll(cerradas);
+                sobrantes.sort(Comparator.comparing(FilaPedido::posicion, Comparator.nullsLast(Comparator.naturalOrder())));
+                for (FilaPedido f : sobrantes) sinLinea(f, cerrar, quitarImei);
+                List<Linea> nuevas = new ArrayList<>(conImei);
+                nuevas.addAll(sinImei);
+                nuevas.sort(Comparator.comparingInt(Linea::fila));
+                for (Linea l : nuevas) insertar.add(nueva(l, pedido, ++maxPos, hoy));
             }
         }
 
-        // 4. Pedidos que ya no salen en las lineas: cada fila es una fila sin pareja.
+        // 4. Pedidos que ya no salen en las lineas: cada fila es una fila sin pareja, pero solo si deberia estar dentro de lo leido
+        // (su FECHA es posterior a la mas antigua leida). Un pedido cortado tampoco se toca aqui.
         for (var e : erpPorPedido.entrySet()) {
-            if (porPedido.containsKey(e.getKey())) continue;
-            for (FilaPedido f : e.getValue()) sinLinea(f, cerrar, quitarImei);
+            if (porPedido.containsKey(e.getKey()) || cortados.contains(e.getKey())) continue;
+            for (FilaPedido f : e.getValue())
+                if (dentroDeLaVentana(f, fechaMasAntigua)) sinLinea(f, cerrar, quitarImei);
         }
         return new Plan(insertar, cerrar, notas, corregir, quitarImei);
+    }
+
+    /** Si la fila deberia salir en lo leido: con la hoja entera ({@link LocalDate#MIN}) siempre; sin ninguna fecha leida (null),
+     *  nunca; si no, solo con FECHA posterior a la mas antigua leida (la del mismo dia puede estar justo por encima). */
+    private static boolean dentroDeLaVentana(FilaPedido f, LocalDate fechaMasAntigua) {
+        if (fechaMasAntigua == null) return false;
+        if (fechaMasAntigua.equals(LocalDate.MIN)) return true;
+        return f.fecha() != null && f.fecha().isAfter(fechaMasAntigua);
+    }
+
+    /** Empareja por orden la primera linea con la primera fila, y asi; las emparejadas salen de las dos listas. */
+    private static void emparejarEnOrden(List<Linea> sheet, List<FilaPedido> filas, List<Cierre> cerrar, List<Nota> notas,
+                                         List<Correccion> corregir) {
+        while (!sheet.isEmpty() && !filas.isEmpty()) emparejar(sheet.remove(0), filas.remove(0), cerrar, notas, corregir);
     }
 
     /** Fila del ERP cuya linea ya no esta en el Sheet. Una cerrada sin IMEI ya esta como debe. */

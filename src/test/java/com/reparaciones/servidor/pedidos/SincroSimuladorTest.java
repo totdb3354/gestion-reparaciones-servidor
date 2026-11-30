@@ -159,4 +159,80 @@ class SincroSimuladorTest {
         assertFalse(SincroSimulador.esImei("35938853083255"));
         assertFalse(SincroSimulador.esImei("Ofrecer A-"));
     }
+    // ---------------------------------------------------------------- ventana de lectura (solo las ultimas filas)
+
+    static FilaPedido vivaDel(int id, String oid, LocalDate fecha) {
+        return new FilaPedido(id, fecha, "Cli", "i15256AzulA", null, oid, fecha, SincroSimulador.ORIGEN, Canal.SIMULADOR, 1, null, null, null, null);
+    }
+
+    static FilaPedido cerradaDel(int id, String oid, LocalDate fecha, String imei) {
+        return new FilaPedido(id, fecha, "Cli", "i15256AzulA", imei, oid, fecha, SincroSimulador.ORIGEN, Canal.SIMULADOR, 1,
+                fecha.atStartOfDay(), null, null, null);
+    }
+
+    static boolean vacio(SincroSimulador.Plan p) {
+        return p.insertar().isEmpty() && p.cerrar().isEmpty() && p.notas().isEmpty() && p.corregir().isEmpty() && p.quitarImei().isEmpty();
+    }
+
+    @Test void unPedidoCortadoPorLaVentanaNoProduceNada() {
+        // la primera fila leida (100) es de 6572: sus otras lineas pueden estar por encima, fuera de lo leido
+        var lineas = List.of(linea(100, "6572", "GLS24", ""), linea(101, "6572", "i15256AzulA", "rev"));
+        var erp = List.of(viva(1, "6572", "i15256AzulA", 1), viva(2, "6572", "i15256AzulA", 2),
+                cerrada(3, "6572", "i15256AzulA", 3, "356001112223331"));
+        assertTrue(vacio(SincroSimulador.de(lineas, erp, "Cli", HOY, 14, 100, HOY.minusDays(3))));
+        // un pedido nuevo cortado tampoco entra; el de debajo si
+        var p = SincroSimulador.de(List.of(linea(100, "6580", "i15256AzulA", ""), linea(101, "6581", "i15256AzulA", "")),
+                List.of(), "Cli", HOY, 14, 100, HOY.minusDays(3));
+        assertEquals(List.of("6581"), p.insertar().stream().map(FilaPedido::pedido).toList());
+    }
+
+    @Test void unPedidoQueYaNoSaleSoloSeTocaSiEsMasNuevoQueLoMasAntiguoLeido() {
+        LocalDate masAntigua = HOY.minusDays(5);
+        var lineas = List.of(linea(200, "6000", "i15256AzulA", ""), linea(201, "6572", "i15256AzulA", ""));
+        var erp = List.of(viva(1, "6572", "i15256AzulA", 1),
+                vivaDel(5, "6500", HOY.minusDays(10)),                         // fuera de la ventana: no se toca
+                vivaDel(6, "6501", masAntigua),                                // el mismo dia que lo mas antiguo: puede estar fuera
+                vivaDel(7, "6502", HOY.minusDays(2)),                          // deberia estar dentro: se cierra
+                cerradaDel(8, "6503", HOY.minusDays(10), "356001112223331"),   // fuera: conserva su IMEI
+                cerradaDel(9, "6504", HOY.minusDays(1), "356001112223349"));   // dentro: se le quita
+        var p = SincroSimulador.de(lineas, erp, "Cli", HOY, 14, 200, masAntigua);
+        assertEquals(List.of(new SincroSimulador.Cierre(7, null)), p.cerrar());
+        assertEquals(List.of(9), p.quitarImei());
+        // sin ninguna fecha leida no se sabe que entra en la ventana: no se toca ningun pedido ausente
+        var sinFecha = SincroSimulador.de(lineas, erp, "Cli", HOY, 14, 200, null);
+        assertTrue(sinFecha.cerrar().isEmpty() && sinFecha.quitarImei().isEmpty());
+    }
+
+    @Test void conLaHojaEnteraSeCierraTodoLoQueFalta() {
+        var p = SincroSimulador.de(List.of(), List.of(vivaDel(5, "6500", HOY.minusDays(100))), "Cli", HOY, 14, 0, LocalDate.MIN);
+        assertEquals(List.of(new SincroSimulador.Cierre(5, null)), p.cerrar());
+    }
+
+    // ---------------------------------------------------------------- emparejar: IMEI con cerradas, vacias con vivas
+
+    @Test void borrarUnaLineaCerradaNoReabreLaCerradaNiCierraLaViva() {
+        // pos1 cerrada con un IMEI cuya linea se borro; queda la linea vacia de la viva pos2
+        var p = SincroSimulador.de(List.of(linea(10, "6572", "i15256AzulA", "")),
+                List.of(cerrada(1, "6572", "i15256AzulA", 1, "356001112223331"), viva(2, "6572", "i15256AzulA", 2)), "Cli", HOY, 14);
+        assertTrue(p.cerrar().isEmpty(), p.toString());
+        assertTrue(p.corregir().isEmpty(), p.toString());
+        assertEquals(List.of(1), p.quitarImei());
+    }
+
+    @Test void unImeiCambiadoVaALaCerradaAunqueHayaUnaVivaAntes() {
+        // pos1 viva borrada en el Sheet; en la linea de la cerrada pos2 cambian el IMEI
+        var p = SincroSimulador.de(List.of(linea(10, "6572", "i15256AzulA", "356001112223398")),
+                List.of(viva(1, "6572", "i15256AzulA", 1), cerrada(2, "6572", "i15256AzulA", 2, "356001112223380")), "Cli", HOY, 14);
+        assertEquals(List.of(new SincroSimulador.Correccion(2, "356001112223398")), p.corregir());
+        assertEquals(List.of(new SincroSimulador.Cierre(1, null)), p.cerrar());
+        assertTrue(p.quitarImei().isEmpty());
+    }
+
+    @Test void sobranLineasConImeiYVivas() {
+        // dos lineas con IMEI nuevos, una cerrada (IMEI distinto) y una viva: una corrige la cerrada y la otra cierra la viva
+        var p = SincroSimulador.de(List.of(linea(10, "6572", "i15256AzulA", "356001112223398"), linea(11, "6572", "i15256AzulA", "356001112223399")),
+                List.of(viva(1, "6572", "i15256AzulA", 1), cerrada(2, "6572", "i15256AzulA", 2, "356001112223380")), "Cli", HOY, 14);
+        assertEquals(List.of(new SincroSimulador.Correccion(2, "356001112223398")), p.corregir());
+        assertEquals(List.of(new SincroSimulador.Cierre(1, "356001112223399")), p.cerrar());
+    }
 }

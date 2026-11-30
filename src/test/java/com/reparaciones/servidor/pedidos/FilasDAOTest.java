@@ -695,13 +695,16 @@ class FilasDAOTest {
         verify(jdbc, never()).update(startsWith("INSERT INTO Pedido_fila_cambio"), any(Object[].class));
     }
 
-    @Test void imeiEnOtraFilaSimuladorExcluyeLaPropia() {
+    @Test void imeiEnOtraFilaSimuladorExcluyeLaPropiaYSoloMiraAbiertasYCerradasRecientes() {
         when(jdbc.queryForObject(anyString(), eq(Integer.class), any(Object[].class))).thenReturn(1);
-        assertTrue(dao.imeiEnOtraFilaSimulador("356001112223331", 7));
-        verify(jdbc).queryForObject(eq("SELECT COUNT(*) FROM Pedido_fila WHERE ORIGEN = 'SIMULADOR' AND IMEI = ? AND ID_FILA <> ?"),
-                eq(Integer.class), eq("356001112223331"), eq(7));
+        LocalDate desde = LocalDate.of(2026, 9, 11);
+        assertTrue(dao.imeiEnOtraFilaSimulador("356001112223331", 7, desde));
+        // un movil devuelto y vendido otra vez meses despues no es un repetido
+        verify(jdbc).queryForObject(eq("SELECT COUNT(*) FROM Pedido_fila WHERE ORIGEN = 'SIMULADOR' AND IMEI = ? AND ID_FILA <> ?"
+                + " AND (CERRADA_EN IS NULL OR FECHA >= ?)"),
+                eq(Integer.class), eq("356001112223331"), eq(7), eq(java.sql.Date.valueOf(desde)));
         when(jdbc.queryForObject(anyString(), eq(Integer.class), any(Object[].class))).thenReturn(0);
-        assertFalse(dao.imeiEnOtraFilaSimulador("356001112223331", 0));
+        assertFalse(dao.imeiEnOtraFilaSimulador("356001112223331", 0, desde));
     }
 
     @Test void contarCambiosDeHistoricoCuentaLosApuntesDeFilasHistorico() {

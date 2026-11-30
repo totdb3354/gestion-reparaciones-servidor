@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -232,5 +233,9 @@ class BotDAOTest {
         when(jdbc.query(eq(BotDAO.SQL_ULTIMA_SALIDA), any(RowMapper.class), eq(imei))).thenReturn(List.of(apunte));
         when(jdbc.query(eq(BotDAO.SQL_ULTIMA_CANCELACION), any(RowMapper.class), eq(imei))).thenReturn(List.of());
         assertEquals(Optional.of(new ReglaDevoluciones.Salida(11, apunte.fecha(), "Ana", "RESERVA")), dao.ultimaSalida(imei));
+    }
+    @Test void soltarPorSimuladorApagadoNoEsUnaSalida() {
+        assertFalse(BotDAO.ES_SALIDA.contains(com.reparaciones.servidor.pedidos.Reservas.SIMULADOR_APAGADO));
+        assertFalse(BotDAO.SQL_ULTIMA_SALIDA.contains(com.reparaciones.servidor.pedidos.Reservas.SIMULADOR_APAGADO));
     }
 }

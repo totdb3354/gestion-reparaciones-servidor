@@ -81,7 +81,8 @@ public class FilasDAO {
     static final String SQL_QUITAR_NOTA_SIMULADOR = "UPDATE Pedido_fila SET MARCA = NULL, MARCA_NOTA = NULL, MARCA_EN = NULL, MARCA_USU = NULL"
             + " WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' AND MARCA IS NOT NULL AND MARCA_NOTA LIKE 'Simulador: %'";
     static final String SQL_MARCA_DE_SIMULADOR = "SELECT MARCA FROM Pedido_fila WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' FOR UPDATE";
-    static final String SQL_IMEI_EN_OTRA_SIMULADOR = "SELECT COUNT(*) FROM Pedido_fila WHERE ORIGEN = 'SIMULADOR' AND IMEI = ? AND ID_FILA <> ?";
+    static final String SQL_IMEI_EN_OTRA_SIMULADOR = "SELECT COUNT(*) FROM Pedido_fila WHERE ORIGEN = 'SIMULADOR' AND IMEI = ? AND ID_FILA <> ?"
+            + " AND (CERRADA_EN IS NULL OR FECHA >= ?)";
     /** Escapa con la barra invertida: en MariaDB el literal '\\' es una sola barra. El numero de pedido de una fila de Amazon sin
      *  asociar no se busca (la web no lo enseña); el del historico (sin canal), el de las webs y el de las de Amazon asociadas, si.
      *  El IMEI se busca puesto y reservado (0.9.48.5: la fila que aparta un movil sale al buscar su IMEI). */
@@ -403,9 +404,11 @@ public class FilasDAO {
             jdbc.update(SQL_CAMBIO_DETALLE, idFila, null, t, CambioImei.MARCA, nota == null ? marca : marca + SEP_DETALLE + nota);
     }
 
-    /** Si otra fila del Simulador (abierta o cerrada) tiene ya ese IMEI; {@code idFila} se excluye (0 = fila aun sin insertar). */
-    public boolean imeiEnOtraFilaSimulador(String imei, int idFila) {
-        Integer n = jdbc.queryForObject(SQL_IMEI_EN_OTRA_SIMULADOR, Integer.class, AnchosNsys.corta(imei, AnchosPedidos.IMEI), idFila);
+    /** Si otra fila del Simulador abierta, o cerrada con FECHA desde {@code desde}, tiene ya ese IMEI; {@code idFila} se excluye
+     *  (0 = fila aun sin insertar). Una cerrada mas antigua no cuenta: un movil devuelto se puede vender otra vez. */
+    public boolean imeiEnOtraFilaSimulador(String imei, int idFila, LocalDate desde) {
+        Integer n = jdbc.queryForObject(SQL_IMEI_EN_OTRA_SIMULADOR, Integer.class, AnchosNsys.corta(imei, AnchosPedidos.IMEI), idFila,
+                fecha(desde));
         return n != null && n > 0;
     }
 

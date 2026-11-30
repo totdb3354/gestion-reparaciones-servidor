@@ -57,8 +57,8 @@ class LecturaSimuladorTest {
 
     @Test void insertaElPedidoNuevoYCierraConSuImeiLaLineaQueYaLoTenia() throws Exception {
         when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
-                fila(10, 6572.0, "", "Cli", "i13128AzulA", ""),
-                fila(11, 6572.0, "", "Cli", "i13128AzulA", 356001112223331L)));
+                fila(2, 6572.0, "", "Cli", "i13128AzulA", ""),
+                fila(3, 6572.0, "", "Cli", "i13128AzulA", 356001112223331L)));
         when(dao.deSimulador(any())).thenReturn(List.of())
                 .thenReturn(List.of(viva(11, "6572", 1), viva(12, "6572", 2)));
         assertNull(activa().pasada(AHORA));
@@ -79,8 +79,8 @@ class LecturaSimuladorTest {
     @Test void insertadaConMarcaLaMarcaTrasInsertar() throws Exception {
         // una linea pendiente hace entrar el pedido; la otra, con texto, llega marcada
         when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
-                fila(10, "6573", "", "Cli", "i13128AzulA", ""),
-                fila(11, "6573", "", "Cli", "i13128AzulA", "cancelar")));
+                fila(2, "6573", "", "Cli", "i13128AzulA", ""),
+                fila(3, "6573", "", "Cli", "i13128AzulA", "cancelar")));
         when(dao.deSimulador(any())).thenReturn(List.of())
                 .thenReturn(List.of(viva(21, "6573", 1), viva(22, "6573", 2)));
         assertNull(activa().pasada(AHORA));
@@ -91,25 +91,28 @@ class LecturaSimuladorTest {
 
     @Test void unImeiRepetidoEnUnaInsertadaNoSePoneYDejaAviso() throws Exception {
         when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
-                fila(9, "6572", "", "Cli", "i13128AzulA", ""),
-                fila(10, "6572", "", "Cli", "i13128AzulA", "356001112223331")));
+                fila(2, "6572", "", "Cli", "i13128AzulA", ""),
+                fila(3, "6572", "", "Cli", "i13128AzulA", "356001112223331")));
         when(dao.deSimulador(any())).thenReturn(List.of()).thenReturn(List.of(viva(11, "6572", 1), viva(12, "6572", 2)));
-        when(dao.imeiEnOtraFilaSimulador("356001112223331", 12)).thenReturn(true);
+        when(dao.imeiEnOtraFilaSimulador(eq("356001112223331"), eq(12), any())).thenReturn(true);
         String aviso = activa().pasada(AHORA);
         assertTrue(aviso.contains("IMEI repetido en el Simulador"));
         verify(dao, never()).cerrarSimulador(anyInt(), any(), any());
+        verify(dao).notaSimulador(12, "EN_REVISION", "Simulador: IMEI repetido", AHORA);
     }
 
     @Test void unCierreConImeiRepetidoSeSaltaYElRestoSigue() throws Exception {
         when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
-                fila(10, "6572", "", "Cli", "i13128AzulA", 356001112223331L),
-                fila(11, "6574", "", "Cli", "i13128AzulA", 356001112223332L)));
+                fila(2, "6572", "", "Cli", "i13128AzulA", 356001112223331L),
+                fila(3, "6574", "", "Cli", "i13128AzulA", 356001112223332L)));
         when(dao.deSimulador(any())).thenReturn(List.of(viva(5, "6572", 1), viva(6, "6574", 1)));
-        when(dao.imeiEnOtraFilaSimulador("356001112223331", 5)).thenReturn(true);
+        when(dao.imeiEnOtraFilaSimulador(eq("356001112223331"), eq(5), any())).thenReturn(true);
         String aviso = activa().pasada(AHORA);
         assertEquals("IMEI repetido en el Simulador", aviso);
         verify(dao, never()).cerrarSimulador(eq(5), any(), any());
         verify(dao).cerrarSimulador(6, "356001112223332", AHORA);
+        // la fila deja de reservar un segundo movil mientras alguien lo mira
+        verify(dao).notaSimulador(5, "EN_REVISION", "Simulador: IMEI repetido", AHORA);
     }
 
     @Test void elOrdenDeAplicarSueltaImeisAntesDeCerrar() throws Exception {
@@ -117,24 +120,29 @@ class LecturaSimuladorTest {
         FilaPedido cerrada = new FilaPedido(7, AHORA.toLocalDate(), "Cli", "i13128AzulA", "356001112223339", "6576",
                 AHORA.toLocalDate(), SincroSimulador.ORIGEN, Canal.SIMULADOR, 1, AHORA.minusDays(1), null, null, null);
         when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
-                fila(10, "6575", "", "Cli", "i13128AzulA", 356001112223331L)));
+                fila(2, "6575", "", "Cli", "i13128AzulA", 356001112223331L)));
         when(dao.deSimulador(any())).thenReturn(List.of(viva(8, "6575", 1), cerrada));
-        assertNull(activa().pasada(AHORA));
+        LecturaSimulador l = activa();
+        assertNull(l.pasada(AHORA));
+        // la primera pasada no quita nada: hace falta que falte en dos lecturas buenas seguidas
+        verify(dao, never()).quitarImeiSimulador(anyInt(), any());
+        clearInvocations(dao);
+        assertNull(l.pasada(AHORA));
         InOrder orden = inOrder(dao);
         orden.verify(dao).quitarImeiSimulador(7, AHORA);
         orden.verify(dao).cerrarSimulador(8, "356001112223331", AHORA);
     }
 
     @Test void unFalloDeLaBaseDevuelveElAviso() throws Exception {
-        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(fila(10, "6572", "", "Cli", "i13128AzulA", "")));
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(fila(2, "6572", "", "Cli", "i13128AzulA", "")));
         when(dao.deSimulador(any())).thenThrow(new org.springframework.dao.DataAccessResourceFailureException("x"));
         assertEquals(LecturaSimulador.AVISO, activa().pasada(AHORA));
     }
 
     @Test void insertarRecibeLasFilasSinImei() throws Exception {
         when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
-                fila(10, "6572", "", "Cli", "i13128AzulA", ""),
-                fila(11, "6572", "", "Cli", "i13128AzulA", "356001112223331")));
+                fila(2, "6572", "", "Cli", "i13128AzulA", ""),
+                fila(3, "6572", "", "Cli", "i13128AzulA", "356001112223331")));
         when(dao.deSimulador(any())).thenReturn(List.of()).thenReturn(List.of(viva(11, "6572", 1), viva(12, "6572", 2)));
         assertNull(activa().pasada(AHORA));
         @SuppressWarnings("unchecked")
@@ -147,13 +155,13 @@ class LecturaSimuladorTest {
 
     @Test void dosNuevasConElMismoImeiSoloLaPrimeraLoRecibe() throws Exception {
         when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
-                fila(10, "6572", "", "Cli", "i13128AzulA", "356001112223331"),
-                fila(11, "6572", "", "Cli", "i13128AzulA", "356001112223331"),
-                fila(12, "6572", "", "Cli", "i13128AzulA", "")));
+                fila(2, "6572", "", "Cli", "i13128AzulA", "356001112223331"),
+                fila(3, "6572", "", "Cli", "i13128AzulA", "356001112223331"),
+                fila(4, "6572", "", "Cli", "i13128AzulA", "")));
         when(dao.deSimulador(any())).thenReturn(List.of())
                 .thenReturn(List.of(viva(11, "6572", 1), viva(12, "6572", 2), viva(13, "6572", 3)));
         // al comprobar la segunda, la primera ya lo tiene
-        when(dao.imeiEnOtraFilaSimulador("356001112223331", 12)).thenReturn(true);
+        when(dao.imeiEnOtraFilaSimulador(eq("356001112223331"), eq(12), any())).thenReturn(true);
         String aviso = activa().pasada(AHORA);
         assertTrue(aviso.contains("IMEI repetido en el Simulador"));
         verify(dao).cerrarSimulador(11, "356001112223331", AHORA);
@@ -165,21 +173,125 @@ class LecturaSimuladorTest {
                 SincroSimulador.ORIGEN, Canal.SIMULADOR, 1, null, null, null, null, null, null, null, null, null,
                 "CANCELADO", "Simulador: cancelar", AHORA.minusDays(1), "Simulador", null, null, null, null, null, null, null);
         when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
-                fila(10, "6572", "", "Cli", "i13128AzulA", 356001112223331L)));
+                fila(2, "6572", "", "Cli", "i13128AzulA", 356001112223331L)));
         when(dao.deSimulador(any())).thenReturn(List.of(marcada));
-        when(dao.imeiEnOtraFilaSimulador("356001112223331", 5)).thenReturn(true);
+        when(dao.imeiEnOtraFilaSimulador(eq("356001112223331"), eq(5), any())).thenReturn(true);
         assertEquals("IMEI repetido en el Simulador", activa().pasada(AHORA));
         verify(dao, never()).cerrarSimulador(eq(5), any(), any());
+        // no se quita la marca: se cambia por la del IMEI repetido
+        verify(dao, never()).notaSimulador(eq(5), isNull(), any(), any());
+        verify(dao).notaSimulador(5, "EN_REVISION", "Simulador: IMEI repetido", AHORA);
+    }
+
+    @Test void laMarcaDelImeiRepetidoSeQuedaEnLaPasadaSiguiente() throws Exception {
+        FilaPedido marcada = new FilaPedido(5, AHORA.toLocalDate(), "Cli", "i13128AzulA", null, "6572", AHORA.toLocalDate(),
+                SincroSimulador.ORIGEN, Canal.SIMULADOR, 1, null, null, null, null, null, null, null, null, null,
+                "EN_REVISION", "Simulador: IMEI repetido", AHORA.minusMinutes(5), null, null, null, null, null, null, null, null,
+                null, null, null);
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
+                fila(2, "6572", "", "Cli", "i13128AzulA", 356001112223331L)));
+        when(dao.deSimulador(any())).thenReturn(List.of(marcada));
+        when(dao.imeiEnOtraFilaSimulador(eq("356001112223331"), eq(5), any())).thenReturn(true);
+        assertEquals("IMEI repetido en el Simulador", activa().pasada(AHORA));
+        verify(dao, never()).cerrarSimulador(eq(5), any(), any());
+        // ni se quita ni se vuelve a poner (no se llena el historial cada 5 minutos)
         verify(dao, never()).notaSimulador(eq(5), any(), any(), any());
+    }
+
+    @Test void elImeiRepetidoSoloMiraLasAbiertasYLasCerradasRecientes() throws Exception {
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
+                fila(2, "6572", "", "Cli", "i13128AzulA", 356001112223331L)));
+        when(dao.deSimulador(any())).thenReturn(List.of(viva(5, "6572", 1)));
+        assertNull(activa().pasada(AHORA));
+        verify(dao).imeiEnOtraFilaSimulador("356001112223331", 5, AHORA.toLocalDate().minusDays(VistaFilas.DIAS_PUESTOS));
+        verify(dao).cerrarSimulador(5, "356001112223331", AHORA);
     }
 
     @Test void elImeiNumericoSeLeeComoEnteroTambienConDecimales() throws Exception {
         when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
-                fila(10, "6572", "", "Cli", "i13128AzulA", 356001112223331L),
-                fila(11, "6574", "", "Cli", "i13128AzulA", 356001112223332.0)));
+                fila(2, "6572", "", "Cli", "i13128AzulA", 356001112223331L),
+                fila(3, "6574", "", "Cli", "i13128AzulA", 356001112223332.0)));
         when(dao.deSimulador(any())).thenReturn(List.of(viva(5, "6572", 1), viva(6, "6574", 1)));
         assertNull(activa().pasada(AHORA));
         verify(dao).cerrarSimulador(5, "356001112223331", AHORA);
         verify(dao).cerrarSimulador(6, "356001112223332", AHORA);
+    }
+    // ---------------------------------------------------------------- dos lecturas seguidas y ventana
+
+    private static FilaPedido vivaDel(int id, String pedido, java.time.LocalDate fecha) {
+        return new FilaPedido(id, fecha, "Cli", "i13128AzulA", null, pedido, fecha, SincroSimulador.ORIGEN, Canal.SIMULADOR, 1,
+                null, null, null, null);
+    }
+
+    @Test void unaLineaBorradaSoloSeCierraSiFaltaEnDosLecturasBuenasSeguidas() throws Exception {
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(fila(2, "6572", "", "Cli", "i13128AzulA", "")));
+        when(dao.deSimulador(any())).thenReturn(List.of(viva(4, "6572", 1), viva(5, "6500", 1)));
+        LecturaSimulador l = activa();
+        assertNull(l.pasada(AHORA));
+        verify(dao, never()).cerrarSimulador(anyInt(), isNull(), any());
+        assertNull(l.pasada(AHORA));
+        verify(dao).cerrarSimulador(5, null, AHORA);
+        verify(dao, never()).cerrarSimulador(eq(4), any(), any());
+    }
+
+    @Test void unaLecturaFallidaReiniciaLaCuentaDeLasBorradas() throws Exception {
+        TablaHoja buena = hoja(fila(2, "6572", "", "Cli", "i13128AzulA", ""));
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(buena).thenThrow(new IOException("x"))
+                .thenReturn(buena).thenReturn(buena);
+        when(dao.deSimulador(any())).thenReturn(List.of(viva(4, "6572", 1), viva(5, "6500", 1)));
+        LecturaSimulador l = activa();
+        assertNull(l.pasada(AHORA));
+        assertEquals(LecturaSimulador.AVISO, l.pasada(AHORA));
+        assertNull(l.pasada(AHORA));
+        verify(dao, never()).cerrarSimulador(anyInt(), isNull(), any());
+        assertNull(l.pasada(AHORA));
+        verify(dao).cerrarSimulador(5, null, AHORA);
+    }
+
+    @Test void losCierresConImeiYLasAltasNoEsperanALaSegundaLectura() throws Exception {
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
+                fila(2, "6572", "", "Cli", "i13128AzulA", 356001112223331L),
+                fila(3, "6573", "", "Cli", "i13128AzulA", "")));
+        when(dao.deSimulador(any())).thenReturn(List.of(viva(4, "6572", 1))).thenReturn(List.of(viva(6, "6573", 1)));
+        assertNull(activa().pasada(AHORA));
+        verify(dao).cerrarSimulador(4, "356001112223331", AHORA);
+        verify(dao).insertar(any());
+    }
+
+    @Test void laVentanaSeLeeDeLaHojaPrimeraFilaYFechaMasAntigua() throws Exception {
+        // se leyeron de la 4000 en adelante (no la hoja entera): 6570 esta cortado y lo anterior al 28/11 puede estar fuera
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
+                fila(4000, "6570", "28/11/2026", "Cli", "i13128AzulA", ""),
+                fila(4001, "6572", "29/11/2026", "Cli", "i13128AzulA", "")));
+        when(dao.deSimulador(any())).thenReturn(List.of(viva(4, "6572", 1), vivaDel(5, "6500", AHORA.toLocalDate().minusDays(20)),
+                vivaDel(6, "6501", AHORA.toLocalDate())));
+        LecturaSimulador l = activa();
+        l.pasada(AHORA);
+        l.pasada(AHORA);
+        verify(dao, never()).insertar(any());
+        verify(dao, never()).cerrarSimulador(eq(5), any(), any());
+        verify(dao).cerrarSimulador(6, null, AHORA);
+    }
+
+    @Test void losPedidosQueSePidenSonSoloLosDelCliente() throws Exception {
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
+                fila(2, "6572", "", "Cli", "i13128AzulA", ""),
+                fila(3, "9001", "", "Otro", "i13128AzulA", "")));
+        when(dao.deSimulador(any())).thenReturn(List.of(viva(4, "6572", 1)));
+        activa().pasada(AHORA);
+        verify(dao).deSimulador(java.util.Set.of("6572"));
+    }
+
+    @Test void unPedidoQueNoSePuedeDarDeAltaNoFrenaALosDemas() throws Exception {
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
+                fila(2, "6572", "", "Cli", "i13128AzulA", ""),
+                fila(3, "6573", "", "Cli", "i13128AzulA", "cancelar"),
+                fila(4, "6573", "", "Cli", "i13128AzulA", "")));
+        when(dao.deSimulador(any())).thenReturn(List.of()).thenReturn(List.of(viva(21, "6573", 1), viva(22, "6573", 2)));
+        doThrow(new org.springframework.dao.DataIntegrityViolationException("x")).doNothing().when(dao).insertar(any());
+        String aviso = activa().pasada(AHORA);
+        assertEquals(LecturaSimulador.AVISO_ALTA, aviso);
+        verify(dao, times(2)).insertar(any());
+        verify(dao).notaSimulador(eq(21), eq("CANCELADO"), startsWith("Simulador: "), eq(AHORA));
     }
 }
