@@ -124,7 +124,14 @@ public class AvisosTaller {
     @PreDestroy
     void parar() {
         planificador.shutdownNow();
-        emisores.forEach(SseEmitter::complete);
+        // Con Spring Boot >= 3.4 (apagado ordenado por defecto) las peticiones SSE abiertas retrasarían el apagado: entonces completar los emisores en un SmartLifecycle.stop().
+        emisores.forEach(e -> {
+            try {
+                e.complete();
+            } catch (RuntimeException ex) {
+                log.debug("No se pudo completar un canal al parar", ex);
+            }
+        });
         emisores.clear();
     }
 }
