@@ -504,6 +504,18 @@ class LecturaFilasTest {
         verify(dao).terminarLectura(eq(5), eq(LecturaFilas.OK), anyInt(), any(), eq(LecturaFilas.AVISO_SALIDA), any());
     }
 
+    @Test void laPasadaDelSimuladorVaAntesDeLasReservasYSuAvisoSale() throws Exception {
+        unPedidoBien();
+        LecturaSimulador simulador = mock(LecturaSimulador.class);
+        when(simulador.pasada(any())).thenReturn(LecturaSimulador.AVISO);
+        new LecturaFilas(shippy, dao, nsys, "100:AMAZON", calendario, reservas, simulador, reloj).pasada();
+        InOrder orden = inOrder(dao, simulador, reservas);
+        orden.verify(dao).ponerSalidas(any());
+        orden.verify(simulador).pasada(AHORA);
+        orden.verify(reservas).pasada(AHORA);
+        orden.verify(dao).terminarLectura(eq(5), eq(LecturaFilas.OK), eq(1), any(), contains(LecturaSimulador.AVISO), eq(AHORA));
+    }
+
     @Test void unaVueltaFallidaNoReserva() throws Exception {
         when(dao.empezarLectura(any())).thenReturn(5);
         when(shippy.pendientes()).thenThrow(new IOException("x"));

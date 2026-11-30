@@ -54,6 +54,8 @@ public class LecturaFilas {
     private final CalendarioLaboral calendario;
     /** La pasada de reservas de IMEI; null en las pruebas que no la usan (no se hace). */
     private final Reservas reservas;
+    /** La pasada del Simulador (antes de las reservas); null en las pruebas que no la usan (no se hace). */
+    private final LecturaSimulador simulador;
     private final Clock clock;
     private final ReentrantLock enCurso = new ReentrantLock();
     /** Filas vivas cuyo pedido falto en la ultima lectura buena (solo en memoria: tras reiniciar, la primera lectura no cierra). */
@@ -61,8 +63,9 @@ public class LecturaFilas {
 
     @Autowired
     public LecturaFilas(ClienteShippyPro shippyPro, FilasDAO dao, NsysDAO nsysDao,
-                        @Value("${pedidos.shippypro.canales:}") String canales, CalendarioLaboral calendario, Reservas reservas) {
-        this(shippyPro, dao, nsysDao, canales, calendario, reservas, Clock.system(ImportadorNsys.MADRID));
+                        @Value("${pedidos.shippypro.canales:}") String canales, CalendarioLaboral calendario, Reservas reservas,
+                        LecturaSimulador simulador) {
+        this(shippyPro, dao, nsysDao, canales, calendario, reservas, simulador, Clock.system(ImportadorNsys.MADRID));
     }
 
     /** Sin la pasada de reservas (pruebas). */
@@ -72,12 +75,18 @@ public class LecturaFilas {
 
     LecturaFilas(ClienteShippyPro shippyPro, FilasDAO dao, NsysDAO nsysDao, String canales, CalendarioLaboral calendario,
                  Reservas reservas, Clock clock) {
+        this(shippyPro, dao, nsysDao, canales, calendario, reservas, null, clock);
+    }
+
+    LecturaFilas(ClienteShippyPro shippyPro, FilasDAO dao, NsysDAO nsysDao, String canales, CalendarioLaboral calendario,
+                 Reservas reservas, LecturaSimulador simulador, Clock clock) {
         this.shippyPro = shippyPro;
         this.dao = dao;
         this.nsysDao = nsysDao;
         this.canales = Canal.deAjuste(canales);
         this.calendario = calendario;
         this.reservas = reservas;
+        this.simulador = simulador;
         this.clock = clock;
     }
 
@@ -189,6 +198,11 @@ public class LecturaFilas {
             } catch (RuntimeException e) {
                 log.warn("Pedidos: no se pudo poner la fecha de salida: {}", e.getClass().getSimpleName());
                 avisos.add(AVISO_SALIDA);
+            }
+            // Las lineas del Simulador, antes de las reservas: su aviso sale con los demas.
+            if (simulador != null) {
+                String aviso = simulador.pasada(LocalDateTime.now(clock));
+                if (aviso != null) avisos.add(aviso);
             }
             // La pasada de reservas de IMEI (spec reserva §5), despues de las salidas: tambien secundaria.
             if (reservas != null) {
