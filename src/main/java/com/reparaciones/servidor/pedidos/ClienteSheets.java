@@ -84,6 +84,16 @@ public class ClienteSheets {
     /** Todas las filas de datos de la pestaña (la 1 es la cabecera). Lanza {@link FormatoHojaException} si falta una columna
      *  obligatoria o la pestaña. */
     public TablaHoja leerTodo(String hoja, String pestana, FormatoHoja formato) throws IOException, InterruptedException {
+        return leer(hoja, pestana, formato, Integer.MAX_VALUE);
+    }
+
+    /** Las últimas {@code cuantas} filas de datos de la pestaña (la 1 es la cabecera), con su número real de fila. Para hojas muy
+     *  largas en las que solo interesa lo reciente (el Simulador pasa de 60.000 filas). */
+    public TablaHoja leerUltimas(String hoja, String pestana, FormatoHoja formato, int cuantas) throws IOException, InterruptedException {
+        return leer(hoja, pestana, formato, cuantas);
+    }
+
+    private TablaHoja leer(String hoja, String pestana, FormatoHoja formato, int cuantas) throws IOException, InterruptedException {
         String p = "'" + pestana.replace("'", "''") + "'!";
         List<JsonNode> cabecera = filas(pedir(hoja, "/values/" + codificar(p + "1:1") + "?" + OPCIONES));
         Map<String, Integer> columnas = new HashMap<>();
@@ -101,7 +111,9 @@ public class ClienteSheets {
                 .filter(columnas::containsKey).mapToInt(columnas::get).max().orElse(0);
         String ultima = letra(ancho);
         List<TablaHoja.Fila> lista = new ArrayList<>();
-        for (int desde = 2; desde <= total; desde += FILAS_POR_PETICION) {
+        // En long: con cuantas = Integer.MAX_VALUE la resta no debe desbordar (sale negativo y la primera fila es la 2).
+        int primera = (int) Math.max(2L, (long) total - cuantas + 1);
+        for (int desde = primera; desde <= total; desde += FILAS_POR_PETICION) {
             int hasta = Math.min(total, desde + FILAS_POR_PETICION - 1);
             List<JsonNode> trozo = filas(pedir(hoja, "/values/" + codificar(p + "A" + desde + ":" + ultima + hasta) + "?" + OPCIONES));
             for (int i = 0; i < trozo.size(); i++) {
