@@ -130,4 +130,56 @@ class LecturaSimuladorTest {
         when(dao.deSimulador(any())).thenThrow(new org.springframework.dao.DataAccessResourceFailureException("x"));
         assertEquals(LecturaSimulador.AVISO, activa().pasada(AHORA));
     }
+
+    @Test void insertarRecibeLasFilasSinImei() throws Exception {
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
+                fila(10, "6572", "", "Cli", "i13128AzulA", ""),
+                fila(11, "6572", "", "Cli", "i13128AzulA", "356001112223331")));
+        when(dao.deSimulador(any())).thenReturn(List.of()).thenReturn(List.of(viva(11, "6572", 1), viva(12, "6572", 2)));
+        assertNull(activa().pasada(AHORA));
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<FilaPedido>> ins = ArgumentCaptor.forClass(List.class);
+        verify(dao).insertar(ins.capture());
+        assertEquals(2, ins.getValue().size());
+        for (FilaPedido f : ins.getValue()) assertNull(f.imei());
+        verify(dao).cerrarSimulador(12, "356001112223331", AHORA);
+    }
+
+    @Test void dosNuevasConElMismoImeiSoloLaPrimeraLoRecibe() throws Exception {
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
+                fila(10, "6572", "", "Cli", "i13128AzulA", "356001112223331"),
+                fila(11, "6572", "", "Cli", "i13128AzulA", "356001112223331"),
+                fila(12, "6572", "", "Cli", "i13128AzulA", "")));
+        when(dao.deSimulador(any())).thenReturn(List.of())
+                .thenReturn(List.of(viva(11, "6572", 1), viva(12, "6572", 2), viva(13, "6572", 3)));
+        // al comprobar la segunda, la primera ya lo tiene
+        when(dao.imeiEnOtraFilaSimulador("356001112223331", 12)).thenReturn(true);
+        String aviso = activa().pasada(AHORA);
+        assertTrue(aviso.contains("IMEI repetido en el Simulador"));
+        verify(dao).cerrarSimulador(11, "356001112223331", AHORA);
+        verify(dao, never()).cerrarSimulador(eq(12), any(), any());
+    }
+
+    @Test void unCierreRechazadoNoQuitaLaMarcaDeLaFila() throws Exception {
+        FilaPedido marcada = new FilaPedido(5, AHORA.toLocalDate(), "Cli", "i13128AzulA", null, "6572", AHORA.toLocalDate(),
+                SincroSimulador.ORIGEN, Canal.SIMULADOR, 1, null, null, null, null, null, null, null, null, null,
+                "CANCELADO", "Simulador: cancelar", AHORA.minusDays(1), "Simulador", null, null, null, null, null, null, null);
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
+                fila(10, "6572", "", "Cli", "i13128AzulA", 356001112223331L)));
+        when(dao.deSimulador(any())).thenReturn(List.of(marcada));
+        when(dao.imeiEnOtraFilaSimulador("356001112223331", 5)).thenReturn(true);
+        assertEquals("IMEI repetido en el Simulador", activa().pasada(AHORA));
+        verify(dao, never()).cerrarSimulador(eq(5), any(), any());
+        verify(dao, never()).notaSimulador(eq(5), any(), any(), any());
+    }
+
+    @Test void elImeiNumericoSeLeeComoEnteroTambienConDecimales() throws Exception {
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
+                fila(10, "6572", "", "Cli", "i13128AzulA", 356001112223331L),
+                fila(11, "6574", "", "Cli", "i13128AzulA", 356001112223332.0)));
+        when(dao.deSimulador(any())).thenReturn(List.of(viva(5, "6572", 1), viva(6, "6574", 1)));
+        assertNull(activa().pasada(AHORA));
+        verify(dao).cerrarSimulador(5, "356001112223331", AHORA);
+        verify(dao).cerrarSimulador(6, "356001112223332", AHORA);
+    }
 }

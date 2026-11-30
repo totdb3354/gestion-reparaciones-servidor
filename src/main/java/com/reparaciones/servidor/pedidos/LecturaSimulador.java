@@ -1,6 +1,5 @@
 package com.reparaciones.servidor.pedidos;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -10,6 +9,7 @@ import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -77,9 +77,8 @@ public class LecturaSimulador {
     }
 
     private static SincroSimulador.Linea linea(TablaHoja t, TablaHoja.Fila f) {
-        JsonNode imei = t.celda(f, "IMEI");
-        String imeiTexto = imei != null && imei.isNumber() ? String.valueOf(imei.asLong())
-                : Objects.requireNonNullElse(TablaHoja.texto(imei), "");
+        // TablaHoja.texto ya da un numero entero sin decimales ni notacion cientifica (356001112223331.0 -> «356001112223331»)
+        String imeiTexto = Objects.requireNonNullElse(TablaHoja.texto(t.celda(f, "IMEI")), "");
         LocalDateTime fecha = TablaHoja.fecha(t.celda(f, "Fecha"));
         return new SincroSimulador.Linea(f.numero(), TablaHoja.texto(t.celda(f, "Order id")),
                 fecha == null ? null : fecha.toLocalDate(), TablaHoja.texto(t.celda(f, "Cliente")),
@@ -93,9 +92,10 @@ public class LecturaSimulador {
         SincroSimulador.Plan plan = SincroSimulador.de(lineas, dao.deSimulador(pedidos), cliente, ahora.toLocalDate(), diasEntrada);
         List<String> avisos = new ArrayList<>();
 
-        // 1. Filas nuevas; 2. las que traen IMEI o marca se completan con lo que SQL_INSERTAR no escribe.
+        // 1. Filas nuevas SIN IMEI (SQL_INSERTAR lo escribiria antes de poder comprobar si esta repetido);
+        // 2. las que traen IMEI o marca se completan despues, con la comprobacion hecha.
         if (!plan.insertar().isEmpty()) {
-            dao.insertar(plan.insertar());
+            dao.insertar(plan.insertar().stream().map(LecturaSimulador::sinImei).toList());
             Set<String> nuevos = new LinkedHashSet<>();
             for (FilaPedido f : plan.insertar()) nuevos.add(f.pedido());
             Map<String, Integer> ids = new HashMap<>();
@@ -103,6 +103,7 @@ public class LecturaSimulador {
             for (FilaPedido f : plan.insertar()) {
                 Integer id = ids.get(f.pedido() + "#" + f.posicion());
                 if (id == null) continue;
+                // la primera con un IMEI ya esta guardada cuando se comprueba la segunda: la repetida se rechaza
                 if (f.imei() != null && !f.imei().isBlank() && imeiLibre(f.imei(), id, avisos))
                     dao.cerrarSimulador(id, f.imei(), ahora);
                 if (f.marca() != null) dao.notaSimulador(id, f.marca(), f.marcaNota(), ahora);
@@ -110,14 +111,31 @@ public class LecturaSimulador {
         }
         // 3. Primero se sueltan los IMEI (uno que cambio de linea) y despues se ponen.
         for (Integer id : plan.quitarImei()) dao.quitarImeiSimulador(id, ahora);
-        for (SincroSimulador.Correccion c : plan.corregir())
+        Set<Integer> rechazadas = new HashSet<>();
+        for (SincroSimulador.Correccion c : plan.corregir()) {
             if (c.imei() == null || imeiLibre(c.imei(), c.idFila(), avisos)) dao.corregirSimulador(c.idFila(), c.imei(), ahora);
+            else rechazadas.add(c.idFila());
+        }
         // 4. Cierres.
-        for (SincroSimulador.Cierre c : plan.cerrar())
+        for (SincroSimulador.Cierre c : plan.cerrar()) {
             if (c.imei() == null || imeiLibre(c.imei(), c.idFila(), avisos)) dao.cerrarSimulador(c.idFila(), c.imei(), ahora);
-        // 5. Notas, al final.
-        for (SincroSimulador.Nota n : plan.notas()) dao.notaSimulador(n.idFila(), n.marca(), n.nota(), ahora);
+            else rechazadas.add(c.idFila());
+        }
+        // 5. Notas, al final. La que quita la marca y iba con un cierre rechazado se salta: la fila sigue abierta.
+        for (SincroSimulador.Nota n : plan.notas()) {
+            if (n.marca() == null && rechazadas.contains(n.idFila())) continue;
+            dao.notaSimulador(n.idFila(), n.marca(), n.nota(), ahora);
+        }
         return avisos.isEmpty() ? null : String.join("; ", avisos);
+    }
+
+    /** La misma fila sin IMEI, para insertarla sin comprobar nada todavia. */
+    private static FilaPedido sinImei(FilaPedido f) {
+        return new FilaPedido(f.id(), f.fecha(), f.plataforma(), f.sku(), null, f.pedido(), f.fechaCompra(), f.origen(),
+                f.canal(), f.posicion(), f.cerradaEn(), f.envioFecha(), f.transportista(), f.seguimiento(), f.reabiertaEn(),
+                f.envioId(), f.impresaEn(), f.faltaEnviarEn(), f.sincronizadaEn(), f.marca(), f.marcaNota(), f.marcaEn(),
+                f.marcaPor(), f.asociadaEn(), f.asociadaOrigen(), f.validadaImei(), f.validadaEn(), f.validadaPor(),
+                f.fechaSalida(), f.pais(), f.imeiReservado(), f.reservadaEn(), f.sinStockEn());
     }
 
     /** false (y aviso) si otra fila del Simulador ya tiene ese IMEI; el IMEI no va al registro. */
