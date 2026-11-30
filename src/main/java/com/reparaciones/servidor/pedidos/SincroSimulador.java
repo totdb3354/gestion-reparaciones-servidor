@@ -16,6 +16,9 @@ import java.util.Set;
  *  filas cerradas quitar el IMEI. Manda el Simulador: la columna L siempre gana y el ERP la refleja. La identidad de una linea
  *  es pedido + SKU (sin distinguir mayusculas) + su orden entre las lineas del mismo pedido y SKU en el Sheet (nunca el numero
  *  de fila del Sheet); antes, cada fila cerrada con IMEI se empareja con la linea que tiene ese mismo IMEI.
+ *  La columna L solo manda de tres formas: un IMEI (15 cifras) cierra la linea, una palabra de cancelacion
+ *  ({@link #esCancelacion}) la marca CANCELADO y cualquier otro texto se trata exactamente como la L vacia: la linea sigue
+ *  pendiente (y con su reserva) y no se marca; si traia una marca vieja de texto del Simulador, se le quita.
  *  Una linea sin fecha cuenta como de hoy: entra como reciente, con FECHA = hoy y FECHA_COMPRA = null.
  *  Solo se tocan las marcas del Simulador (nota que empieza por {@link #PREFIJO_NOTA}); una marca puesta a mano no se toca.
  *  Sin cliente (nulo o en blanco) el plan va vacio. Solo se leen las ultimas filas del Sheet: un pedido con una linea en la
@@ -32,12 +35,13 @@ public final class SincroSimulador {
     public record Linea(int fila, String orderId, LocalDate fecha, String cliente, String sku, String imeiOTexto) {}
     /** imei null = la linea ya no esta o cambio. */
     public record Cierre(int idFila, String imei) {}
-    /** Marca CANCELADO o EN_REVISION; marca y nota null = quitar la marca. */
+    /** Marca CANCELADO (la planifica este plan) o EN_REVISION (solo la pone LecturaSimulador por un IMEI repetido); marca y nota
+     *  null = quitar la marca. */
     public record Nota(int idFila, String marca, String nota) {}
     /** Fila cerrada: imei nuevo de la L, o null = reabrir sin IMEI. */
     public record Correccion(int idFila, String imei) {}
     /** {@code insertar}: filas nuevas; traen el IMEI si la L lo tiene (se cierran al insertarlas) y {@code marca}/{@code marcaNota}
-     *  si la L tiene texto (se marcan al insertarlas). {@code quitarImei}: ids de filas cerradas con IMEI cuya linea ya no esta en
+     *  si la L es una cancelacion (se marcan al insertarlas). {@code quitarImei}: ids de filas cerradas con IMEI cuya linea ya no esta en
      *  el Sheet; el ERP les quita el IMEI y siguen cerradas. */
     public record Plan(List<FilaPedido> insertar, List<Cierre> cerrar, List<Nota> notas, List<Correccion> corregir,
                        List<Integer> quitarImei) {}
@@ -51,11 +55,18 @@ public final class SincroSimulador {
         return texto != null && texto.strip().matches("\\d{15}");
     }
 
-    /** cancelar / cancelado / cancelada / no, sin distinguir mayusculas ni tildes. */
+    /** Palabra de cancelacion, sin distinguir mayusculas ni tildes: empieza por «cancel» (cancelar, cancelado, cancelada...) o por
+     *  «anul» (anulado, anular...), o su primera palabra es exactamente «no» («no», «no se envia»; no «nota» ni «nd»). */
     public static boolean esCancelacion(String texto) {
         if (texto == null) return false;
-        String t = Normalizer.normalize(texto.strip(), Normalizer.Form.NFD).replaceAll("\\p{M}", "").toLowerCase();
-        return Set.of("cancelar", "cancelado", "cancelada", "no").contains(t);
+        String t = Normalizer.normalize(texto.strip(), Normalizer.Form.NFD).replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT);
+        if (t.startsWith("cancel") || t.startsWith("anul")) return true;
+        return t.equals("no") || (t.startsWith("no") && Character.isWhitespace(t.charAt(2)));
+    }
+
+    /** La L no dice nada que el ERP deba aplicar: vacia o cualquier texto que no sea IMEI ni cancelacion. */
+    private static boolean pendiente(String t) {
+        return !esImei(t) && !esCancelacion(t);
     }
 
     /** Como si se hubiera leido la hoja entera: ningun pedido cortado y cualquier pedido ausente se da por desaparecido. */
@@ -112,7 +123,7 @@ public final class SincroSimulador {
                 // 2. Pedido nuevo: entra si alguna linea esta pendiente y es reciente (sin fecha cuenta como de hoy).
                 boolean entra = porSku.values().stream().flatMap(List::stream).anyMatch(l -> {
                     LocalDate f = l.fecha() != null ? l.fecha() : hoy;
-                    return texto(l).isEmpty() && !f.isBefore(hoy.minusDays(diasEntrada));
+                    return pendiente(texto(l)) && !f.isBefore(hoy.minusDays(diasEntrada));
                 });
                 if (!entra) continue;
                 // POSICION en el orden del Sheet entre todas las lineas del pedido.
@@ -152,7 +163,7 @@ public final class SincroSimulador {
                     }
                 }
                 // B. El resto, por orden (filas del ERP por POSICION y lineas en el orden del Sheet): primero las lineas con IMEI
-                // con las cerradas y las vacias o con texto con las vivas; despues, lo que sobre de cada lado entre si. Asi, borrar
+                // con las cerradas y las vacias o con otro texto con las vivas; despues, lo que sobre de cada lado entre si. Asi, borrar
                 // una linea no reabre una cerrada a la vez que cierra una viva.
                 List<Linea> conImei = new ArrayList<>();
                 List<Linea> sinImei = new ArrayList<>();
@@ -216,18 +227,19 @@ public final class SincroSimulador {
                 cerrar.add(new Cierre(f.id(), t));
                 // Al cerrar con el IMEI se quita la marca que puso el Simulador.
                 if (marcaDelSimulador) notas.add(new Nota(f.id(), null, null));
-            } else if (t.isEmpty()) {
+            } else if (!esCancelacion(t)) {
+                // Vacia o con otro texto: sigue pendiente; se quita la marca que puso el Simulador (de texto, de cancelacion o la
+                // de IMEI repetido, que ya no tiene su IMEI en la L).
                 if (marcaDelSimulador) notas.add(new Nota(f.id(), null, null));
             } else if (!marcaAjena) {
-                String marca = marcaDe(t);
                 String nota = PREFIJO_NOTA + t;
-                if (!(marca.equals(f.marca()) && nota.equals(f.marcaNota()))) notas.add(new Nota(f.id(), marca, nota));
+                if (!("CANCELADO".equals(f.marca()) && nota.equals(f.marcaNota()))) notas.add(new Nota(f.id(), "CANCELADO", nota));
             }
         } else if (f.imei() != null) {
             // Manda el Simulador tambien despues de cerrar.
             if (esImei(t)) {
                 if (!t.equals(f.imei())) corregir.add(new Correccion(f.id(), t));
-            } else if (t.isEmpty()) {
+            } else if (pendiente(t)) {
                 corregir.add(new Correccion(f.id(), null));
             }
         }
@@ -238,20 +250,16 @@ public final class SincroSimulador {
         return sku == null ? "" : sku.strip().toUpperCase(Locale.ROOT);
     }
 
-    private static String marcaDe(String texto) {
-        return esCancelacion(texto) ? "CANCELADO" : "EN_REVISION";
-    }
-
     private static String texto(Linea l) {
         return l.imeiOTexto() == null ? "" : l.imeiOTexto().strip();
     }
 
-    /** Fila nueva con el SKU tal como viene. Con IMEI en la L lo trae puesto; con texto, trae la marca del Simulador. */
+    /** Fila nueva con el SKU tal como viene. Con IMEI en la L lo trae puesto; con una cancelacion, trae la marca CANCELADO. */
     private static FilaPedido nueva(Linea l, String pedido, int pos, LocalDate hoy) {
         String t = texto(l);
-        boolean conTexto = !t.isEmpty() && !esImei(t);
+        boolean cancelada = esCancelacion(t);
         return new FilaPedido(0, l.fecha() != null ? l.fecha() : hoy, l.cliente(), l.sku().strip(), esImei(t) ? t : null, pedido,
                 l.fecha(), ORIGEN, Canal.SIMULADOR, pos, null, null, null, null, null, null, null, null, null,
-                conTexto ? marcaDe(t) : null, conTexto ? PREFIJO_NOTA + t : null, null, null);
+                cancelada ? "CANCELADO" : null, cancelada ? PREFIJO_NOTA + t : null, null, null);
     }
 }

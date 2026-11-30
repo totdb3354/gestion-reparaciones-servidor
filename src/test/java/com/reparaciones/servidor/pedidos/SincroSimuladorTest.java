@@ -55,13 +55,25 @@ class SincroSimuladorTest {
         assertEquals(List.of(new SincroSimulador.Cierre(2, null)), p.cerrar());
         assertTrue(p.insertar().isEmpty());
     }
-    @Test void notaEnLaLEsUnaMarcaYSeQuitaAlVaciarse() {
-        var conNota = SincroSimulador.de(List.of(linea(40, "6572", "i15256AzulA", "Otro color")), List.of(viva(9, "6572", "i15256AzulA", 1)), "Cli", HOY, 14);
-        assertEquals(List.of(new SincroSimulador.Nota(9, "EN_REVISION", "Simulador: Otro color")), conNota.notas());
-        FilaPedido marcada = conMarca(viva(9, "6572", "i15256AzulA", 1), "EN_REVISION", "Simulador: Otro color");
-        assertTrue(SincroSimulador.de(List.of(linea(40, "6572", "i15256AzulA", "Otro color")), List.of(marcada), "Cli", HOY, 14).notas().isEmpty());
+    @Test void textoEnLaLCuentaComoVaciaYSeQuitaLaMarcaViejaDeTexto() {
+        var sinMarca = SincroSimulador.de(List.of(linea(40, "6572", "i15256AzulA", "Otro color")), List.of(viva(9, "6572", "i15256AzulA", 1)), "Cli", HOY, 14);
+        assertTrue(vacio(sinMarca), sinMarca.toString());
+        FilaPedido marcada = conMarca(viva(9, "6572", "i15256AzulA", 1), "EN_REVISION", "Simulador: rev");
+        assertEquals(List.of(new SincroSimulador.Nota(9, null, null)),
+                SincroSimulador.de(List.of(linea(40, "6572", "i15256AzulA", "rev")), List.of(marcada), "Cli", HOY, 14).notas());
         assertEquals(List.of(new SincroSimulador.Nota(9, null, null)),
                 SincroSimulador.de(List.of(linea(40, "6572", "i15256AzulA", "")), List.of(marcada), "Cli", HOY, 14).notas());
+    }
+    @Test void laMarcaDeImeiRepetidoSeQuitaSoloSiLaLYaNoTieneElImei() {
+        FilaPedido repetida = conMarca(viva(9, "6572", "i15256AzulA", 1), "EN_REVISION", "Simulador: IMEI repetido");
+        var p = SincroSimulador.de(List.of(linea(40, "6572", "i15256AzulA", "356001112223331")), List.of(repetida), "Cli", HOY, 14);
+        assertEquals(List.of(new SincroSimulador.Cierre(9, "356001112223331")), p.cerrar());
+    }
+    @Test void pedidoNuevoConTextoEntraComoPendienteSinMarca() {
+        var p = SincroSimulador.de(List.of(linea(10, "6572", "i15256AzulA", "rev")), List.of(), "Cli", HOY, 14);
+        assertEquals(1, p.insertar().size());
+        assertNull(p.insertar().get(0).marca());
+        assertNull(p.insertar().get(0).marcaNota());
     }
     @Test void pedidoEnteroBorradoCierraSusVivas() {
         assertEquals(List.of(new SincroSimulador.Cierre(5, null)),
@@ -72,14 +84,16 @@ class SincroSimuladorTest {
                 List.of(viva(1, "6572", "i15256AzulA", 1), cerrada(2, "6572", "i14128AzulA", 2, "356001112223349")), "Cli", HOY, 14);
         assertEquals(List.of(3), p.insertar().stream().map(FilaPedido::posicion).toList());
     }
-    @Test void cancelarEsLaMarcaCanceladoYRevEsEnRevision() {
+    @Test void cancelarEsLaMarcaCanceladoYElOtroTextoNoMarcaNada() {
         var p = SincroSimulador.de(List.of(linea(60, "6572", "i15256AzulA", "Cancelar"), linea(61, "6572", "i15256RosaA", "rev")),
                 List.of(viva(1, "6572", "i15256AzulA", 1), viva(2, "6572", "i15256RosaA", 2)), "Cli", HOY, 14);
-        assertEquals(List.of(new SincroSimulador.Nota(1, "CANCELADO", "Simulador: Cancelar"),
-                new SincroSimulador.Nota(2, "EN_REVISION", "Simulador: rev")), p.notas());
+        assertEquals(List.of(new SincroSimulador.Nota(1, "CANCELADO", "Simulador: Cancelar")), p.notas());
         assertTrue(p.cerrar().isEmpty());
-        assertTrue(SincroSimulador.esCancelacion(" NO "));
-        assertFalse(SincroSimulador.esCancelacion("Otro color"));
+        for (String t : List.of("Cancelar", " NO ", "no se envía", "Anulado", "cancelada", "no", "Anular", "No hay", "cancelado", "CANCELADO", "Cancelado."))
+            assertTrue(SincroSimulador.esCancelacion(t), t);
+        for (String t : List.of("nota", "nos debe 10", "nd", "rev", "otro color", "", "  "))
+            assertFalse(SincroSimulador.esCancelacion(t), t);
+        assertFalse(SincroSimulador.esCancelacion(null));
     }
     @Test void elSimuladorMandaTambienSobreUnaFilaYaCerrada() {
         var cambiado = SincroSimulador.de(List.of(linea(70, "6572", "i15256AzulA", "356001112223380")),
@@ -141,9 +155,10 @@ class SincroSimuladorTest {
     }
     @Test void aplicarElPlanYVolverALeerNoCambiaNada() {
         var lineas = List.of(linea(10, "6572", "i15256AzulA", ""), linea(11, "6572", "i15256AzulA", "356001112223331"),
-                linea(12, "6572", "i15256RosaA", "rev"), linea(13, "6572", "i14128AzulA", "cancelar"));
+                linea(12, "6572", "i15256RosaA", "rev"), linea(13, "6572", "i14128AzulA", "cancelar"),
+                linea(14, "6572", "i14128RosaA", "otro color"));
         var p = SincroSimulador.de(lineas, List.of(), "Cli", HOY, 14);
-        assertEquals(4, p.insertar().size());
+        assertEquals(5, p.insertar().size());
         // Se aplica como lo hace LecturaSimulador: inserta (con su id), cierra las que traen IMEI y pone la marca que traen.
         List<FilaPedido> erp = new ArrayList<>();
         int id = 100;
