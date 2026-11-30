@@ -39,6 +39,7 @@ class AvisosTallerTest {
     @Test void variosAvisosSeguidosProgramanUnSoloEnvio() throws IOException {
         AvisosTaller a = avisos(true);
         SseEmitter e = a.abrir();
+        clearInvocations(e);
         for (int i = 0; i < 20; i++) a.avisarCambio();
         programado().run();
         verify(e, times(1)).send(any(SseEmitter.SseEventBuilder.class));
@@ -63,6 +64,7 @@ class AvisosTallerTest {
         AvisosTaller a = avisos(true);
         SseEmitter caido = a.abrir();
         SseEmitter vivo = a.abrir();
+        clearInvocations(caido, vivo);
         doThrow(new IOException("cliente ido")).when(caido).send(any(SseEmitter.SseEventBuilder.class));
         a.emitir();
         assertEquals(1, a.conectados());
@@ -75,6 +77,7 @@ class AvisosTallerTest {
         AvisosTaller a = avisos(true);
         SseEmitter caido = a.abrir();
         SseEmitter vivo = a.abrir();
+        clearInvocations(caido, vivo);
         doThrow(new IllegalStateException("completado")).when(caido).send(any(SseEmitter.SseEventBuilder.class));
         a.latir();
         verify(vivo).send(any(SseEmitter.SseEventBuilder.class));
@@ -88,5 +91,31 @@ class AvisosTallerTest {
         verify(e).onCompletion(any());
         verify(e).onTimeout(any());
         verify(e).onError(any());
+    }
+
+    @Test void abrirEnviaUnComentarioInicialParaVaciarLasCabeceras() throws IOException {
+        AvisosTaller a = avisos(true);
+        SseEmitter e = a.abrir();
+        verify(e, times(1)).send(any(SseEmitter.SseEventBuilder.class));
+    }
+
+    @Test void avisarCambioNoLanzaSiElPlanificadorYaParo() {
+        when(planificador.schedule(any(Runnable.class), anyLong(), any(TimeUnit.class)))
+                .thenThrow(new java.util.concurrent.RejectedExecutionException("parado"));
+        AvisosTaller a = avisos(true);
+        assertDoesNotThrow(a::avisarCambio);
+        assertDoesNotThrow(a::avisarCambio);
+        verify(planificador, times(2)).schedule(any(Runnable.class), anyLong(), any(TimeUnit.class));
+    }
+
+    @Test void unEmisorQueLanzaOtraExcepcionNoMataElLatido() throws IOException {
+        AvisosTaller a = avisos(true);
+        SseEmitter malo = a.abrir();
+        SseEmitter vivo = a.abrir();
+        clearInvocations(malo, vivo);
+        doThrow(new RuntimeException("raro")).when(malo).send(any(SseEmitter.SseEventBuilder.class));
+        assertDoesNotThrow(a::latir);
+        verify(vivo).send(any(SseEmitter.SseEventBuilder.class));
+        assertEquals(1, a.conectados());
     }
 }

@@ -13,6 +13,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
 /** Spec avisos en directo §3.1: con el interruptor apagado el canal responde 204. */
 @SpringBootTest
 @AutoConfigureMockMvc

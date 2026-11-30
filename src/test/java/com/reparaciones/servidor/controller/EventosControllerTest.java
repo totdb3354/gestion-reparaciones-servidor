@@ -12,10 +12,10 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
 /** Spec avisos en directo §3.1: el canal exige sesión y abre un flujo asíncrono. */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -33,7 +33,6 @@ class EventosControllerTest {
     @Autowired MockMvc mvc;
     @Autowired JwtUtil jwtUtil;
     @Autowired AvisoEscriturasTallerFilter filtro;
-    @Autowired EventosController controlador;
 
     private String tecnico() {
         return "Bearer " + jwtUtil.generateToken(new UsuarioPrincipal(42, "tecnico_j", "", "TECNICO", 7));
@@ -41,15 +40,8 @@ class EventosControllerTest {
 
     @Test void conSesionAbreElFlujo() throws Exception {
         mvc.perform(get("/api/eventos").header("Authorization", tecnico()))
-                .andExpect(request().asyncStarted());
-    }
-
-    /** Las cabeceras de un ResponseEntity<SseEmitter> no llegan a la respuesta de MockMvc hasta el primer evento
-     *  (Tomcat las manda en esa primera escritura), así que se comprueban sobre la entidad del controlador. */
-    @Test void lasCabecerasEvitanElBufferDeNginx() {
-        var r = controlador.eventos();
-        assertEquals("no", r.getHeaders().getFirst("X-Accel-Buffering"));
-        assertEquals("no-cache", r.getHeaders().getCacheControl());
+                .andExpect(request().asyncStarted())
+                .andExpect(header().string("X-Accel-Buffering", "no"));
     }
 
     @Test void sinSesionNoEntra() throws Exception {

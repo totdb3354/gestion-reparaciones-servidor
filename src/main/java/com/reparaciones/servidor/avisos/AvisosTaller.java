@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -65,6 +66,12 @@ public class AvisosTaller {
     /** Un canal nuevo, ya registrado; sale del registro al completarse, caducar o fallar. */
     public SseEmitter abrir() {
         SseEmitter e = crearEmisor();
+        // Primera escritura: vacía las cabeceras (nginx, proxies) sin esperar al primer aviso o latido.
+        try {
+            e.send(SseEmitter.event().comment("ok"));
+        } catch (IOException | IllegalStateException ex) {
+            // Antes de initialize() el emisor lo guarda y sale al inicializarse.
+        }
         emisores.add(e);
         e.onCompletion(() -> emisores.remove(e));
         e.onTimeout(() -> {
@@ -83,7 +90,14 @@ public class AvisosTaller {
      *  único aviso. */
     public void avisarCambio() {
         if (!activo) return;
-        if (pendiente.compareAndSet(false, true)) planificador.schedule(this::emitir, VENTANA_MS, TimeUnit.MILLISECONDS);
+        if (pendiente.compareAndSet(false, true)) {
+            try {
+                planificador.schedule(this::emitir, VENTANA_MS, TimeUnit.MILLISECONDS);
+            } catch (RejectedExecutionException ex) {
+                // Planificador parado (apagado): corre en el hilo de una petición, nunca debe lanzar.
+                pendiente.set(false);
+            }
+        }
     }
 
     void emitir() {
@@ -99,7 +113,7 @@ public class AvisosTaller {
         for (SseEmitter e : emisores) {
             try {
                 e.send(evento.get());
-            } catch (IOException | IllegalStateException ex) {
+            } catch (IOException | RuntimeException ex) {
                 // El cliente se fue (pestaña cerrada, red caída) o el emisor ya estaba completado.
                 emisores.remove(e);
                 log.debug("Canal de avisos cerrado al enviar: {}", ex.toString());
