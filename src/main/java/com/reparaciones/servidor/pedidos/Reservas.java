@@ -200,6 +200,6 @@ public class Reservas {
 
     /** Puede reservar (spec §2): de ShippyPro, viva, sin marca, sin IMEI y con canal. */
     private static boolean espera(FilaPedido f) {
-        return "SHIPPYPRO".equals(f.origen()) && f.viva() && f.marca() == null && !conImei(f) && f.canal() != null;
+        return ("SHIPPYPRO".equals(f.origen()) || SincroSimulador.ORIGEN.equals(f.origen())) && f.viva() && f.marca() == null && !conImei(f) && f.canal() != null;
     }
 }

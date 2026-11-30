@@ -87,7 +87,7 @@ class FilasDAOTest {
 
     @Test void delPeriodoPideLasDeLasFechasOLasVivasEnOrdenDeHoja() {
         dao.delPeriodo(LocalDate.of(2026, 10, 10), LocalDate.of(2026, 11, 10));
-        verify(jdbc).query(eq(COLUMNAS + " WHERE (FECHA BETWEEN ? AND ?) OR CERRADA_EN IS NULL ORDER BY FECHA, ID_FILA"),
+        verify(jdbc).query(eq(COLUMNAS + " WHERE ORIGEN <> 'SIMULADOR' AND ((FECHA BETWEEN ? AND ?) OR CERRADA_EN IS NULL) ORDER BY FECHA, ID_FILA"),
                 any(RowMapper.class), eq(java.sql.Date.valueOf("2026-10-10")), eq(java.sql.Date.valueOf("2026-11-10")));
     }
 
@@ -98,7 +98,7 @@ class FilasDAOTest {
         String patron = "%50\\%\\_a\\\\b%";
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
         verify(jdbc).query(sql.capture(), any(RowMapper.class), eq(patron), eq(patron), eq(patron), eq(patron), eq(patron), eq(3));
-        assertTrue(sql.getValue().contains(" WHERE PLATAFORMA LIKE ? ESCAPE '\\\\' OR SKU LIKE ? ESCAPE '\\\\'"
+        assertTrue(sql.getValue().contains(" AND (PLATAFORMA LIKE ? ESCAPE '\\\\' OR SKU LIKE ? ESCAPE '\\\\'"
                 + " OR IMEI LIKE ? ESCAPE '\\\\' OR IMEI_RESERVADO LIKE ? ESCAPE '\\\\' OR (PEDIDO LIKE ? ESCAPE '\\\\' AND "), sql.getValue());
         assertTrue(sql.getValue().endsWith(" ORDER BY FECHA DESC, ID_FILA DESC LIMIT ?"), sql.getValue());
         assertEquals(List.of(1, 2, 3), r.stream().map(FilaPedido::id).toList(), "el mas antiguo primero");
@@ -189,14 +189,14 @@ class FilasDAOTest {
 
     @Test void shippyProConImeiBuscaPorLosImeiDeLaTandaEnLasVivasYLasRecientes() {
         dao.shippyProConImei(List.of("350000000000001", "350000000000002"), LocalDate.of(2026, 9, 11));
-        verify(jdbc).query(eq(COLUMNAS + " WHERE ORIGEN = 'SHIPPYPRO' AND IMEI IS NOT NULL AND IMEI <> ''"
+        verify(jdbc).query(eq(COLUMNAS + " WHERE ORIGEN IN ('SHIPPYPRO', 'SIMULADOR') AND IMEI IS NOT NULL AND IMEI <> ''"
                         + " AND (CERRADA_EN IS NULL OR FECHA >= ?) AND IMEI IN (?, ?) ORDER BY FECHA, ID_FILA"),
                 any(RowMapper.class), eq(java.sql.Date.valueOf("2026-09-11")), eq("350000000000001"), eq("350000000000002"));
     }
 
     @Test void shippyProConImeiDesdePideTodasLasConImeiVivasORecientes() {
         dao.shippyProConImeiDesde(LocalDate.of(2026, 9, 11));
-        verify(jdbc).query(eq(COLUMNAS + " WHERE ORIGEN = 'SHIPPYPRO' AND IMEI IS NOT NULL AND IMEI <> ''"
+        verify(jdbc).query(eq(COLUMNAS + " WHERE ORIGEN IN ('SHIPPYPRO', 'SIMULADOR') AND IMEI IS NOT NULL AND IMEI <> ''"
                         + " AND (CERRADA_EN IS NULL OR FECHA >= ?) ORDER BY FECHA, ID_FILA"),
                 any(RowMapper.class), eq(java.sql.Date.valueOf("2026-09-11")));
     }
@@ -557,6 +557,143 @@ class FilasDAOTest {
         when(jdbc.update(anyString(), any(Object[].class))).thenReturn(0);
         assertFalse(dao.traspasarImei(5, "350000000000001", AHORA));
         verify(jdbc, never()).update(startsWith("INSERT INTO Pedido_fila_cambio"), any(Object[].class));
+    }
+
+    // ---------------------------------------------------------------- Simulador
+
+    private String sqlDeLaUltimaConsulta() {
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc, atLeastOnce()).query(sql.capture(), any(RowMapper.class), any(Object[].class));
+        return sql.getValue();
+    }
+
+    @Test void laVistaPedidosNoTraeLasDelSimuladorYLaDelSimuladorSoloEsas() {
+        dao.delPeriodo(LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30), false);
+        dao.delPeriodo(LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30), true);
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc, times(2)).query(sql.capture(), any(RowMapper.class), any(Object[].class));
+        assertTrue(sql.getAllValues().get(0).contains("ORIGEN <> 'SIMULADOR'"), sql.getAllValues().get(0));
+        assertTrue(sql.getAllValues().get(1).contains("ORIGEN = 'SIMULADOR'"), sql.getAllValues().get(1));
+    }
+
+    @Test void buscarTambienSeparaLasVistas() {
+        dao.buscar("abc", 500, false);
+        dao.buscar("abc", 500, true);
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc, times(2)).query(sql.capture(), any(RowMapper.class), any(Object[].class));
+        assertTrue(sql.getAllValues().get(0).contains("ORIGEN <> 'SIMULADOR' AND (PLATAFORMA LIKE"), sql.getAllValues().get(0));
+        assertTrue(sql.getAllValues().get(1).contains("ORIGEN = 'SIMULADOR' AND (PLATAFORMA LIKE"), sql.getAllValues().get(1));
+    }
+
+    @Test void lasReservasYLosYaPuestosIncluyenElSimulador() {
+        assertTrue(FilasDAO.SQL_CON_RESERVA_O_ESPERANDO.contains("ORIGEN IN ('SHIPPYPRO', 'SIMULADOR')"));
+        assertTrue(FilasDAO.SQL_SHIPPYPRO_CON_IMEI_DESDE.contains("ORIGEN IN ('SHIPPYPRO', 'SIMULADOR')"));
+    }
+
+    @Test void lasDeShippyProSiguenSinVerElSimulador() {
+        for (String sql : List.of(FilasDAO.SQL_VIVAS_SHIPPYPRO, FilasDAO.SQL_CERRADAS_SHIPPYPRO, FilasDAO.SQL_VENDIDOS,
+                FilasDAO.SQL_VENDIDOS_RESERVADOS, FilasDAO.SQL_POR_BUSCAR))
+            assertFalse(sql.contains("SIMULADOR"), sql);
+    }
+
+    @Test void deSimuladorSinPedidosPideSoloLasVivasYConPedidosEnTandasSinRepetir() {
+        dao.deSimulador(List.of());
+        verify(jdbc).query(eq(FilasDAO.SQL_VIVAS_SIMULADOR), any(RowMapper.class));
+        when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class)))
+                .thenReturn(List.of(fila(1, "S", null), fila(2, "S", null)), List.of(fila(2, "S", null), fila(3, "S", null)));
+        List<String> pedidos = new ArrayList<>();
+        for (int i = 0; i < FilasDAO.TANDA + 1; i++) pedidos.add("P" + i);
+        List<FilaPedido> r = dao.deSimulador(pedidos);
+        assertEquals(List.of(1, 2, 3), r.stream().map(FilaPedido::id).toList());
+    }
+
+    @Test void cerrarSimuladorConImeiPoneElImeiApuntaYCierra() {
+        when(jdbc.update(startsWith("UPDATE Pedido_fila SET IMEI = COALESCE(?, IMEI), CERRADA_EN = ?"), any(Object[].class))).thenReturn(1);
+        dao.cerrarSimulador(7, "356001112223331", AHORA);
+        verify(jdbc).update(eq("UPDATE Pedido_fila SET IMEI = COALESCE(?, IMEI), CERRADA_EN = ?"
+                + " WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' AND CERRADA_EN IS NULL"),
+                eq("356001112223331"), eq(Timestamp.valueOf(AHORA)), eq(7));
+        verify(jdbc).update(eq(FilasDAO.SQL_CAMBIO), eq(7), isNull(), eq(Timestamp.valueOf(AHORA)), isNull(), eq("356001112223331"));
+    }
+
+    @Test void cerrarSimuladorSinImeiSoloCierraYSiNoTocoNadaNoApunta() {
+        when(jdbc.update(startsWith("UPDATE Pedido_fila SET IMEI = COALESCE"), any(Object[].class))).thenReturn(1);
+        dao.cerrarSimulador(7, null, AHORA);
+        verify(jdbc).update(startsWith("UPDATE Pedido_fila SET IMEI = COALESCE"), isNull(), eq(Timestamp.valueOf(AHORA)), eq(7));
+        verify(jdbc, never()).update(startsWith("INSERT INTO Pedido_fila_cambio"), any(Object[].class));
+        when(jdbc.update(startsWith("UPDATE Pedido_fila SET IMEI = COALESCE"), any(Object[].class))).thenReturn(0);
+        dao.cerrarSimulador(8, "356001112223331", AHORA);
+        verify(jdbc, never()).update(startsWith("INSERT INTO Pedido_fila_cambio"), any(Object[].class));
+    }
+
+    @Test void cerrarSimuladorCortaElImei() {
+        when(jdbc.update(startsWith("UPDATE Pedido_fila SET IMEI = COALESCE"), any(Object[].class))).thenReturn(1);
+        dao.cerrarSimulador(7, "9".repeat(100), AHORA);
+        verify(jdbc).update(startsWith("UPDATE Pedido_fila SET IMEI = COALESCE"), eq("9".repeat(60)), any(), eq(7));
+    }
+
+    private void imeiPrevio(String imei) {
+        when(jdbc.query(startsWith("SELECT IMEI FROM Pedido_fila WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR'"), any(RowMapper.class),
+                any(Object[].class))).thenReturn(List.of(imei));
+    }
+
+    @Test void corregirSimuladorCambiaElImeiOReabreYApunta() {
+        imeiPrevio("356001112223331");
+        when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
+        dao.corregirSimulador(7, "356001112223332", AHORA);
+        verify(jdbc).update(eq("UPDATE Pedido_fila SET IMEI = ? WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' AND CERRADA_EN IS NOT NULL"),
+                eq("356001112223332"), eq(7));
+        verify(jdbc).update(eq(FilasDAO.SQL_CAMBIO), eq(7), isNull(), eq(Timestamp.valueOf(AHORA)), eq("356001112223331"),
+                eq("356001112223332"));
+        dao.corregirSimulador(8, null, AHORA);
+        verify(jdbc).update(eq("UPDATE Pedido_fila SET IMEI = NULL, CERRADA_EN = NULL"
+                + " WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' AND CERRADA_EN IS NOT NULL"), eq(8));
+        verify(jdbc).update(eq(FilasDAO.SQL_CAMBIO), eq(8), isNull(), eq(Timestamp.valueOf(AHORA)), eq("356001112223331"), isNull());
+    }
+
+    @Test void corregirSimuladorSiNoTocaNingunaFilaNoApunta() {
+        when(jdbc.update(anyString(), any(Object[].class))).thenReturn(0);
+        dao.corregirSimulador(7, "356001112223332", AHORA);
+        verify(jdbc, never()).update(startsWith("INSERT INTO Pedido_fila_cambio"), any(Object[].class));
+    }
+
+    @Test void quitarImeiSimuladorDejaLaFilaCerradaSinImeiYApunta() {
+        imeiPrevio("356001112223331");
+        when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
+        dao.quitarImeiSimulador(7, AHORA);
+        verify(jdbc).update(eq("UPDATE Pedido_fila SET IMEI = NULL WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' AND CERRADA_EN IS NOT NULL"), eq(7));
+        verify(jdbc).update(eq(FilasDAO.SQL_CAMBIO), eq(7), isNull(), eq(Timestamp.valueOf(AHORA)), eq("356001112223331"), isNull());
+    }
+
+    @Test void notaSimuladorPoneYQuitaLaMarca() {
+        when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
+        dao.notaSimulador(7, "CANCELADO", "Simulador: se cancela", AHORA);
+        verify(jdbc).update(eq("UPDATE Pedido_fila SET MARCA = ?, MARCA_NOTA = ?, MARCA_EN = ?, MARCA_USU = NULL"
+                + " WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' AND CERRADA_EN IS NULL"),
+                eq("CANCELADO"), eq("Simulador: se cancela"), eq(Timestamp.valueOf(AHORA)), eq(7));
+        verify(jdbc).update(eq(FilasDAO.SQL_CAMBIO_DETALLE), eq(7), isNull(), eq(Timestamp.valueOf(AHORA)), eq("MARCA"),
+                eq("CANCELADO" + FilasDAO.SEP_DETALLE + "Simulador: se cancela"));
+        when(jdbc.query(startsWith("SELECT MARCA FROM Pedido_fila"), any(RowMapper.class), any(Object[].class)))
+                .thenReturn(List.of("CANCELADO"));
+        dao.notaSimulador(7, null, null, AHORA);
+        verify(jdbc).update(contains("SET MARCA = NULL, MARCA_NOTA = NULL, MARCA_EN = NULL, MARCA_USU = NULL"), eq(7));
+        verify(jdbc).update(eq(FilasDAO.SQL_CAMBIO_DETALLE), eq(7), isNull(), eq(Timestamp.valueOf(AHORA)), eq("MARCA_QUITADA"), eq("CANCELADO"));
+    }
+
+    @Test void notaSimuladorSiNoTocaNingunaFilaNoApunta() {
+        when(jdbc.update(anyString(), any(Object[].class))).thenReturn(0);
+        dao.notaSimulador(7, "EN_REVISION", "Simulador: x", AHORA);
+        dao.notaSimulador(7, null, null, AHORA);
+        verify(jdbc, never()).update(startsWith("INSERT INTO Pedido_fila_cambio"), any(Object[].class));
+    }
+
+    @Test void imeiEnOtraFilaSimuladorExcluyeLaPropia() {
+        when(jdbc.queryForObject(anyString(), eq(Integer.class), any(Object[].class))).thenReturn(1);
+        assertTrue(dao.imeiEnOtraFilaSimulador("356001112223331", 7));
+        verify(jdbc).queryForObject(eq("SELECT COUNT(*) FROM Pedido_fila WHERE ORIGEN = 'SIMULADOR' AND IMEI = ? AND ID_FILA <> ?"),
+                eq(Integer.class), eq("356001112223331"), eq(7));
+        when(jdbc.queryForObject(anyString(), eq(Integer.class), any(Object[].class))).thenReturn(0);
+        assertFalse(dao.imeiEnOtraFilaSimulador("356001112223331", 0));
     }
 
     @Test void contarCambiosDeHistoricoCuentaLosApuntesDeFilasHistorico() {

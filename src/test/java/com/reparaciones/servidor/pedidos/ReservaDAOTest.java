@@ -61,7 +61,7 @@ class ReservaDAOTest {
 
     @Test void conReservaOEsperandoPideLasVivasSinMarcaNiImeiYLasReservadas() {
         dao.conReservaOEsperando();
-        verify(jdbc).query(eq(FilasDAO.SQL_FILAS + " WHERE (ORIGEN = 'SHIPPYPRO' AND CERRADA_EN IS NULL AND MARCA IS NULL"
+        verify(jdbc).query(eq(FilasDAO.SQL_FILAS + " WHERE (ORIGEN IN ('SHIPPYPRO', 'SIMULADOR') AND CERRADA_EN IS NULL AND MARCA IS NULL"
                 + " AND (IMEI IS NULL OR IMEI = '')) OR IMEI_RESERVADO IS NOT NULL ORDER BY ID_FILA"), any(RowMapper.class));
     }
 

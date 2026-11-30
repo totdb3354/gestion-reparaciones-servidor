@@ -62,17 +62,36 @@ public class FilasDAO {
     /** Completa el id del envio y la impresion de una fila ya enviada; lo que ya tiene no se toca ni se borra. */
     static final String SQL_MARCAR_ETIQUETA = "UPDATE Pedido_fila SET ENVIO_ID = COALESCE(ENVIO_ID, ?),"
             + " IMPRESA_EN = COALESCE(IMPRESA_EN, ?) WHERE ID_FILA = ? AND ENVIO_FECHA IS NOT NULL";
-    static final String SQL_DEL_PERIODO = SQL_FILAS + " WHERE (FECHA BETWEEN ? AND ?) OR CERRADA_EN IS NULL ORDER BY FECHA, ID_FILA";
+    /** El %s es «=» (vista del Simulador) o «<>» (vista Pedidos, que no trae las filas del Simulador). */
+    static final String SQL_DEL_PERIODO = SQL_FILAS + " WHERE ORIGEN %s 'SIMULADOR' AND ((FECHA BETWEEN ? AND ?) OR CERRADA_EN IS NULL)"
+            + " ORDER BY FECHA, ID_FILA";
+    /** Las del Simulador de esos pedidos (cerradas o no) y todas las vivas. */
+    static final String SQL_SIMULADOR_DE_PEDIDOS = SQL_FILAS + " WHERE ORIGEN = 'SIMULADOR' AND (CERRADA_EN IS NULL OR PEDIDO IN (%s))"
+            + " ORDER BY PEDIDO, POSICION";
+    static final String SQL_VIVAS_SIMULADOR = SQL_FILAS + " WHERE ORIGEN = 'SIMULADOR' AND CERRADA_EN IS NULL ORDER BY PEDIDO, POSICION";
+    static final String SQL_IMEI_DE_SIMULADOR = "SELECT IMEI FROM Pedido_fila WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' FOR UPDATE";
+    static final String SQL_CERRAR_SIMULADOR = "UPDATE Pedido_fila SET IMEI = COALESCE(?, IMEI), CERRADA_EN = ?"
+            + " WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' AND CERRADA_EN IS NULL";
+    static final String SQL_CORREGIR_SIMULADOR = "UPDATE Pedido_fila SET IMEI = ? WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' AND CERRADA_EN IS NOT NULL";
+    static final String SQL_REABRIR_SIMULADOR = "UPDATE Pedido_fila SET IMEI = NULL, CERRADA_EN = NULL"
+            + " WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' AND CERRADA_EN IS NOT NULL";
+    static final String SQL_QUITAR_IMEI_SIMULADOR = "UPDATE Pedido_fila SET IMEI = NULL WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' AND CERRADA_EN IS NOT NULL";
+    static final String SQL_NOTA_SIMULADOR = "UPDATE Pedido_fila SET MARCA = ?, MARCA_NOTA = ?, MARCA_EN = ?, MARCA_USU = NULL"
+            + " WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' AND CERRADA_EN IS NULL";
+    static final String SQL_QUITAR_NOTA_SIMULADOR = "UPDATE Pedido_fila SET MARCA = NULL, MARCA_NOTA = NULL, MARCA_EN = NULL, MARCA_USU = NULL"
+            + " WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' AND CERRADA_EN IS NULL AND MARCA IS NOT NULL";
+    static final String SQL_MARCA_DE_SIMULADOR = "SELECT MARCA FROM Pedido_fila WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' FOR UPDATE";
+    static final String SQL_IMEI_EN_OTRA_SIMULADOR = "SELECT COUNT(*) FROM Pedido_fila WHERE ORIGEN = 'SIMULADOR' AND IMEI = ? AND ID_FILA <> ?";
     /** Escapa con la barra invertida: en MariaDB el literal '\\' es una sola barra. El numero de pedido de una fila de Amazon sin
      *  asociar no se busca (la web no lo enseña); el del historico (sin canal), el de las webs y el de las de Amazon asociadas, si.
      *  El IMEI se busca puesto y reservado (0.9.48.5: la fila que aparta un movil sale al buscar su IMEI). */
-    static final String SQL_BUSCAR = SQL_FILAS + " WHERE PLATAFORMA LIKE ? ESCAPE '\\\\' OR SKU LIKE ? ESCAPE '\\\\'"
+    static final String SQL_BUSCAR = SQL_FILAS + " WHERE ORIGEN %s 'SIMULADOR' AND (PLATAFORMA LIKE ? ESCAPE '\\\\' OR SKU LIKE ? ESCAPE '\\\\'"
             + " OR IMEI LIKE ? ESCAPE '\\\\' OR IMEI_RESERVADO LIKE ? ESCAPE '\\\\'"
             + " OR (PEDIDO LIKE ? ESCAPE '\\\\' AND (ASOCIADA_EN IS NOT NULL OR CANAL IS NULL"
-            + " OR CANAL NOT IN ('AMAZON', 'AMAZON_STOCKROOM'))) ORDER BY FECHA DESC, ID_FILA DESC LIMIT ?";
+            + " OR CANAL NOT IN ('AMAZON', 'AMAZON_STOCKROOM')))) ORDER BY FECHA DESC, ID_FILA DESC LIMIT ?";
     static final String SQL_POR_ID = SQL_FILAS + " WHERE ID_FILA = ?";
     /** Filas de ShippyPro con IMEI: las vivas (de cualquier fecha) y las cerradas con FECHA desde la fecha dada. */
-    static final String SQL_SHIPPYPRO_CON_IMEI_DESDE = SQL_FILAS + " WHERE ORIGEN = 'SHIPPYPRO' AND IMEI IS NOT NULL AND IMEI <> ''"
+    static final String SQL_SHIPPYPRO_CON_IMEI_DESDE = SQL_FILAS + " WHERE ORIGEN IN ('SHIPPYPRO', 'SIMULADOR') AND IMEI IS NOT NULL AND IMEI <> ''"
             + " AND (CERRADA_EN IS NULL OR FECHA >= ?)";
     static final String SQL_SHIPPYPRO_CON_IMEI = SQL_SHIPPYPRO_CON_IMEI_DESDE + " AND IMEI IN (%s) ORDER BY FECHA, ID_FILA";
     static final String SQL_FILA_BLOQUEADA = "SELECT IMEI, ORIGEN, MARCA, VALIDADA_IMEI, IMEI_RESERVADO FROM Pedido_fila WHERE ID_FILA = ? FOR UPDATE";
@@ -147,7 +166,7 @@ public class FilasDAO {
     static final String SQL_PODAR = "DELETE FROM Pedido_lectura WHERE INICIO < ?";
     /** Reserva de IMEI (spec reserva §5): las filas de ShippyPro que esperan telefono (vivas, sin marca y sin IMEI) y todas las que
      *  tienen una reserva, esten como esten. */
-    static final String SQL_CON_RESERVA_O_ESPERANDO = SQL_FILAS + " WHERE (ORIGEN = 'SHIPPYPRO' AND CERRADA_EN IS NULL AND MARCA IS NULL"
+    static final String SQL_CON_RESERVA_O_ESPERANDO = SQL_FILAS + " WHERE (ORIGEN IN ('SHIPPYPRO', 'SIMULADOR') AND CERRADA_EN IS NULL AND MARCA IS NULL"
             + " AND (IMEI IS NULL OR IMEI = '')) OR IMEI_RESERVADO IS NOT NULL ORDER BY ID_FILA";
     static final String SQL_FILA_RESERVA_BLOQUEADA = "SELECT ORIGEN, IMEI, MARCA, CERRADA_EN, IMEI_RESERVADO, SIN_STOCK_EN FROM Pedido_fila"
             + " WHERE ID_FILA = ? FOR UPDATE";
@@ -302,17 +321,91 @@ public class FilasDAO {
 
     /** Las filas con FECHA entre las dos fechas y, sea cual sea su fecha, las vivas; en orden de hoja. */
     public List<FilaPedido> delPeriodo(LocalDate desde, LocalDate hasta) {
-        return jdbc.query(SQL_DEL_PERIODO, FilasDAO::fila, fecha(desde), fecha(hasta));
+        return delPeriodo(desde, hasta, false);
+    }
+
+    /** Como {@link #delPeriodo(LocalDate, LocalDate)}; con {@code simulador} trae solo las del Simulador, y si no, solo las demas. */
+    public List<FilaPedido> delPeriodo(LocalDate desde, LocalDate hasta, boolean simulador) {
+        return jdbc.query(String.format(SQL_DEL_PERIODO, simulador ? "=" : "<>"), FilasDAO::fila, fecha(desde), fecha(hasta));
     }
 
     /** Las {@code tope + 1} filas mas recientes que contienen el texto en plataforma, SKU, IMEI o pedido, en orden de hoja
      *  (la mas antigua primero). Pedir una de mas permite saber si hay mas de {@code tope}. */
     public List<FilaPedido> buscar(String texto, int tope) {
+        return buscar(texto, tope, false);
+    }
+
+    /** Como {@link #buscar(String, int)}; con {@code simulador} busca solo entre las del Simulador, y si no, solo entre las demas. */
+    public List<FilaPedido> buscar(String texto, int tope, boolean simulador) {
         String patron = "%" + texto.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
-        List<FilaPedido> filas = new ArrayList<>(
-                jdbc.query(SQL_BUSCAR, FilasDAO::fila, patron, patron, patron, patron, patron, tope + 1));
+        List<FilaPedido> filas = new ArrayList<>(jdbc.query(String.format(SQL_BUSCAR, simulador ? "=" : "<>"), FilasDAO::fila,
+                patron, patron, patron, patron, patron, tope + 1));
         Collections.reverse(filas);
         return filas;
+    }
+
+    /** Las filas del Simulador de esos pedidos (cerradas o no) y todas las vivas, en orden de pedido y posicion; en tandas. */
+    public List<FilaPedido> deSimulador(Collection<String> pedidos) {
+        if (pedidos.isEmpty()) return jdbc.query(SQL_VIVAS_SIMULADOR, FilasDAO::fila);
+        Map<Integer, FilaPedido> porId = new LinkedHashMap<>();
+        for (List<String> tanda : trozos(List.copyOf(pedidos)))
+            for (FilaPedido f : jdbc.query(String.format(SQL_SIMULADOR_DE_PEDIDOS, marcas(tanda.size())), FilasDAO::fila, tanda.toArray()))
+                porId.putIfAbsent(f.id(), f);
+        return new ArrayList<>(porId.values());
+    }
+
+    private String imeiDeSimulador(int idFila) {
+        List<String> r = jdbc.query(SQL_IMEI_DE_SIMULADOR, (rs, n) -> rs.getString("IMEI"), idFila);
+        return r.isEmpty() ? null : r.get(0);
+    }
+
+    /** Cierra una fila viva del Simulador; con {@code imei} lo pone antes y apunta el cambio (sin usuario). Una fila ya cerrada o que no es
+     *  del Simulador no se toca ni se apunta. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void cerrarSimulador(int idFila, String imei, LocalDateTime ahora) {
+        String nuevo = imei == null ? null : AnchosNsys.corta(imei, AnchosPedidos.IMEI);
+        Timestamp t = Timestamp.valueOf(ahora);
+        String anterior = nuevo == null ? null : imeiDeSimulador(idFila);
+        if (jdbc.update(SQL_CERRAR_SIMULADOR, nuevo, t, idFila) == 1 && nuevo != null)
+            jdbc.update(SQL_CAMBIO, idFila, null, t, anterior, nuevo);
+    }
+
+    /** Corrige una fila cerrada del Simulador: IMEI nuevo, o {@code null} = reabrirla (sin IMEI y viva). Apunta el cambio (sin usuario). */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void corregirSimulador(int idFila, String imei, LocalDateTime ahora) {
+        String nuevo = imei == null ? null : AnchosNsys.corta(imei, AnchosPedidos.IMEI);
+        String anterior = imeiDeSimulador(idFila);
+        int filas = nuevo == null ? jdbc.update(SQL_REABRIR_SIMULADOR, idFila) : jdbc.update(SQL_CORREGIR_SIMULADOR, nuevo, idFila);
+        if (filas == 1) jdbc.update(SQL_CAMBIO, idFila, null, Timestamp.valueOf(ahora), anterior, nuevo);
+    }
+
+    /** La linea de una fila cerrada del Simulador desaparecio del Sheet: se le quita el IMEI (sigue cerrada) y se apunta. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void quitarImeiSimulador(int idFila, LocalDateTime ahora) {
+        String anterior = imeiDeSimulador(idFila);
+        if (jdbc.update(SQL_QUITAR_IMEI_SIMULADOR, idFila) == 1)
+            jdbc.update(SQL_CAMBIO, idFila, null, Timestamp.valueOf(ahora), anterior, null);
+    }
+
+    /** Pone ({@code marca} CANCELADO o EN_REVISION, con su nota) o quita ({@code marca} nula) la marca de una fila viva del Simulador y lo
+     *  apunta como las marcas manuales (MARCA / MARCA_QUITADA), sin usuario. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void notaSimulador(int idFila, String marca, String nota, LocalDateTime ahora) {
+        Timestamp t = Timestamp.valueOf(ahora);
+        if (marca == null) {
+            List<String> previa = jdbc.query(SQL_MARCA_DE_SIMULADOR, (rs, n) -> rs.getString("MARCA"), idFila);
+            if (jdbc.update(SQL_QUITAR_NOTA_SIMULADOR, idFila) == 1)
+                jdbc.update(SQL_CAMBIO_DETALLE, idFila, null, t, CambioImei.MARCA_QUITADA, previa.isEmpty() ? null : previa.get(0));
+            return;
+        }
+        if (jdbc.update(SQL_NOTA_SIMULADOR, marca, nota, t, idFila) == 1)
+            jdbc.update(SQL_CAMBIO_DETALLE, idFila, null, t, CambioImei.MARCA, nota == null ? marca : marca + SEP_DETALLE + nota);
+    }
+
+    /** Si otra fila del Simulador (abierta o cerrada) tiene ya ese IMEI; {@code idFila} se excluye (0 = fila aun sin insertar). */
+    public boolean imeiEnOtraFilaSimulador(String imei, int idFila) {
+        Integer n = jdbc.queryForObject(SQL_IMEI_EN_OTRA_SIMULADOR, Integer.class, AnchosNsys.corta(imei, AnchosPedidos.IMEI), idFila);
+        return n != null && n > 0;
     }
 
     public Optional<FilaPedido> porId(int id) {

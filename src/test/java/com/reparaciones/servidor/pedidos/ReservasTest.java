@@ -132,6 +132,28 @@ class ReservasTest {
         verify(dao, never()).apuntarSinStock(anyInt(), any());
     }
 
+    private static FilaPedido delSimulador(int id, String marca) {
+        return new FilaPedido(id, HOY, "Simulador", SKU, null, "S-" + id, HOY, SincroSimulador.ORIGEN, Canal.SIMULADOR, 1, null,
+                null, null, null, null, null, null, null, null, marca, null, null, null, null, null, null, null, null, null, null,
+                null, null, null);
+    }
+
+    @Test void unaFilaDelSimuladorSinImeiNiMarcaTambienReserva() {
+        filas(esperando(1), delSimulador(2, null));
+        stock(enStock(IMEI_1), enStock(IMEI_2));
+        Reservas.Resumen r = reservas.pasada(AHORA);
+        verify(dao).reservar(eq(1), anyString(), anyString(), eq(AHORA));
+        verify(dao).reservar(eq(2), anyString(), anyString(), eq(AHORA));
+        assertEquals(new Reservas.Resumen(2, 0, 0), r);
+    }
+
+    @Test void unaFilaDelSimuladorConMarcaNoReserva() {
+        filas(delSimulador(2, "CANCELADO"));
+        stock(enStock(IMEI_1));
+        reservas.pasada(AHORA);
+        verify(dao, never()).reservar(anyInt(), anyString(), anyString(), any());
+    }
+
     @Test void unaFilaConMarcaNoReserva() {
         filas(fila(1, null, "ESPERA_STOCK", null, null, null, null));
         stock(enStock(IMEI_1));
