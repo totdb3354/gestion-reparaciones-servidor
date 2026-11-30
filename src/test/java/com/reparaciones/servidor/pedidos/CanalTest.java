@@ -22,4 +22,12 @@ class CanalTest {
         assertFalse(Canal.AMAZON.esWeb());
         assertEquals("Amazon Stockroom", Canal.AMAZON_STOCKROOM.etiqueta());
     }
+
+    @Test void simuladorNoEsWebNiAmazonYNoSaleDelAjusteDeShippyPro() {
+        assertEquals("Simulador", Canal.SIMULADOR.etiqueta());
+        assertFalse(Canal.SIMULADOR.esWeb());
+        assertFalse(Canal.SIMULADOR.esAmazon());
+        assertNull(Canal.deHistorico("SIMULADOR"));
+        assertEquals(Map.of(), Canal.deAjuste("500:SIMULADOR"));
+    }
 }

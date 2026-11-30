@@ -54,6 +54,15 @@ class AceptaSkuTest {
         assertTrue(acepta.para(Canal.DISTRIBUIDORES, "i13128AzulA").productosBporA().isEmpty(), "B por A solo en Amazon");
     }
 
+    @Test void simuladorAceptaComoDistribuidores() {
+        Aceptacion d = acepta.para(Canal.DISTRIBUIDORES, "i13128AzulA");
+        Aceptacion s = acepta.para(Canal.SIMULADOR, "i13128AzulA");
+        assertNotNull(s);
+        assertEquals(d.productos(), s.productos());
+        assertTrue(s.productosBporA().isEmpty());
+        assertNull(acepta.para(Canal.SIMULADOR, "i13128AzulAP"), "el Simulador usa nuestro SKU, no el de Particulares");
+    }
+
     @Test void unSkuQueElMaestroNoConoceNoSeAcepta() {
         assertNull(acepta.para(Canal.AMAZON, "i99128VerdeA"));
         assertNull(acepta.para(Canal.DISTRIBUIDORES, null));

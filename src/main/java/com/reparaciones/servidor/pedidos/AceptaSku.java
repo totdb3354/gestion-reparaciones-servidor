@@ -39,7 +39,7 @@ public final class AceptaSku {
             case AMAZON, AMAZON_STOCKROOM -> amazon;
             case PARTICULARES -> particulares;
             case BACKIPHONE -> backiphone;
-            case DISTRIBUIDORES -> nuestro;
+            case DISTRIBUIDORES, SIMULADOR -> nuestro;
         };
         List<ProductoMaestro> productos = columna.get(s);
         if (productos == null || productos.isEmpty()) return null;

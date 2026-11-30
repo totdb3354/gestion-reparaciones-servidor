@@ -472,6 +472,26 @@ class RepartoTest {
         assertEquals(Arrays.asList("001", null), imeis(r));
     }
 
+    @Test void distribuidoresGanaAlSimuladorYElSimuladorAParticulares() {
+        Aceptacion webA = ac(false, "Azul", "A");
+        // Mismo SKU y fecha; dos moviles que valen: reservan Distribuidores y Simulador, Particulares se queda sin stock.
+        List<Reparto.Fila> filas = List.of(
+                fila(1, Canal.PARTICULARES, "ES", D1, webA),
+                fila(2, Canal.SIMULADOR, "ES", D1, webA),
+                fila(3, Canal.DISTRIBUIDORES, "ES", D1, webA));
+        List<Reparto.Resultado> r = de(filas, List.of(movil("001", "Azul", "A", D1), movil("002", "Azul", "A", D1)));
+        assertEquals(List.of(3, 2, 1), r.stream().map(Reparto.Resultado::idFila).toList());
+        assertNotNull(r.get(0).imei());
+        assertNotNull(r.get(1).imei());
+        assertNull(r.get(2).imei());
+    }
+
+    @Test void elSimuladorUsaLasReglasDeLasWebsNuncaOtroFormato() {
+        // Pide eSIM y el unico movil es de SIM fisica: como la web, sin reserva.
+        assertNull(unaFila(Canal.SIMULADOR, acMaestro(true, "Negro", "A"), movilMaestro("001", false, "Negro", "A", LISTOS)).imei());
+        assertEquals(1, unaFila(Canal.SIMULADOR, acMaestro(true, "Negro", "A"), movilMaestro("002", true, "Negro", "A", LISTOS)).puesto());
+    }
+
     @Test void ordenDeCanalDespuesFechaDespuesId() {
         Aceptacion webA = ac(false, "Azul", "A");
         List<Reparto.Fila> filas = List.of(
