@@ -44,20 +44,49 @@ class FilasControllerTest {
     // ---------------------------------------------------------------- GET /filas
 
     @Test void buscarConUnSoloCaracterEs400() {
-        assertEquals(400, estado(() -> controller.filas(null, null, "a")));
-        assertEquals(400, estado(() -> controller.filas(null, null, "  a ")));
+        assertEquals(400, estado(() -> controller.filas(null, null, "a", "pedidos")));
+        assertEquals(400, estado(() -> controller.filas(null, null, "  a ", "pedidos")));
         verifyNoInteractions(vista);
     }
 
     @Test void buscarSeRecortaYSinBuscarPasaElPeriodo() {
         ListaFilas vacia = new ListaFilas(List.of(), false);
-        when(vista.filas(any(), any(), any())).thenReturn(vacia);
+        when(vista.filas(any(), any(), any(), anyBoolean())).thenReturn(vacia);
 
-        assertSame(vacia, controller.filas(null, null, "  amz "));
-        verify(vista).filas(null, null, "amz");
+        assertSame(vacia, controller.filas(null, null, "  amz ", "pedidos"));
+        verify(vista).filas(null, null, "amz", false);
 
-        controller.filas(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 2, 1), "   ");
-        verify(vista).filas(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 2, 1), "");
+        controller.filas(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 2, 1), "   ", "pedidos");
+        verify(vista).filas(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 2, 1), "", false);
+    }
+
+    @Test void laVistaSimuladorPideSoloEsasFilas() {
+        ListaFilas vacia = new ListaFilas(List.of(), false);
+        when(vista.filas(any(), any(), any(), anyBoolean())).thenReturn(vacia);
+        assertSame(vacia, controller.filas(null, null, null, "simulador"));
+        verify(vista).filas(null, null, "", true);
+    }
+
+    @Test void unaVistaDesconocidaEs400() {
+        assertEquals(400, estado(() -> controller.filas(null, null, null, "otra")));
+        verifyNoInteractions(vista);
+    }
+
+    @Test void ponerImeiEnUnaLineaDelSimuladorEs409() {
+        when(dao.porId(5)).thenReturn(Optional.of(fila("SIMULADOR", null)));
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> controller.ponerImei(5, new PeticionImei(IMEI), super_, null));
+        assertEquals(409, e.getStatusCode().value());
+        assertEquals("Esta línea es del Simulador: el IMEI se teclea allí", e.getReason());
+        verify(dao, never()).ponerImei(anyInt(), any(), any(), any(), any());
+    }
+
+    @Test void marcaFaltaEnviarYValidacionEnUnaLineaDelSimuladorTambienSon409() {
+        when(dao.porId(5)).thenReturn(Optional.of(fila("SIMULADOR", null)));
+        assertEquals(409, estado(() -> controller.ponerMarca(5, new PeticionMarca("CANCELADO", null, null), super_, null)));
+        assertEquals(409, estado(() -> controller.ponerFaltaEnviar(5, new PeticionFaltaEnviar(true), super_, null)));
+        assertEquals(409, estado(() -> controller.ponerValidacion(5, new PeticionValidacion(true, null), super_, null)));
+        verify(dao, never()).ponerMarca(anyInt(), any(), any(), any(), any(), any());
     }
 
     // ---------------------------------------------------------------- recomendados

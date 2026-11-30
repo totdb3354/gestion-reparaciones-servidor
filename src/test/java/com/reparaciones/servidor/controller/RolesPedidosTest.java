@@ -66,6 +66,7 @@ class RolesPedidosTest {
     /** Las cinco rutas, cada una con su peticion para un token dado. */
     private static final List<java.util.function.Function<String, MockHttpServletRequestBuilder>> RUTAS = List.of(
             t -> get("/api/pedidos/filas").header("Authorization", t),
+            t -> get("/api/pedidos/filas?vista=simulador").header("Authorization", t),
             t -> get("/api/pedidos/filas/5/recomendados").header("Authorization", t),
             t -> put("/api/pedidos/filas/5/imei").header("Authorization", t)
                     .contentType(MediaType.APPLICATION_JSON).content("{\"imei\":\"350000000000001\"}"),
@@ -86,7 +87,7 @@ class RolesPedidosTest {
     }
 
     @Test void supertecnicoYAdminLasUsan() throws Exception {
-        when(vista.filas(any(), any(), any())).thenReturn(new ListaFilas(List.of(), false));
+        when(vista.filas(any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(new ListaFilas(List.of(), false));
         when(vista.recomendados(anyInt())).thenReturn(Optional.of(List.of()));
         when(vista.fuentes()).thenReturn(List.of());
         when(dao.porBuscar(any())).thenReturn(List.of());
