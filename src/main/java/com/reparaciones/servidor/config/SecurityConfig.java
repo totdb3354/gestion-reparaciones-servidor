@@ -63,6 +63,10 @@ public class SecurityConfig {
                 .authenticationProvider(authenticationProvider())
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                        // El canal SSE (/api/eventos) se completa en un despacho ASYNC de la misma petición, que ya pasó la
+                        // autorización en su despacho REQUEST; sin esto Spring Security lo rechazaría con la respuesta ya
+                        // empezada.
+                        .dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
                         .requestMatchers("/api/auth/login").permitAll()
                         // Solo la clave de maquina (ClaveVendidosFilter) da este rol; ningun rol de usuario lo tiene.
                         .requestMatchers(ClaveVendidosFilter.RUTA).hasRole(ClaveVendidosFilter.ROL)

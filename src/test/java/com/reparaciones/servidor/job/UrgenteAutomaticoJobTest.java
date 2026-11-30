@@ -1,5 +1,6 @@
 package com.reparaciones.servidor.job;
 
+import com.reparaciones.servidor.avisos.AvisosTaller;
 import com.reparaciones.servidor.dao.ReparacionDAO;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -28,7 +29,7 @@ class UrgenteAutomaticoJobTest {
 
         ReparacionDAO dao = mock(ReparacionDAO.class);
         when(dao.marcarUrgentesClienteVencidas(any())).thenReturn(3);
-        UrgenteAutomaticoJob job = new UrgenteAutomaticoJob(dao, fixed);
+        UrgenteAutomaticoJob job = new UrgenteAutomaticoJob(dao, mock(AvisosTaller.class), fixed);
         job.ejecutar();
         verify(dao, times(1)).marcarUrgentesClienteVencidas(eq(expected));
     }
@@ -40,9 +41,26 @@ class UrgenteAutomaticoJobTest {
         // (inexistente) y el contexto no arranca.
         try (AnnotationConfigApplicationContext ctx = new AnnotationConfigApplicationContext()) {
             ctx.registerBean(ReparacionDAO.class, () -> mock(ReparacionDAO.class));
+            ctx.registerBean(AvisosTaller.class, () -> mock(AvisosTaller.class));
             ctx.register(UrgenteAutomaticoJob.class);
             ctx.refresh();
             assertNotNull(ctx.getBean(UrgenteAutomaticoJob.class));
         }
+    }
+
+    @Test
+    void ejecutar_avisaSoloSiMarcaAlgo() {
+        Clock fixed = Clock.fixed(Instant.parse("2026-06-24T07:30:00Z"), ZoneId.of("Europe/Madrid"));
+        ReparacionDAO dao = mock(ReparacionDAO.class);
+        AvisosTaller avisos = mock(AvisosTaller.class);
+        UrgenteAutomaticoJob job = new UrgenteAutomaticoJob(dao, avisos, fixed);
+
+        when(dao.marcarUrgentesClienteVencidas(any())).thenReturn(0);
+        job.ejecutar();
+        verifyNoInteractions(avisos);
+
+        when(dao.marcarUrgentesClienteVencidas(any())).thenReturn(2);
+        job.ejecutar();
+        verify(avisos).avisarCambio();
     }
 }
