@@ -6,7 +6,7 @@ El servidor se despliega en contenedores Docker, junto a la web, y ya no se ejec
 
 ## Imagen
 
-El `Dockerfile` de este repo construye la imagen en dos fases: `eclipse-temurin:17-jdk` con Maven para compilar el JAR, y `eclipse-temurin:17-jre` para ejecutarlo.
+El `Dockerfile` de este repo construye la imagen en dos fases: `maven:3.9-eclipse-temurin-17` para compilar el JAR (las dependencias en su propia capa, sin `apt-get`) y `eclipse-temurin:17-jre` para ejecutarlo.
 
 ## Ficheros de despliegue de referencia
 
