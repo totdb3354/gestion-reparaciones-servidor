@@ -651,6 +651,12 @@ class FilasDAOTest {
         verify(jdbc).update(eq(FilasDAO.SQL_CAMBIO), eq(8), isNull(), eq(Timestamp.valueOf(AHORA)), eq("356001112223331"), isNull());
     }
 
+    @Test void corregirSimuladorConElMismoImeiNoHaceNada() {
+        imeiPrevio("356001112223331");
+        dao.corregirSimulador(7, "356001112223331", AHORA);
+        verify(jdbc, never()).update(anyString(), any(Object[].class));
+    }
+
     @Test void corregirSimuladorSiNoTocaNingunaFilaNoApunta() {
         when(jdbc.update(anyString(), any(Object[].class))).thenReturn(0);
         dao.corregirSimulador(7, "356001112223332", AHORA);
@@ -676,7 +682,9 @@ class FilasDAOTest {
         when(jdbc.query(startsWith("SELECT MARCA FROM Pedido_fila"), any(RowMapper.class), any(Object[].class)))
                 .thenReturn(List.of("CANCELADO"));
         dao.notaSimulador(7, null, null, AHORA);
-        verify(jdbc).update(contains("SET MARCA = NULL, MARCA_NOTA = NULL, MARCA_EN = NULL, MARCA_USU = NULL"), eq(7));
+        // Quitar la marca vale tambien en filas cerradas (el planificador cierra y quita la marca en la misma pasada), pero solo la «Simulador: ».
+        verify(jdbc).update(eq("UPDATE Pedido_fila SET MARCA = NULL, MARCA_NOTA = NULL, MARCA_EN = NULL, MARCA_USU = NULL"
+                + " WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' AND MARCA IS NOT NULL AND MARCA_NOTA LIKE 'Simulador: %'"), eq(7));
         verify(jdbc).update(eq(FilasDAO.SQL_CAMBIO_DETALLE), eq(7), isNull(), eq(Timestamp.valueOf(AHORA)), eq("MARCA_QUITADA"), eq("CANCELADO"));
     }
 

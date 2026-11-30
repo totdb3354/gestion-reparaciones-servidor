@@ -144,16 +144,25 @@ class BotDAOTest {
         when(historica.getTimestamp("CERRADA_EN")).thenReturn(Timestamp.valueOf(cierre));
         when(historica.getString("ORIGEN")).thenReturn("HISTORICO");
 
+        // Una fila del Simulador tambien llega como «historico»: cerrada con IMEI = el IMEI se tecleo alli, vendido.
+        java.sql.ResultSet simulador = mock(java.sql.ResultSet.class);
+        when(simulador.getString("IMEI")).thenReturn(imei);
+        when(simulador.getInt("ID_FILA")).thenReturn(200);
+        when(simulador.getTimestamp("CERRADA_EN")).thenReturn(Timestamp.valueOf(cierre));
+        when(simulador.getString("ORIGEN")).thenReturn("SIMULADOR");
+
         when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class))).thenAnswer(inv -> {
             RowMapper<Object> mapper = inv.getArgument(1);
             mapper.mapRow(cancelada, 0);
             mapper.mapRow(historica, 1);
+            mapper.mapRow(simulador, 2);
             return null;
         });
 
         List<ReglaDevoluciones.FilaConImei> filas = dao.filasConImei(List.of(imei)).get(imei);
         assertEquals(new ReglaDevoluciones.FilaConImei(29200, null, null, null, null, true, marca, "Juan", null, false), filas.get(0));
         assertEquals(new ReglaDevoluciones.FilaConImei(100, cierre, null, null, null, false, null, null, null, true), filas.get(1));
+        assertEquals(new ReglaDevoluciones.FilaConImei(200, cierre, null, null, null, false, null, null, null, true), filas.get(2));
     }
 
     @SuppressWarnings("unchecked")

@@ -250,6 +250,13 @@ class ReglaDevolucionesTest {
         assertEquals(SALIDA, v.salida());
     }
 
+    @Test void unaFilaCerradaDelSimuladorConImeiCuentaComoVendida() {
+        LocalDateTime c = dia(1, 10);
+        // El BotDAO marca como «historico» (sin envio, sin apunte) la fila cerrada del Simulador: el IMEI se tecleo alli, esta vendido.
+        FilaConImei simulador = new FilaConImei(200, c, null, null, null, false, null, null, null, true);
+        assertEquals(Tipo.NADA, conFilas(SALIDA, List.of(simulador), List.of()).tipo());
+    }
+
     @Test void valeLaSalidaMasReciente() {
         Salida vieja = new Salida(29116, BOT.minusMinutes(1), "Ana", ReglaDevoluciones.SALIDA_IMEI);
         Veredicto v = conFilas(vieja, List.of(cancelada(null)), List.of());

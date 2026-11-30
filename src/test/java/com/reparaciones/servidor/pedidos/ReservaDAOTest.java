@@ -76,6 +76,13 @@ class ReservaDAOTest {
         orden.verify(jdbc).update(APUNTE, 5, null, T, null, IMEI_1, CambioImei.RESERVADO, "Puesto 1 · Caja · Listos · A-");
     }
 
+    @Test void reservarTambienReservaUnaFilaDelSimulador() {
+        bloqueada("SIMULADOR", null, null, null, null, null);
+        assertTrue(dao.reservar(5, IMEI_1, "Puesto 1", AHORA));
+        verify(jdbc).update(RESERVAR, IMEI_1, T, 5);
+        verify(jdbc).update(APUNTE, 5, null, T, null, IMEI_1, CambioImei.RESERVADO, "Puesto 1");
+    }
+
     @Test void reservarGuardaElImeiSinEspaciosYCortaElPorque() {
         esperando();
         assertTrue(dao.reservar(5, " " + IMEI_1 + " ", "x".repeat(300), AHORA));
@@ -191,6 +198,13 @@ class ReservaDAOTest {
         orden.verify(jdbc).query(eq(BLOQUEO), any(RowMapper.class), eq(5));
         orden.verify(jdbc).update(SIN_STOCK, T, 5);
         orden.verify(jdbc).update(APUNTE_TIPO, 5, null, T, CambioImei.SIN_STOCK);
+    }
+
+    @Test void apuntarSinStockTambienApuntaEnUnaFilaDelSimulador() {
+        bloqueada("SIMULADOR", null, null, null, null, null);
+        dao.apuntarSinStock(5, AHORA);
+        verify(jdbc).update(SIN_STOCK, T, 5);
+        verify(jdbc).update(APUNTE_TIPO, 5, null, T, CambioImei.SIN_STOCK);
     }
 
     @Test void apuntarSinStockNoRepiteNiApuntaEnUnaFilaQueYaNoEspera() {

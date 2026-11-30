@@ -79,7 +79,7 @@ public class FilasDAO {
     static final String SQL_NOTA_SIMULADOR = "UPDATE Pedido_fila SET MARCA = ?, MARCA_NOTA = ?, MARCA_EN = ?, MARCA_USU = NULL"
             + " WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' AND CERRADA_EN IS NULL";
     static final String SQL_QUITAR_NOTA_SIMULADOR = "UPDATE Pedido_fila SET MARCA = NULL, MARCA_NOTA = NULL, MARCA_EN = NULL, MARCA_USU = NULL"
-            + " WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' AND CERRADA_EN IS NULL AND MARCA IS NOT NULL";
+            + " WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' AND MARCA IS NOT NULL AND MARCA_NOTA LIKE 'Simulador: %'";
     static final String SQL_MARCA_DE_SIMULADOR = "SELECT MARCA FROM Pedido_fila WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' FOR UPDATE";
     static final String SQL_IMEI_EN_OTRA_SIMULADOR = "SELECT COUNT(*) FROM Pedido_fila WHERE ORIGEN = 'SIMULADOR' AND IMEI = ? AND ID_FILA <> ?";
     /** Escapa con la barra invertida: en MariaDB el literal '\\' es una sola barra. El numero de pedido de una fila de Amazon sin
@@ -375,6 +375,7 @@ public class FilasDAO {
     public void corregirSimulador(int idFila, String imei, LocalDateTime ahora) {
         String nuevo = imei == null ? null : AnchosNsys.corta(imei, AnchosPedidos.IMEI);
         String anterior = imeiDeSimulador(idFila);
+        if (nuevo != null && nuevo.equals(anterior)) return; // mismo IMEI: nada que corregir ni apuntar
         int filas = nuevo == null ? jdbc.update(SQL_REABRIR_SIMULADOR, idFila) : jdbc.update(SQL_CORREGIR_SIMULADOR, nuevo, idFila);
         if (filas == 1) jdbc.update(SQL_CAMBIO, idFila, null, Timestamp.valueOf(ahora), anterior, nuevo);
     }
@@ -387,7 +388,7 @@ public class FilasDAO {
             jdbc.update(SQL_CAMBIO, idFila, null, Timestamp.valueOf(ahora), anterior, null);
     }
 
-    /** Pone ({@code marca} CANCELADO o EN_REVISION, con su nota) o quita ({@code marca} nula) la marca de una fila viva del Simulador y lo
+    /** Pone ({@code marca} CANCELADO o EN_REVISION, con su nota) o quita ({@code marca} nula) la marca de una fila del Simulador (poner solo en las vivas; quitar tambien en las cerradas) y lo
      *  apunta como las marcas manuales (MARCA / MARCA_QUITADA), sin usuario. */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void notaSimulador(int idFila, String marca, String nota, LocalDateTime ahora) {
@@ -792,9 +793,9 @@ public class FilasDAO {
             return imei == null || imei.isBlank();
         }
 
-        /** Viva, de ShippyPro, sin marca, sin IMEI y sin reserva: la que puede reservar. */
+        /** Viva, de ShippyPro o del Simulador, sin marca, sin IMEI y sin reserva: la que puede reservar. */
         boolean esperando() {
-            return "SHIPPYPRO".equals(origen) && cerradaEn == null && marca == null && sinImei() && reservado == null;
+            return ("SHIPPYPRO".equals(origen) || SincroSimulador.ORIGEN.equals(origen)) && cerradaEn == null && marca == null && sinImei() && reservado == null;
         }
     }
 
@@ -805,8 +806,8 @@ public class FilasDAO {
                 .stream().findFirst();
     }
 
-    /** Aparta {@code imei} para la fila: solo si, con la fila bloqueada, sigue esperando telefono (viva, de ShippyPro, sin marca, sin
-     *  IMEI y sin reserva) y el IMEI cabe en la columna. Pone IMEI_RESERVADO y RESERVADA_EN, borra SIN_STOCK_EN y apunta RESERVADO
+    /** Aparta {@code imei} para la fila: solo si, con la fila bloqueada, sigue esperando telefono (viva, de ShippyPro o del Simulador, sin marca,
+     *  sin IMEI y sin reserva) y el IMEI cabe en la columna. Pone IMEI_RESERVADO y RESERVADA_EN, borra SIN_STOCK_EN y apunta RESERVADO
      *  (IMEI_NUEVO = el reservado, DETALLE = el porque). Sin usuario: lo hace la pasada. true si reservo. */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public boolean reservar(int idFila, String imei, String porque, LocalDateTime ahora) {
