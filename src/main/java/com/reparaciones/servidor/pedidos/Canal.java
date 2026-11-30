@@ -10,7 +10,9 @@ import java.util.Map;
 /** El canal de un pedido (spec pieza 2 §4.1). */
 public enum Canal {
     AMAZON("Amazon"), AMAZON_STOCKROOM("Amazon Stockroom"), DISTRIBUIDORES("Distribuidores"), PARTICULARES("Particulares"),
-    BACKIPHONE("BackiPhone");
+    BACKIPHONE("BackiPhone"),
+    /** Ventas directas del Simulador de movimientos (fase 1: pedidos de Geekmarket). No es web ni Amazon: no pasa por ShippyPro. */
+    SIMULADOR("Simulador");
 
     private static final Logger log = LoggerFactory.getLogger(Canal.class);
     private final String etiqueta;
@@ -54,6 +56,7 @@ public enum Canal {
             }
             try {
                 Canal c = Canal.valueOf(partes[1].strip().toUpperCase(Locale.ROOT));
+                if (c == SIMULADOR) throw new IllegalArgumentException("el Simulador no pasa por ShippyPro");
                 canales.put(partes[0].strip(), c);
             } catch (IllegalArgumentException e) {
                 log.warn("Pedidos: «{}» en pedidos.shippypro.canales no es un canal de ShippyPro", partes[1].strip());

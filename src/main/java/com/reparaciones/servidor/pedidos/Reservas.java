@@ -8,6 +8,8 @@ import com.reparaciones.servidor.nsys.NsysDAO;
 import com.reparaciones.servidor.nsys.TallerNsys;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
@@ -26,8 +28,8 @@ import java.util.function.Function;
  *  esperan y apunta «sin stock» a las que se quedan sin. Motivos para soltar (DETALLE de RESERVA_QUITADA): {@link #CANCELADA},
  *  {@link #MARCADA}, {@link #YA_NO_ESTA}, {@link #CON_ETIQUETA}, {@link #ENVIADA_SIN_IMEI} (la fila se envio sin IMEI: logistica
  *  seguramente mando ese movil sin teclearlo, asi que las devoluciones NO deben devolverlo a stock), {@link #NO_ENCONTRADO},
- *  {@link #PUESTO_EN_OTRA} y {@link #NO_DISPONIBLE}. Las devoluciones del bot ({@code bot.Devoluciones}) siguen el criterio de la
- *  0.9.47: devuelven CANCELADA y MARCADA (y RESERVA_SUSTITUIDA), dejan YA_NO_ESTA «sin destino» (una persona
+ *  {@link #PUESTO_EN_OTRA}, {@link #NO_DISPONIBLE} y {@link #SIMULADOR_APAGADO}. Las devoluciones del bot ({@code bot.Devoluciones})
+ *  siguen el criterio de la 0.9.47: devuelven CANCELADA y MARCADA (y RESERVA_SUSTITUIDA), dejan YA_NO_ESTA «sin destino» (una persona
  *  comprueba si salio) y no tocan el resto. Cada escritura es una transaccion por fila con la fila bloqueada
  *  ({@link FilasDAO}), para no pisar a una persona que ponga el IMEI a la vez. */
 @Service
@@ -54,6 +56,9 @@ public class Reservas {
     public static final String EN_PEDIDOS_REALIZADOS = "EN_PEDIDOS_REALIZADOS";
     /** Lo que salio seguramente con el pedido (sin teclearlo): no se vuelve a reservar en {@link #DIAS_SALIDOS} dias. */
     static final int DIAS_SALIDOS = 30;
+    /** Con la lectura del Simulador apagada (vuelta atras), las reservas de sus filas se sueltan: el movil queda libre. No es una
+     *  salida (ni el bot ni {@link FilasDAO#reservasQueSalieron} lo cuentan): esas reservas nunca llegaron al bot. */
+    public static final String SIMULADOR_APAGADO = "SIMULADOR_APAGADO";
     /** El IMEI reservado se tecleo en otra fila. */
     public static final String PUESTO_EN_OTRA = "PUESTO_EN_OTRA";
     /** Las cajas de NSYS donde una persona deja un movil que no encuentra. */
@@ -67,10 +72,20 @@ public class Reservas {
     private final NsysDAO nsysDao;
     private final TallerNsys taller;
 
+    private final boolean simuladorActivo;
+
+    /** Para las pruebas: con la lectura del Simulador encendida. */
     public Reservas(FilasDAO dao, NsysDAO nsysDao, TallerNsys taller) {
+        this(dao, nsysDao, taller, true);
+    }
+
+    @Autowired
+    public Reservas(FilasDAO dao, NsysDAO nsysDao, TallerNsys taller,
+                    @Value("${pedidos.simulador.activo:false}") boolean simuladorActivo) {
         this.dao = dao;
         this.nsysDao = nsysDao;
         this.taller = taller;
+        this.simuladorActivo = simuladorActivo;
     }
 
     public Resumen pasada(LocalDateTime ahora) {
@@ -110,7 +125,8 @@ public class Reservas {
             vale = taller.valedorDeTodos();
             for (FilaPedido f : conReserva) {
                 String clave = NsysDAO.claveCruce(f.imeiReservado());
-                String motivo = motivoParaSoltar(f, moviles.get(clave), vale, puestos.containsKey(clave), dao.reservadosAlBot());
+                String motivo = !simuladorActivo && delSimulador(f) ? SIMULADOR_APAGADO
+                        : motivoParaSoltar(f, moviles.get(clave), vale, puestos.containsKey(clave), dao.reservadosAlBot());
                 if (motivo == null) {
                     retenidos.add(clave);
                     continue;
@@ -172,7 +188,8 @@ public class Reservas {
     /** El motivo para soltar la reserva de una fila sin IMEI, o null si sigue valiendo. {@code movil}: el lote mas reciente del IMEI
      *  reservado (null si no esta en el espejo); {@code puesto}: el IMEI esta puesto en otra fila; {@code alBot}: el bot descuenta
      *  los reservados, asi que «de pedido» puede ser el descuento de esta misma reserva y sigue valiendo. Sin {@code alBot}, un
-     *  reservado «de pedido» se suelta como {@link #EN_PEDIDOS_REALIZADOS}. */
+     *  reservado «de pedido» se suelta como {@link #EN_PEDIDOS_REALIZADOS}. Las reservas del Simulador nunca van al bot: para sus
+     *  filas {@code alBot} no cuenta. */
     static String motivoParaSoltar(FilaPedido f, MovilNsys movil, Function<MovilNsys, LoQueVale.Valor> vale, boolean puesto,
                                    boolean alBot) {
         if (f.cerradaEn() != null && f.envioFecha() != null) return ENVIADA_SIN_IMEI;
@@ -183,7 +200,7 @@ public class Reservas {
         if (movil == null) return NO_DISPONIBLE;
         if (CAJAS_REVISAR.contains(Normalizacion.caja(movil.location()))) return NO_ENCONTRADO;
         EstadoMovil estado = movil.estado() == null ? null : movil.estado().conGrado(grado(movil, vale));
-        if (estado == EstadoMovil.DE_PEDIDO && !alBot) return EN_PEDIDOS_REALIZADOS;
+        if (estado == EstadoMovil.DE_PEDIDO && !(alBot && !delSimulador(f))) return EN_PEDIDOS_REALIZADOS;
         if (estado != EstadoMovil.STOCK && estado != EstadoMovil.DE_PEDIDO) return NO_DISPONIBLE;
         if (puesto) return PUESTO_EN_OTRA;
         return null;
@@ -198,8 +215,13 @@ public class Reservas {
         return f.imei() != null && !f.imei().isBlank();
     }
 
-    /** Puede reservar (spec §2): de ShippyPro, viva, sin marca, sin IMEI y con canal. */
-    private static boolean espera(FilaPedido f) {
-        return "SHIPPYPRO".equals(f.origen()) && f.viva() && f.marca() == null && !conImei(f) && f.canal() != null;
+    private static boolean delSimulador(FilaPedido f) {
+        return SincroSimulador.ORIGEN.equals(f.origen());
+    }
+
+    /** Puede reservar (spec §2): de ShippyPro (o del Simulador, si su lectura esta encendida), viva, sin marca, sin IMEI y con canal. */
+    private boolean espera(FilaPedido f) {
+        return ("SHIPPYPRO".equals(f.origen()) || (simuladorActivo && delSimulador(f))) && f.viva() && f.marca() == null && !conImei(f)
+                && f.canal() != null;
     }
 }

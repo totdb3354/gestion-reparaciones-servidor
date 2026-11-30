@@ -61,7 +61,7 @@ class ReservaDAOTest {
 
     @Test void conReservaOEsperandoPideLasVivasSinMarcaNiImeiYLasReservadas() {
         dao.conReservaOEsperando();
-        verify(jdbc).query(eq(FilasDAO.SQL_FILAS + " WHERE (ORIGEN = 'SHIPPYPRO' AND CERRADA_EN IS NULL AND MARCA IS NULL"
+        verify(jdbc).query(eq(FilasDAO.SQL_FILAS + " WHERE (ORIGEN IN ('SHIPPYPRO', 'SIMULADOR') AND CERRADA_EN IS NULL AND MARCA IS NULL"
                 + " AND (IMEI IS NULL OR IMEI = '')) OR IMEI_RESERVADO IS NOT NULL ORDER BY ID_FILA"), any(RowMapper.class));
     }
 
@@ -74,6 +74,13 @@ class ReservaDAOTest {
         orden.verify(jdbc).query(eq(BLOQUEO), any(RowMapper.class), eq(5));
         orden.verify(jdbc).update(RESERVAR, IMEI_1, T, 5);
         orden.verify(jdbc).update(APUNTE, 5, null, T, null, IMEI_1, CambioImei.RESERVADO, "Puesto 1 · Caja · Listos · A-");
+    }
+
+    @Test void reservarTambienReservaUnaFilaDelSimulador() {
+        bloqueada("SIMULADOR", null, null, null, null, null);
+        assertTrue(dao.reservar(5, IMEI_1, "Puesto 1", AHORA));
+        verify(jdbc).update(RESERVAR, IMEI_1, T, 5);
+        verify(jdbc).update(APUNTE, 5, null, T, null, IMEI_1, CambioImei.RESERVADO, "Puesto 1");
     }
 
     @Test void reservarGuardaElImeiSinEspaciosYCortaElPorque() {
@@ -191,6 +198,13 @@ class ReservaDAOTest {
         orden.verify(jdbc).query(eq(BLOQUEO), any(RowMapper.class), eq(5));
         orden.verify(jdbc).update(SIN_STOCK, T, 5);
         orden.verify(jdbc).update(APUNTE_TIPO, 5, null, T, CambioImei.SIN_STOCK);
+    }
+
+    @Test void apuntarSinStockTambienApuntaEnUnaFilaDelSimulador() {
+        bloqueada("SIMULADOR", null, null, null, null, null);
+        dao.apuntarSinStock(5, AHORA);
+        verify(jdbc).update(SIN_STOCK, T, 5);
+        verify(jdbc).update(APUNTE_TIPO, 5, null, T, CambioImei.SIN_STOCK);
     }
 
     @Test void apuntarSinStockNoRepiteNiApuntaEnUnaFilaQueYaNoEspera() {

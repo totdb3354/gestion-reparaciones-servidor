@@ -193,10 +193,16 @@ public class BotDAO {
         return porImei;
     }
 
+    /** Fila que cuenta como venta ya hecha: la de la hoja antigua (HISTORICO) y la del Simulador (cerrada con IMEI = el IMEI se tecleo
+     *  alli: ese movil esta vendido a ese cliente). Nunca es «Ya no esta en ShippyPro». */
+    private static boolean esVentaPasada(String origen) {
+        return "HISTORICO".equals(origen) || "SIMULADOR".equals(origen);
+    }
+
     private static ReglaDevoluciones.FilaConImei filaConImei(ResultSet rs, boolean cancelada, LocalDateTime puestoEn) throws SQLException {
         return new ReglaDevoluciones.FilaConImei(rs.getInt("ID_FILA"), fecha(rs, "CERRADA_EN"), fecha(rs, "ENVIO_FECHA"),
                 fecha(rs, "IMPRESA_EN"), fecha(rs, "FALTA_ENVIAR_EN"), cancelada, cancelada ? fecha(rs, "MARCA_EN") : null,
-                cancelada ? rs.getString("MARCA_POR") : null, puestoEn, "HISTORICO".equals(rs.getString("ORIGEN")));
+                cancelada ? rs.getString("MARCA_POR") : null, puestoEn, esVentaPasada(rs.getString("ORIGEN")));
     }
 
     /** Por IMEI, las fechas en que NSYS registra que el movil volvio a la empresa (cualquier lote). */

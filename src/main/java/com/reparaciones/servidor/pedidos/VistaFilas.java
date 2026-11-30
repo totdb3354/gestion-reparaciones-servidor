@@ -72,13 +72,18 @@ public class VistaFilas {
     /** Sin {@code buscar}: las del periodo (por defecto, el ultimo mes hasta hoy) y las vivas. Con {@code buscar}: las 500 mas
      *  recientes de todo el historico que lo contienen. */
     public ListaFilas filas(LocalDate desde, LocalDate hasta, String buscar) {
+        return filas(desde, hasta, buscar, false);
+    }
+
+    /** Como {@link #filas(LocalDate, LocalDate, String)}; con {@code simulador} trae solo las lineas del Simulador. */
+    public ListaFilas filas(LocalDate desde, LocalDate hasta, String buscar, boolean simulador) {
         String texto = buscar == null ? "" : buscar.strip();
         if (texto.isEmpty()) {
             LocalDate fin = hasta != null ? hasta : LocalDate.now(clock);
             LocalDate inicio = desde != null ? desde : fin.minusMonths(1);
-            return new ListaFilas(vistas(dao.delPeriodo(inicio, fin)), false);
+            return new ListaFilas(vistas(simulador ? dao.delPeriodo(inicio, fin, true) : dao.delPeriodo(inicio, fin)), false);
         }
-        List<FilaPedido> encontradas = new ArrayList<>(dao.buscar(texto, TOPE_BUSQUEDA));
+        List<FilaPedido> encontradas = new ArrayList<>(simulador ? dao.buscar(texto, TOPE_BUSQUEDA, true) : dao.buscar(texto, TOPE_BUSQUEDA));
         boolean hayMas = encontradas.size() > TOPE_BUSQUEDA;
         if (hayMas) encontradas.remove(0); // en orden de hoja: la primera es la mas antigua
         return new ListaFilas(vistas(encontradas), hayMas);
@@ -205,7 +210,7 @@ public class VistaFilas {
                 salidaDesde = FechaSalida.desde(f.canal(), pedido, festivos);
             }
             vistas.add(new FilaVista(f.id(), f.fecha(), f.plataforma(), f.sku(), f.imei(), f.pedido(), f.fechaCompra(), estado,
-                    !HISTORICO.equals(estado), f.envioFecha(), f.transportista(), f.seguimiento(),
+                    !HISTORICO.equals(estado) && !SincroSimulador.ORIGEN.equals(f.origen()), f.envioFecha(), f.transportista(), f.seguimiento(),
                     f.impresaEn(), f.tieneEtiqueta(),
                     aviso == null ? null : aviso.nivel(), aviso == null ? null : aviso.motivo(),
                     aviso == null ? null : aviso.skuMovil(), aviso == null ? null : aviso.caja(), canal(f), f.faltaEnviarEn(), f.sincronizadaEn(),

@@ -133,6 +133,28 @@ class ClienteSheetsTest {
         assertFalse(e.getMessage().contains("hoja-secreta"));
     }
 
+    @Test void leerUltimasPideSoloLasUltimasFilasConSuNumeroReal() throws Exception {
+        FormatoHoja f = new FormatoHoja(List.of("Order id", "Fecha", "Cliente", "SKU", "IMEI"), List.of());
+        String cab = "{\"values\":[[\"Order id\",\"Linea facturación\",\"Forma de pago\",\"Fecha\",\"Fecha factura\",\"Cliente\",\"SKU\","
+                + "\"Cantidad\",\"Precio total\",\"Precio\",\"IVA\",\"IMEI\"]]}";
+        doReturn(respuesta(cab), respuesta(filasDe("Registro actividad", 100)),
+                respuesta("{\"values\":[[6572,\"X\",\"T\",46356,\"\",\"Cliente\",\"i15256AzulA\",1,454,454,\"\",\"\"]]}"))
+                .when(http).sendAsync(any(HttpRequest.class), any());
+
+        TablaHoja t = sheets.leerUltimas("hoja-1", "Registro actividad", f, 10);
+
+        assertEquals(List.of(91), t.filas().stream().map(TablaHoja.Fila::numero).toList());
+        List<String> r = rangos();
+        assertTrue(r.get(2).endsWith("/values/'Registro actividad'!A91:L100"), r.get(2));
+    }
+
+    @Test void leerUltimasConMenosFilasQueLasPedidasEmpiezaEnLaDos() throws Exception {
+        FormatoHoja f = new FormatoHoja(List.of("SKU"), List.of());
+        doReturn(respuesta("{\"values\":[[\"SKU\"]]}"), respuesta(filasDe("P", 3)), respuesta("{\"values\":[[\"a\"],[\"b\"]]}"))
+                .when(http).sendAsync(any(HttpRequest.class), any());
+        assertEquals(List.of(2, 3), sheets.leerUltimas("h", "P", f, 5000).filas().stream().map(TablaHoja.Fila::numero).toList());
+    }
+
     @Test void lasLetrasDeLasColumnas() {
         assertEquals(List.of("A", "Z", "AA", "AF"), List.of(ClienteSheets.letra(0), ClienteSheets.letra(25),
                 ClienteSheets.letra(26), ClienteSheets.letra(31)));

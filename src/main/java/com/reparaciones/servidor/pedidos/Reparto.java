@@ -101,7 +101,7 @@ public final class Reparto {
         return resultados;
     }
 
-    /** §2: canal (Amazon y Amazon Stockroom → Distribuidores → Particulares → BackiPhone), fecha del pedido (sin fecha, al
+    /** §2: canal (Amazon y Amazon Stockroom → Distribuidores → Simulador → Particulares → BackiPhone), fecha del pedido (sin fecha, al
      *  final del canal) e id. */
     private static final Comparator<Fila> ORDEN_FILAS = Comparator.<Fila>comparingInt(f -> rangoCanal(f.canal()))
             .thenComparing(Fila::fechaPedido, Comparator.nullsLast(Comparator.<LocalDate>naturalOrder()))
@@ -119,8 +119,9 @@ public final class Reparto {
         return switch (c) {
             case AMAZON, AMAZON_STOCKROOM -> 1;
             case DISTRIBUIDORES -> 2;
-            case PARTICULARES -> 3;
-            case BACKIPHONE -> 4;
+            case SIMULADOR -> 3;
+            case PARTICULARES -> 4;
+            case BACKIPHONE -> 5;
         };
     }
 

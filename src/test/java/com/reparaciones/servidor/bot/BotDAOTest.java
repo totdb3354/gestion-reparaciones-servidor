@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -144,16 +145,25 @@ class BotDAOTest {
         when(historica.getTimestamp("CERRADA_EN")).thenReturn(Timestamp.valueOf(cierre));
         when(historica.getString("ORIGEN")).thenReturn("HISTORICO");
 
+        // Una fila del Simulador tambien llega como «historico»: cerrada con IMEI = el IMEI se tecleo alli, vendido.
+        java.sql.ResultSet simulador = mock(java.sql.ResultSet.class);
+        when(simulador.getString("IMEI")).thenReturn(imei);
+        when(simulador.getInt("ID_FILA")).thenReturn(200);
+        when(simulador.getTimestamp("CERRADA_EN")).thenReturn(Timestamp.valueOf(cierre));
+        when(simulador.getString("ORIGEN")).thenReturn("SIMULADOR");
+
         when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class))).thenAnswer(inv -> {
             RowMapper<Object> mapper = inv.getArgument(1);
             mapper.mapRow(cancelada, 0);
             mapper.mapRow(historica, 1);
+            mapper.mapRow(simulador, 2);
             return null;
         });
 
         List<ReglaDevoluciones.FilaConImei> filas = dao.filasConImei(List.of(imei)).get(imei);
         assertEquals(new ReglaDevoluciones.FilaConImei(29200, null, null, null, null, true, marca, "Juan", null, false), filas.get(0));
         assertEquals(new ReglaDevoluciones.FilaConImei(100, cierre, null, null, null, false, null, null, null, true), filas.get(1));
+        assertEquals(new ReglaDevoluciones.FilaConImei(200, cierre, null, null, null, false, null, null, null, true), filas.get(2));
     }
 
     @SuppressWarnings("unchecked")
@@ -223,5 +233,9 @@ class BotDAOTest {
         when(jdbc.query(eq(BotDAO.SQL_ULTIMA_SALIDA), any(RowMapper.class), eq(imei))).thenReturn(List.of(apunte));
         when(jdbc.query(eq(BotDAO.SQL_ULTIMA_CANCELACION), any(RowMapper.class), eq(imei))).thenReturn(List.of());
         assertEquals(Optional.of(new ReglaDevoluciones.Salida(11, apunte.fecha(), "Ana", "RESERVA")), dao.ultimaSalida(imei));
+    }
+    @Test void soltarPorSimuladorApagadoNoEsUnaSalida() {
+        assertFalse(BotDAO.ES_SALIDA.contains(com.reparaciones.servidor.pedidos.Reservas.SIMULADOR_APAGADO));
+        assertFalse(BotDAO.SQL_ULTIMA_SALIDA.contains(com.reparaciones.servidor.pedidos.Reservas.SIMULADOR_APAGADO));
     }
 }

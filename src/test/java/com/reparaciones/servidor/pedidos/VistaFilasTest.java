@@ -202,6 +202,15 @@ class VistaFilasTest {
         assertEquals("LIBRO", f.get(1).asociadaOrigen());
     }
 
+    @Test void lasDelSimuladorNoSonEditablesYPidenElDaoDelSimulador() {
+        FilaPedido sim = new FilaPedido(6, LocalDate.of(2026, 11, 5), "SIM", "i13128AzulA", null, "P-6", null,
+                "SIMULADOR", Canal.AMAZON, 1, null);
+        when(dao.delPeriodo(any(), any(), eq(true))).thenReturn(List.of(sim));
+        List<FilaVista> f = vista.filas(null, null, null, true).filas();
+        assertEquals(1, f.size());
+        assertFalse(f.get(0).editable());
+    }
+
     @Test void elEstadoLaEdicionYLosDatosDelEnvioDeCadaFila() {
         when(dao.delPeriodo(any(), any())).thenReturn(List.of(
                 fila(1, null, null), fila(2, null, AHORA.minusDays(2)), enviada(3, null),

@@ -62,7 +62,7 @@ public final class ReglaDevoluciones {
     public record Salida(int idFila, LocalDateTime fecha, String quien, String motivo) {}
     /** Una fila que hoy tiene el IMEI: cierre, envío, impresión, «falta por enviar», cancelación (marca CANCELADO: cuándo y quién)
      *  y cuándo se puso el IMEI en ella (último apunte IMEI con IMEI_NUEVO = el IMEI en esa fila; null si no hay, p. ej. histórico).
-     *  {@code historico}: fila cargada de la hoja antigua (ORIGEN = HISTORICO): una venta pasada, sin envío ni apuntes; cuenta como
+     *  {@code historico}: fila de la hoja antigua (ORIGEN = HISTORICO) o cerrada del Simulador (SIMULADOR): una venta pasada, sin envío ni apuntes; cuenta como
      *  enviada. «Ya no está en ShippyPro» y la cancelación solo valen para las de ShippyPro. */
     public record FilaConImei(int idFila, LocalDateTime cerradaEn, LocalDateTime envioFecha, LocalDateTime impresaEn,
                               LocalDateTime faltaEnviarEn, boolean cancelada, LocalDateTime canceladaEn, String canceladaPor,

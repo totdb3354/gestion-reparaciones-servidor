@@ -37,6 +37,7 @@ public class FilasController {
     static final String MSG_BUSCAR_CORTO = "Escribe al menos 2 caracteres";
     static final String MSG_IMEI = "Un IMEI son 15 cifras";
     static final String MSG_CAMBIADO = "Otra persona ha cambiado el IMEI de esta fila mientras tanto. Recarga y vuelve a intentarlo.";
+    static final String MSG_SIMULADOR = "Esta línea es del Simulador: el IMEI se teclea allí";
     static final String MSG_HISTORICO = "La fila es del histórico y no se edita";
     static final String MSG_MARCA_CAMBIADA = "Otra persona ha cambiado la marca de esta fila mientras tanto. Recarga y vuelve a intentarlo.";
     static final String MSG_MARCA = "La marca debe ser ESPERA_STOCK, EN_REVISION, PENDIENTE_COLOR o CANCELADO (o nula para quitarla)";
@@ -49,7 +50,7 @@ public class FilasController {
     static final String MSG_FALTA_CANCELADA = "Este móvil está cancelado: quita la cancelación antes de marcar «Falta por enviar»";
     static final String MSG_NO_MARCABLE = "Solo se puede marcar en un pedido de web con la etiqueta ya generada";
 
-    private final VistaFilas vista;
+    private final VistaFilas vistaFilas;
     private final FilasDAO dao;
     private final RegistroIdempotencia idempotencia;
     private final Clock clock;
@@ -60,27 +61,34 @@ public class FilasController {
     }
 
     FilasController(VistaFilas vista, FilasDAO dao, RegistroIdempotencia idempotencia, Clock clock) {
-        this.vista = vista;
+        this.vistaFilas = vista;
         this.dao = dao;
         this.idempotencia = idempotencia;
         this.clock = clock;
     }
 
-    /** Sin {@code buscar}: el periodo (por defecto, el ultimo mes hasta hoy) mas las vivas. Con {@code buscar} (2 caracteres o mas):
+    /** {@code vista}: {@code pedidos} (por defecto) o {@code simulador}, que trae solo las lineas del Simulador (de solo lectura).
+     *  Sin {@code buscar}: el periodo (por defecto, el ultimo mes hasta hoy) mas las vivas. Con {@code buscar} (2 caracteres o mas):
      *  todo el historico, las 500 mas recientes. */
     @GetMapping("/filas")
     public ListaFilas filas(@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate desde,
                             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate hasta,
-                            @RequestParam(required = false) String buscar) {
+                            @RequestParam(required = false) String buscar,
+                            @RequestParam(required = false, defaultValue = "pedidos") String vista) {
         String texto = buscar == null ? "" : buscar.strip();
         if (!texto.isEmpty() && texto.length() < MIN_BUSCAR)
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, MSG_BUSCAR_CORTO);
-        return vista.filas(desde, hasta, texto);
+        boolean simulador = switch (vista) {
+            case "pedidos" -> false;
+            case "simulador" -> true;
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "vista: pedidos o simulador");
+        };
+        return vistaFilas.filas(desde, hasta, texto, simulador);
     }
 
     @GetMapping("/filas/{id}/recomendados")
     public List<Recomendador.Candidato> recomendados(@PathVariable int id) {
-        return vista.recomendados(id).orElseThrow(() -> noExiste(id));
+        return vistaFilas.recomendados(id).orElseThrow(() -> noExiste(id));
     }
 
     /** Quien ha tocado el IMEI de la fila, del mas reciente al mas antiguo; lista vacia en una fila del historico (no hay registro). */
@@ -108,6 +116,8 @@ public class FilasController {
         if (anterior != null && !anterior.isEmpty() && !anterior.matches("[0-9]{15}"))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, MSG_IMEI);
         FilaPedido fila = dao.porId(id).orElseThrow(() -> noExiste(id));
+        if (SincroSimulador.ORIGEN.equals(fila.origen()))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_SIMULADOR);
         if (VistaFilas.HISTORICO.equals(fila.origen()))
             throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_HISTORICO);
         return idempotencia.ejecutar(principal.getIdUsu(), "pedido-imei", claveIdempotencia, new Cambio(id, imei, anterior), () -> {
@@ -123,7 +133,7 @@ public class FilasController {
                 if (r == FilasDAO.Resultado.CAMBIADA) throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_CAMBIADO);
                 throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_HISTORICO);
             }
-            return vista.fila(id).orElseThrow(() -> noExiste(id));
+            return vistaFilas.fila(id).orElseThrow(() -> noExiste(id));
         });
     }
 
@@ -143,6 +153,8 @@ public class FilasController {
         if (req.falta() == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, MSG_FALTA);
         boolean falta = req.falta();
         FilaPedido fila = dao.porId(id).orElseThrow(() -> noExiste(id));
+        if (SincroSimulador.ORIGEN.equals(fila.origen()))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_SIMULADOR);
         if (VistaFilas.HISTORICO.equals(fila.origen()))
             throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_HISTORICO);
         return idempotencia.ejecutar(principal.getIdUsu(), "pedido-falta-enviar", claveIdempotencia, new CambioFalta(id, falta), () -> {
@@ -152,7 +164,7 @@ public class FilasController {
             if (r == FilasDAO.Resultado.CERRADA) throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_HISTORICO);
             if (r == FilasDAO.Resultado.NO_MARCABLE) throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_NO_MARCABLE);
             if (r == FilasDAO.Resultado.CANCELADA_NO_MARCABLE) throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_FALTA_CANCELADA);
-            return vista.fila(id).orElseThrow(() -> noExiste(id));
+            return vistaFilas.fila(id).orElseThrow(() -> noExiste(id));
         });
     }
 
@@ -179,6 +191,8 @@ public class FilasController {
         if (nota != null && nota.length() > MAX_NOTA) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, MSG_NOTA);
         String notaFinal = marca == null || nota == null || nota.isEmpty() ? null : nota;
         FilaPedido fila = dao.porId(id).orElseThrow(() -> noExiste(id));
+        if (SincroSimulador.ORIGEN.equals(fila.origen()))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_SIMULADOR);
         if (VistaFilas.HISTORICO.equals(fila.origen()))
             throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_HISTORICO);
         return idempotencia.ejecutar(principal.getIdUsu(), "pedido-marca", claveIdempotencia, new CambioMarca(id, marca, notaFinal, anterior), () -> {
@@ -193,7 +207,7 @@ public class FilasController {
             if (r == FilasDAO.Resultado.NO_EXISTE) throw noExiste(id);
             if (r == FilasDAO.Resultado.CAMBIADA) throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_MARCA_CAMBIADA);
             if (r == FilasDAO.Resultado.CERRADA) throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_HISTORICO);
-            return vista.fila(id).orElseThrow(() -> noExiste(id));
+            return vistaFilas.fila(id).orElseThrow(() -> noExiste(id));
         });
     }
 
@@ -216,13 +230,15 @@ public class FilasController {
         if (anterior != null && !anterior.isEmpty() && !anterior.matches("[0-9]{15}"))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, MSG_IMEI);
         FilaPedido fila = dao.porId(id).orElseThrow(() -> noExiste(id));
+        if (SincroSimulador.ORIGEN.equals(fila.origen()))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_SIMULADOR);
         if (VistaFilas.HISTORICO.equals(fila.origen()))
             throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_HISTORICO);
         return idempotencia.ejecutar(principal.getIdUsu(), "pedido-validacion", claveIdempotencia, new CambioValidacion(id, validar, anterior), () -> {
             String imeiVisto = null, motivo = null;
             if (validar) {
                 // El aviso actual se calcula fuera de la transaccion; el DAO comprueba con la fila bloqueada que el IMEI siga siendo el mismo.
-                FilaVista v = vista.fila(id).orElseThrow(() -> noExiste(id));
+                FilaVista v = vistaFilas.fila(id).orElseThrow(() -> noExiste(id));
                 if (v.imei() == null || v.imei().isBlank()) throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_SIN_IMEI);
                 imeiVisto = v.imei();
                 motivo = v.motivoValidado() != null ? v.motivoValidado() : v.motivo();
@@ -234,13 +250,13 @@ public class FilasController {
             if (r == FilasDAO.Resultado.NO_EXISTE) throw noExiste(id);
             if (r == FilasDAO.Resultado.CAMBIADA) throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_CAMBIADO);
             if (r == FilasDAO.Resultado.CERRADA) throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_HISTORICO);
-            return vista.fila(id).orElseThrow(() -> noExiste(id));
+            return vistaFilas.fila(id).orElseThrow(() -> noExiste(id));
         });
     }
 
     @GetMapping("/fuentes")
     public List<FuenteVista> fuentes() {
-        return vista.fuentes();
+        return vistaFilas.fuentes();
     }
 
     private record Cambio(int id, String imei, String imeiAnterior) {}
