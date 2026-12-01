@@ -390,7 +390,7 @@ class AsociacionAmazonTest {
         assertTrue(revisar().isEmpty());
     }
 
-    /** Petición de Imad (24/11): si en el libro cambian el IMEI de un pedido ya asociado, el ERP también cambia. */
+    /** Petición de negocio (24/11): si en el libro cambian el IMEI de un pedido ya asociado, el ERP también cambia. */
     @Test void unaFilaYaAsociadaQueElLibroCambiaSeCorrigeYLaCanceladaNoSeToca() {
         Fila pa = fila(10, PA, 1, X);
         Fila b = fila(20, PB, 1, Y).asociada("LIBRO");
@@ -608,7 +608,7 @@ class AsociacionAmazonTest {
         assertTrue(revisar().isEmpty());
     }
 
-    /** Devuelto y revendido (decision de Imad, 24/11): X ya confirmado en PA y el libro lo pone tambien en PB, sin confirmar. PB lo
+    /** Devuelto y revendido (decision de negocio, 24/11): X ya confirmado en PA y el libro lo pone tambien en PB, sin confirmar. PB lo
      *  recibe como cualquier otro par; PA se queda como estaba. */
     @Test void unImeiYaConfirmadoEnUnPedidoYNuevoEnOtroEsUnaReventaYElNuevoSeAplica() {
         Fila a = fila(10, PA, 1, X).etiqueta().asociada("LIBRO");
@@ -802,7 +802,7 @@ class AsociacionAmazonTest {
         assertTrue(revisar().isEmpty());
     }
 
-    /** Peticion de Imad (24/11): O con etiqueta SIN imprimir (no empaquetado) y fuera del libro de la pasada: el movil X ya salio en
+    /** Peticion de negocio (24/11): O con etiqueta SIN imprimir (no empaquetado) y fuera del libro de la pasada: el movil X ya salio en
      *  B, asi que O recibe el que tenia B, como un pendiente, con aviso de comprobar el movil. */
     @Test void elImeiDeOtroPedidoConEtiquetaSinImprimirQueNoEstaEnElLibroSeIntercambia() {
         Fila o = fila(10, PA, 1, X).sinImprimir();

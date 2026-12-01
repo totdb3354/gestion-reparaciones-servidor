@@ -41,7 +41,7 @@ public final class Recomendador {
     }
 
     /** Puro. stock: los móviles en la empresa. yaPuestos: claves de cruce ({@link NsysDAO#claveCruce}) de los IMEI de filas vivas y
-     *  de los reservados para otras filas (Imad 25/11: no se proponen). reservadaPropia: clave de cruce del IMEI que el ERP reservó
+     *  de los reservados para otras filas (25/11: no se proponen). reservadaPropia: clave de cruce del IMEI que el ERP reservó
      *  para esta fila, o null: si está en la empresa sale el primero, marcado, aunque no pase los filtros (la reserva tiene sus
      *  propios criterios: sustitutos eSIM, B/C para el taller…) y aunque el bot ya lo haya pasado a «Pedidos realizados». */
     public static List<Candidato> de(Aceptacion ac, Canal canal, List<MovilNsys> stock, Function<MovilNsys, LoQueVale.Valor> vale,
@@ -67,7 +67,7 @@ public final class Recomendador {
             if (nivel == 0) continue;
             validos.add(new Puntuado(m, new Candidato(m.imeiSn(), v.sku(), m.ubicacion(), nivel), esMs(v.grade())));
         }
-        // Un Ms es una decisión excepcional de una persona (Imad 25/11): se propone, pero detrás de todos los demás, sea cual sea
+        // Un Ms es una decisión excepcional de una persona (25/11): se propone, pero detrás de todos los demás, sea cual sea
         // su nivel; entre Ms, el orden de siempre.
         Comparator<Puntuado> orden = Comparator.<Puntuado, Boolean>comparing(Puntuado::ms)
                 .thenComparingInt(p -> p.candidato().nivel())

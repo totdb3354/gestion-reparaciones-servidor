@@ -11,7 +11,7 @@ import java.util.Map;
 public enum Canal {
     AMAZON("Amazon"), AMAZON_STOCKROOM("Amazon Stockroom"), DISTRIBUIDORES("Distribuidores"), PARTICULARES("Particulares"),
     BACKIPHONE("BackiPhone"),
-    /** Ventas directas del Simulador de movimientos (fase 1: pedidos de Geekmarket). No es web ni Amazon: no pasa por ShippyPro. */
+    /** Ventas directas del Simulador de movimientos (fase 1: pedidos del cliente B2B). No es web ni Amazon: no pasa por ShippyPro. */
     SIMULADOR("Simulador");
 
     private static final Logger log = LoggerFactory.getLogger(Canal.class);

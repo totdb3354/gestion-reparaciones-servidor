@@ -123,8 +123,8 @@ de `model/` conservan su nombre.
     si falta el país; SKU agrupados sin distinguir mayúsculas, con la forma más repetida; números como celdas numéricas, vacío donde es 0;
     fila «Total general» al pie): «Para hoy» (`fechaSalida` nula o hasta hoy, hora de Madrid) y, tras una fila en blanco, «Pueden esperar»
     (`fechaSalida` posterior a hoy). Una tabla sin móviles lleva su título y «No hay móviles que buscar». `Webs` va distinto (en las webs se envía
-    todo en el día): **no se divide por fecha** y lleva un bloque por web en este orden: «Fonestockroom (distribuidores)», «Fonestore (particulares)»
-    y «BackiPhone»; cada bloque: título en negrita, cabecera `Cliente | SKU | Uds | Entró`, una fila por cliente (columna `PLATAFORMA`; vacío =
+    todo en el día): **no se divide por fecha** y lleva un bloque por web en este orden: la web de distribuidores, la web de particulares
+    y la tercera web; cada bloque: título en negrita, cabecera `Cliente | SKU | Uds | Entró`, una fila por cliente (columna `PLATAFORMA`; vacío =
     «(sin cliente)»), SKU (sin distinguir mayúsculas, forma más repetida) y día de entrada, con las unidades (`Uds` numérica), y una fila «Total» con
     la suma de `Uds`; «Entró» = la columna `FECHA` de la fila (día en que el ERP vio el pedido) como celda de fecha con formato `dd/mm/yyyy`; orden por
     «Entró» (lo más antiguo primero), cliente y SKU; una fila en blanco entre bloques; un bloque sin móviles lleva su título y «No hay móviles que

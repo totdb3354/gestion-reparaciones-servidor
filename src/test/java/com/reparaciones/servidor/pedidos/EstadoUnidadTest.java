@@ -188,7 +188,7 @@ class EstadoUnidadTest {
                 de(AMAZON_A, movil("13", "MsA"), vale("Rojo", "MsA", null, null), NINGUNO, Canal.AMAZON));
     }
 
-    /** Decisión de Imad (24/11): con un técnico se compara igual; si no cuadra sale el motivo de verdad (la celda añade quién lo
+    /** Decisión de negocio (24/11): con un técnico se compara igual; si no cuadra sale el motivo de verdad (la celda añade quién lo
      *  tiene); si cuadra, «reparándose» con la SIM, el n/a y el Ms. */
     @Test void conUnTecnicoSeComparaIgualYSiCuadraEsEnTaller() {
         TrabajoAbierto rep = new TrabajoAbierto("REPARACION", "Juan", LocalDateTime.of(2026, 11, 1, 9, 0), null);

@@ -107,7 +107,7 @@ public class VistaFilas {
         Set<String> yaPuestos = new LinkedHashSet<>();
         for (String clave : puestos(dao.shippyProConImeiDesde(desdePuestos())).keySet())
             if (!clave.equals(propia)) yaPuestos.add(clave);
-        // Los reservados para otras filas no se proponen (Imad 25/11); el de esta fila sale el primero.
+        // Los reservados para otras filas no se proponen (25/11); el de esta fila sale el primero.
         String reservada = f.imeiReservado() == null || f.imeiReservado().isBlank() ? null : NsysDAO.claveCruce(f.imeiReservado());
         for (Map.Entry<Integer, String> r : dao.reservasVivas().entrySet())
             if (r.getKey() != id) yaPuestos.add(NsysDAO.claveCruce(r.getValue()));
