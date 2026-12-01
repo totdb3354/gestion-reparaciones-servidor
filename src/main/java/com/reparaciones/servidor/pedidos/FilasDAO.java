@@ -192,18 +192,28 @@ public class FilasDAO {
             + " WHERE f.ORIGEN = 'SHIPPYPRO' AND f.CERRADA_EN IS NULL AND f.MARCA IS NULL AND (f.IMEI IS NULL OR f.IMEI = '')"
             + " AND f.IMEI_RESERVADO REGEXP '^[0-9]{15}$'"
             + " AND (? IS NULL OR f.CANAL = ?) ORDER BY f.RESERVADA_EN DESC, f.ID_FILA DESC LIMIT ?";
+    /** Como {@link #SQL_VENDIDOS_RESERVADOS}, tambien con las reservas del Simulador (0.9.52, {@code pedidos.simulador.al-bot}). */
+    static final String SQL_VENDIDOS_RESERVADOS_CON_SIMULADOR = SQL_VENDIDOS_RESERVADOS.replace("f.ORIGEN = 'SHIPPYPRO'",
+            "f.ORIGEN IN ('SHIPPYPRO', 'SIMULADOR')");
 
     private final JdbcTemplate jdbc;
     private final boolean reservadosAlBot;
+    private final boolean simuladorAlBot;
 
     public FilasDAO(JdbcTemplate jdbc) {
         this(jdbc, false);
     }
 
+    public FilasDAO(JdbcTemplate jdbc, boolean reservadosAlBot) {
+        this(jdbc, reservadosAlBot, false);
+    }
+
     @org.springframework.beans.factory.annotation.Autowired
-    public FilasDAO(JdbcTemplate jdbc, @org.springframework.beans.factory.annotation.Value("${pedidos.reserva.al-bot:false}") boolean reservadosAlBot) {
+    public FilasDAO(JdbcTemplate jdbc, @org.springframework.beans.factory.annotation.Value("${pedidos.reserva.al-bot:false}") boolean reservadosAlBot,
+                    @org.springframework.beans.factory.annotation.Value("${pedidos.simulador.al-bot:false}") boolean simuladorAlBot) {
         this.jdbc = jdbc;
         this.reservadosAlBot = reservadosAlBot;
+        this.simuladorAlBot = simuladorAlBot;
     }
 
     static final String SQL_RESERVAS_QUE_SALIERON = "SELECT DISTINCT IMEI_ANTERIOR FROM Pedido_fila_cambio WHERE TIPO = 'RESERVA_QUITADA'"
@@ -228,6 +238,12 @@ public class FilasDAO {
     /** {@code pedidos.reserva.al-bot}: el bot descuenta tambien los reservados (los pasa a «Pedidos realizados»). */
     public boolean reservadosAlBot() {
         return reservadosAlBot;
+    }
+
+    /** {@code pedidos.simulador.al-bot} (0.9.52), con al-bot encendido: el bot descuenta tambien los reservados del Simulador (reserva
+     *  real). Apagado, las reservas del Simulador solo valen dentro del ERP (como en la 0.9.51). */
+    public boolean simuladorAlBot() {
+        return reservadosAlBot && simuladorAlBot;
     }
 
     // ---------------------------------------------------------------- filas
@@ -474,7 +490,7 @@ public class FilasDAO {
                 rs.getString("CANAL"), rs.getString("PEDIDO"), hora(rs, "FECHA_IMEI")),
                 Timestamp.valueOf(desde), Timestamp.valueOf(desde), nombreCanal, nombreCanal, tope);
         if (reservadosAlBot) {
-            List<Vendido> reservados = jdbc.query(SQL_VENDIDOS_RESERVADOS, (rs, n) -> new Vendido(rs.getString("IMEI"), rs.getString("SKU"),
+            List<Vendido> reservados = jdbc.query(simuladorAlBot() ? SQL_VENDIDOS_RESERVADOS_CON_SIMULADOR : SQL_VENDIDOS_RESERVADOS, (rs, n) -> new Vendido(rs.getString("IMEI"), rs.getString("SKU"),
                     rs.getString("CANAL"), rs.getString("PEDIDO"), hora(rs, "FECHA_IMEI")),
                     nombreCanal, nombreCanal, tope);
             // Las dos listas vienen de la mas reciente a la mas antigua: se mezclan (estable) y, tras el dedup, vuelve el tope.

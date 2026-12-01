@@ -414,7 +414,11 @@ class ReservasTest {
     // ---------------------------------------------------------------- Simulador: sin bot y apagado
 
     private static FilaPedido simuladorReservada(int id, String reservado) {
-        return new FilaPedido(id, HOY, "Simulador", SKU, null, "S-" + id, HOY, SincroSimulador.ORIGEN, Canal.SIMULADOR, 1, null,
+        return simuladorReservada(id, reservado, null);
+    }
+
+    private static FilaPedido simuladorReservada(int id, String reservado, LocalDateTime cerradaEn) {
+        return new FilaPedido(id, HOY, "Simulador", SKU, null, "S-" + id, HOY, SincroSimulador.ORIGEN, Canal.SIMULADOR, 1, cerradaEn,
                 null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
                 reservado, reservado == null ? null : AHORA.minusHours(1), null);
     }
@@ -435,6 +439,29 @@ class ReservasTest {
         Function<MovilNsys, LoQueVale.Valor> vale = m -> new LoQueVale.Valor(m.color(), m.grade(), m.sku(), null, null, null, false);
         assertEquals(Reservas.EN_PEDIDOS_REALIZADOS, Reservas.motivoParaSoltar(simuladorReservada(1, IMEI_1), dePedido, vale, false, true));
         assertNull(Reservas.motivoParaSoltar(reservada(2, IMEI_1), dePedido, vale, false, true));
+    }
+
+    @Test void conElSimuladorAlBotUnaReservaDelSimuladorEnPedidosRealizadosSigueValiendo() {
+        // 0.9.52: con pedidos.simulador.al-bot el bot descuenta tambien las del Simulador: «de pedido» es su propio descuento
+        when(dao.reservadosAlBot()).thenReturn(true);
+        when(dao.simuladorAlBot()).thenReturn(true);
+        filas(simuladorReservada(1, IMEI_1));
+        reservados(movil(IMEI_1, "Pedidos realizados", EstadoMovil.DE_PEDIDO));
+        stock();
+        reservas.pasada(AHORA);
+        verify(dao, never()).soltarReserva(anyInt(), any(), any(), any());
+    }
+
+    @Test void motivoParaSoltarConElSimuladorAlBotYUnaLineaBorradaEsCancelada() {
+        MovilNsys dePedido = movil(IMEI_1, "Pedidos realizados", EstadoMovil.DE_PEDIDO);
+        Function<MovilNsys, LoQueVale.Valor> vale = m -> new LoQueVale.Valor(m.color(), m.grade(), m.sku(), null, null, null, false);
+        assertNull(Reservas.motivoParaSoltar(simuladorReservada(1, IMEI_1), dePedido, vale, false, true, true));
+        assertEquals(Reservas.EN_PEDIDOS_REALIZADOS, Reservas.motivoParaSoltar(simuladorReservada(1, IMEI_1), dePedido, vale, false, false, true),
+                "sin al-bot general, nada va al bot");
+        FilaPedido borrada = simuladorReservada(2, IMEI_1, AHORA);
+        assertEquals(Reservas.CANCELADA, Reservas.motivoParaSoltar(borrada, enStock(IMEI_1), vale, false, true, true),
+                "una linea del Simulador cerrada sin IMEI se borro: cancelada (el bot la devuelve)");
+        assertEquals(Reservas.YA_NO_ESTA, Reservas.motivoParaSoltar(fila(3, null, null, AHORA, null, IMEI_1, null), enStock(IMEI_1), vale, false, true, true));
     }
 
     @Test void conElSimuladorApagadoSusReservasSeSueltanYSusFilasNoEsperan() {

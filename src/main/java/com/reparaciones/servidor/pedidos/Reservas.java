@@ -56,8 +56,9 @@ public class Reservas {
     public static final String EN_PEDIDOS_REALIZADOS = "EN_PEDIDOS_REALIZADOS";
     /** Lo que salio seguramente con el pedido (sin teclearlo): no se vuelve a reservar en {@link #DIAS_SALIDOS} dias. */
     static final int DIAS_SALIDOS = 30;
-    /** Con la lectura del Simulador apagada (vuelta atras), las reservas de sus filas se sueltan: el movil queda libre. No es una
-     *  salida (ni el bot ni {@link FilasDAO#reservasQueSalieron} lo cuentan): esas reservas nunca llegaron al bot. */
+    /** Con la lectura del Simulador apagada (vuelta atras), las reservas de sus filas se sueltan: el movil queda libre. Para el bot es
+     *  una salida de reserva (0.9.52): si con {@code pedidos.simulador.al-bot} la habia descontado, la devuelve a su caja. No cuenta
+     *  en {@link FilasDAO#reservasQueSalieron}: el movil no salio. */
     public static final String SIMULADOR_APAGADO = "SIMULADOR_APAGADO";
     /** El IMEI reservado se tecleo en otra fila. */
     public static final String PUESTO_EN_OTRA = "PUESTO_EN_OTRA";
@@ -126,7 +127,7 @@ public class Reservas {
             for (FilaPedido f : conReserva) {
                 String clave = NsysDAO.claveCruce(f.imeiReservado());
                 String motivo = !simuladorActivo && delSimulador(f) ? SIMULADOR_APAGADO
-                        : motivoParaSoltar(f, moviles.get(clave), vale, puestos.containsKey(clave), dao.reservadosAlBot());
+                        : motivoParaSoltar(f, moviles.get(clave), vale, puestos.containsKey(clave), dao.reservadosAlBot(), dao.simuladorAlBot());
                 if (motivo == null) {
                     retenidos.add(clave);
                     continue;
@@ -192,15 +193,23 @@ public class Reservas {
      *  filas {@code alBot} no cuenta. */
     static String motivoParaSoltar(FilaPedido f, MovilNsys movil, Function<MovilNsys, LoQueVale.Valor> vale, boolean puesto,
                                    boolean alBot) {
+        return motivoParaSoltar(f, movil, vale, puesto, alBot, false);
+    }
+
+    /** Como {@link #motivoParaSoltar(FilaPedido, MovilNsys, Function, boolean, boolean)}; con {@code simuladorAlBot} (0.9.52) las
+     *  reservas del Simulador tambien van al bot y «de pedido» sigue valiendo para ellas. Una linea del Simulador cerrada sin IMEI
+     *  se borro de la hoja (asi se cancela alli): se suelta como {@link #CANCELADA}, para que el bot la devuelva a su caja. */
+    static String motivoParaSoltar(FilaPedido f, MovilNsys movil, Function<MovilNsys, LoQueVale.Valor> vale, boolean puesto,
+                                   boolean alBot, boolean simuladorAlBot) {
         if (f.cerradaEn() != null && f.envioFecha() != null) return ENVIADA_SIN_IMEI;
         // Como la regla de la 0.9.47: «Cancelar móvil» antes que «ya no está»; con etiqueta impresa, el movil pudo salir.
         if (Marca.CANCELADO.name().equals(f.marca())) return f.impresaEn() != null ? CON_ETIQUETA : CANCELADA;
-        if (f.cerradaEn() != null) return YA_NO_ESTA;
+        if (f.cerradaEn() != null) return delSimulador(f) ? CANCELADA : YA_NO_ESTA;
         if (f.marca() != null) return f.impresaEn() != null ? CON_ETIQUETA : MARCADA;
         if (movil == null) return NO_DISPONIBLE;
         if (CAJAS_REVISAR.contains(Normalizacion.caja(movil.location()))) return NO_ENCONTRADO;
         EstadoMovil estado = movil.estado() == null ? null : movil.estado().conGrado(grado(movil, vale));
-        if (estado == EstadoMovil.DE_PEDIDO && !(alBot && !delSimulador(f))) return EN_PEDIDOS_REALIZADOS;
+        if (estado == EstadoMovil.DE_PEDIDO && !(alBot && (!delSimulador(f) || simuladorAlBot))) return EN_PEDIDOS_REALIZADOS;
         if (estado != EstadoMovil.STOCK && estado != EstadoMovil.DE_PEDIDO) return NO_DISPONIBLE;
         if (puesto) return PUESTO_EN_OTRA;
         return null;
