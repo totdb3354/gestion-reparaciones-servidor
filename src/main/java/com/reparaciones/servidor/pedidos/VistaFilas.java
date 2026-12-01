@@ -133,7 +133,17 @@ public class VistaFilas {
     /** De las filas de ShippyPro con IMEI, las que dejan «ya puesto» su movil: las pendientes y las no pendientes, y las enviadas
      *  mientras NSYS no da el movil por vendido. IMEI (clave de cruce) -> ids de esas filas. */
     private Map<String, Set<Integer>> puestos(List<FilaPedido> filas) {
-        return puestos(filas, nsysDao);
+        return puestos(filas, nsysDao, dao);
+    }
+
+    /** {@link #puestos(List, NsysDAO)} sin las filas de una venta deshecha ({@link FilasDAO#devueltasTrasPonerlas}, 0.9.53): el
+     *  cliente devolvio el movil y no se ha vuelto a vender, asi que esa fila ya no lo tiene «puesto». */
+    static Map<String, Set<Integer>> puestos(List<FilaPedido> filas, NsysDAO nsysDao, FilasDAO dao) {
+        List<Integer> conImei = new ArrayList<>();
+        for (FilaPedido f : filas) if (f.imei() != null && !f.imei().isBlank() && !HISTORICO.equals(estado(f))) conImei.add(f.id());
+        Set<Integer> devueltas = conImei.isEmpty() ? Set.of() : dao.devueltasTrasPonerlas(conImei);
+        if (devueltas.isEmpty()) return puestos(filas, nsysDao);
+        return puestos(filas.stream().filter(f -> !devueltas.contains(f.id())).toList(), nsysDao);
     }
 
     /** {@link #puestos(List)} con el espejo de NSYS dado: tambien lo usa la pasada de reservas ({@link Reservas}), con las filas de

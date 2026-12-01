@@ -10,6 +10,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /** La regla de la lista de devoluciones del bot (spec 2026-11-24-bot-devoluciones §5, con «reparado después», «venta anterior
@@ -49,6 +50,10 @@ public final class ReglaDevoluciones {
     /** La reserva de IMEI de una fila se solto sin que nadie picara ese movil: se puso otro (RESERVA_SUSTITUIDA) o la fila se
      *  cancelo o se marco (RESERVA_QUITADA con CANCELADA o MARCADA). */
     public static final String SALIDA_RESERVA = "RESERVA";
+    /** El cliente devolvio el movil (venta deshecha o reentrada en NSYS) y el bot lo volvio a descontar porque el ERP aun daba vendida
+     *  la fila de antes (0.9.53). */
+    public static final String SALIDA_DEVOLUCION = "DEVOLUCION";
+    public static final String QUIEN_DEVOLUCION = "el cliente (devolución en NSYS)";
     /** La reserva se solto con el movil ya en «Pedidos realizados» sin al-bot: nunca se devuelve solo. */
     public static final String SALIDA_COMPROBAR = "COMPROBAR";
     public static final String MOTIVO_COMPROBAR = "la reserva se soltó con el móvil ya en Pedidos realizados: comprobar si se vendió por otro lado";
@@ -76,7 +81,16 @@ public final class ReglaDevoluciones {
      *  fila enviada solo deja de contar si hay una vuelta posterior a su cierre. */
     public record Datos(String imei, List<Paso> pasos, Salida salida, List<LocalDateTime> puestos, String estadoEspejo,
                         String cajaEspejo, String grado, LocalDateTime entradaPedidos, List<Trabajo> trabajos,
-                        List<FilaConImei> filas, List<LocalDateTime> vueltas, String deEntrada) {
+                        List<FilaConImei> filas, List<LocalDateTime> vueltas, String deEntrada,
+                        List<LocalDateTime> devoluciones, List<LocalDateTime> ventas) {
+        /** Sin las devoluciones ni las ventas de NSYS (como antes de la 0.9.53). */
+        public Datos(String imei, List<Paso> pasos, Salida salida, List<LocalDateTime> puestos, String estadoEspejo,
+                     String cajaEspejo, String grado, LocalDateTime entradaPedidos, List<Trabajo> trabajos,
+                     List<FilaConImei> filas, List<LocalDateTime> vueltas, String deEntrada) {
+            this(imei, pasos, salida, puestos, estadoEspejo, cajaEspejo, grado, entradaPedidos, trabajos, filas, vueltas, deEntrada,
+                    List.of(), List.of());
+        }
+
         /** Sin la ubicacion de antes de la entrada en «Pedidos realizados» (deEntrada = null). */
         public Datos(String imei, List<Paso> pasos, Salida salida, List<LocalDateTime> puestos, String estadoEspejo,
                      String cajaEspejo, String grado, LocalDateTime entradaPedidos, List<Trabajo> trabajos,
@@ -125,8 +139,14 @@ public final class ReglaDevoluciones {
             }
             if (otra != null && (salida == null || otra.fecha().isAfter(salida.fecha()))) salida = otra;
         }
-        if (salida == null || !salida.fecha().isAfter(t)) return Veredicto.NADA;
-        if (d.puestos().stream().noneMatch(p -> !p.isAfter(t))) return Veredicto.NADA;
+        boolean porDevolucion = false;
+        if (salida == null || !salida.fecha().isAfter(t)) {
+            // 0.9.53: el cliente lo devolvio y el bot lo volvio a descontar por la venta de antes.
+            salida = devolucionYDescuentoDespues(d, t);
+            if (salida == null) return Veredicto.NADA;
+            porDevolucion = true;
+        }
+        if (!porDevolucion && d.puestos().stream().noneMatch(p -> !p.isAfter(t))) return Veredicto.NADA;
         if (!EstadoMovil.DE_PEDIDO.name().equals(d.estadoEspejo()) || !CAJA_PEDIDOS.equals(d.cajaEspejo())) return Veredicto.NADA;
         LocalDateTime entrada = d.entradaPedidos();
         if (entrada == null || entrada.isBefore(t.minus(MARGEN_ENTRADA)) || entrada.isAfter(t.plus(MARGEN_ENTRADA))) return Veredicto.NADA;
@@ -143,7 +163,10 @@ public final class ReglaDevoluciones {
         if (!reparaciones.isEmpty()) return sinDestino("reparado después (" + String.join(", ", reparaciones) + ")", salida);
         String caja = Normalizacion.caja(descuento.origen());
         String destino;
-        if (caja.isEmpty()) {
+        if (caja.isEmpty() && porDevolucion) {
+            // Una devolucion del cliente sin caja va a «sin localizacion» (SIN_LOCALIZACION) para que una persona la revise.
+            destino = Normalizacion.SIN_LOCALIZACION;
+        } else if (caja.isEmpty()) {
             // Sin caja (o en «--------------»): solo si el espejo confirma que entro en «Pedidos realizados» desde «En revisión»
             // (el bot manda la caja vacia tambien si no pudo leerla). NSYS no deja volver a «sin localizacion»: va a
             // SIN_LOCALIZACION, que es lo mismo (0.9.48.3).
@@ -156,6 +179,28 @@ public final class ReglaDevoluciones {
         String grado = Normalizacion.gradoSinBateria(d.grado()).strip().toUpperCase(Locale.ROOT);
         if (EstadoMovil.NO_VENDIBLES.contains(grado)) return sinDestino("grado " + grado + " no es vendible", salida);
         return new Veredicto(Tipo.DEVOLVER, destino, null, salida);
+    }
+
+    /** La salida por devolucion del cliente (0.9.53), o null: la ultima venta deshecha de NSYS ({@code devoluciones}) sin ninguna
+     *  venta despues, un descuento del bot {@code t} posterior a ella (o hasta {@link #MARGEN_ENTRADA} antes: la fecha del evento es la
+     *  de la importacion), la fila de la venta deshecha (el IMEI se puso en ella antes de la devolucion, y NSYS registra la venta entre
+     *  las dos: prueba de que esa venta se hizo y se deshizo) y ninguna fila con el IMEI puesto despues (seria una venta nueva). La
+     *  salida va a la fila de la venta deshecha. */
+    static Salida devolucionYDescuentoDespues(Datos d, LocalDateTime t) {
+        LocalDateTime devolucion = d.devoluciones().stream().filter(Objects::nonNull).max(Comparator.naturalOrder()).orElse(null);
+        if (devolucion == null) return null;
+        if (d.ventas().stream().anyMatch(v -> v != null && v.isAfter(devolucion))) return null;
+        if (t.isBefore(devolucion.minus(MARGEN_ENTRADA))) return null;
+        FilaConImei deshecha = null;
+        for (FilaConImei f : d.filas()) {
+            if (f.puestoEn() == null) continue;
+            if (!f.puestoEn().isBefore(devolucion)) return null;
+            if (deshecha == null || f.puestoEn().isAfter(deshecha.puestoEn())) deshecha = f;
+        }
+        if (deshecha == null) return null;
+        LocalDateTime puesto = deshecha.puestoEn();
+        if (d.ventas().stream().noneMatch(v -> v != null && v.isAfter(puesto) && v.isBefore(devolucion))) return null;
+        return new Salida(deshecha.idFila(), devolucion, QUIEN_DEVOLUCION, SALIDA_DEVOLUCION);
     }
 
     /** Cuantos ERROR seguidos hay al final de la lista (en su orden). */

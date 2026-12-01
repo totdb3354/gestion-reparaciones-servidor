@@ -70,6 +70,8 @@ public class Devoluciones {
         Map<String, String> deEntradas = dao.deEntradasEnPedidos(imeis);
         Map<String, List<ReglaDevoluciones.FilaConImei>> filas = dao.filasConImei(imeis);
         Map<String, List<LocalDateTime>> vueltas = dao.vueltas(imeis);
+        Map<String, List<LocalDateTime>> devolucionesNsys = dao.devolucionesNsys(imeis);
+        Map<String, List<LocalDateTime>> ventasNsys = dao.ventasNsys(imeis);
         Map<String, MovilNsys> espejo = new HashMap<>();
         for (MovilNsys m : nsys.porImeis(imeis))
             espejo.merge(m.imeiSn(), m, (viejo, nuevo) -> viejo.estado() != EstadoMovil.DE_PEDIDO && nuevo.estado() == EstadoMovil.DE_PEDIDO ? nuevo : viejo);
@@ -85,7 +87,8 @@ public class Devoluciones {
             Datos d = new Datos(imei, pasos.getOrDefault(imei, List.of()), salida(apuntes, imei), puestos(apuntes, imei),
                     m == null || m.estado() == null ? null : m.estado().name(), m == null ? null : m.location(),
                     m == null ? null : m.grade(), entradas.get(imei), trabajos.getOrDefault(imei, List.of()),
-                    filas.getOrDefault(imei, List.of()), vueltas.getOrDefault(imei, List.of()), deEntradas.get(imei));
+                    filas.getOrDefault(imei, List.of()), vueltas.getOrDefault(imei, List.of()), deEntradas.get(imei),
+                    devolucionesNsys.getOrDefault(imei, List.of()), ventasNsys.getOrDefault(imei, List.of()));
             Veredicto v = ReglaDevoluciones.evaluar(d, ubicaciones);
             if (v.tipo() == ReglaDevoluciones.Tipo.DEVOLVER)
                 porDestino.computeIfAbsent(v.destino(), k -> new ArrayList<>()).add(new ListaDevoluciones.ImeiADevolver(imei, motivo(v.salida())));
@@ -141,6 +144,7 @@ public class Devoluciones {
     private static String porque(String motivoSalida) {
         if (ReglaDevoluciones.SALIDA_CANCELADO.equals(motivoSalida)) return "; pedido cancelado por ";
         if (ReglaDevoluciones.SALIDA_RESERVA.equals(motivoSalida)) return "; reserva soltada por ";
+        if (ReglaDevoluciones.SALIDA_DEVOLUCION.equals(motivoSalida)) return "; devuelto por ";
         return "; IMEI cambiado por ";
     }
 

@@ -20,6 +20,8 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -131,6 +133,14 @@ public class FilasDAO {
      *  el mismo valor. */
     static final String JUNTADA_SINCRONIZADA = "f.CANAL IN ('DISTRIBUIDORES', 'PARTICULARES', 'BACKIPHONE') AND f.CERRADA_EN IS NOT NULL"
             + " AND f.ENVIO_FECHA IS NULL AND f.SINCRONIZADA_EN IS NOT NULL";
+    /** Condicion SQL sobre una fila {@code f} con IMEI (0.9.53): la venta de la fila se deshizo. NSYS registra una venta (VENTA,
+     *  Release) posterior a ponerle ese IMEI a la fila (su ultimo apunte IMEI con ese IMEI) y, despues, una venta deshecha
+     *  (VENTA_DESHECHA: el cliente lo devolvio), sin otra venta despues (reenvio). Nunca cuenta un cambio de ubicacion ni una
+     *  REENTRADA (tambien la da una correccion en NSYS, con el movil vendido). Sin apunte (p. ej. una juntada) no se cumple. */
+    static final String DEVUELTA_TRAS_PONERLO = "EXISTS (SELECT 1 FROM Nsys_evento e WHERE e.IMEI_SN = f.IMEI AND e.TIPO = 'VENTA_DESHECHA'"
+            + " AND EXISTS (SELECT 1 FROM Nsys_evento w WHERE w.IMEI_SN = f.IMEI AND w.TIPO = 'VENTA' AND e.FECHA > w.FECHA"
+            + " AND w.FECHA > (SELECT MAX(c.FECHA) FROM Pedido_fila_cambio c WHERE c.ID_FILA = f.ID_FILA AND c.TIPO = 'IMEI' AND c.IMEI_NUEVO = f.IMEI))"
+            + " AND NOT EXISTS (SELECT 1 FROM Nsys_evento v WHERE v.IMEI_SN = f.IMEI AND v.TIPO = 'VENTA' AND v.FECHA > e.FECHA))";
     static final String SQL_VENDIDOS = "SELECT f.IMEI, f.SKU, f.CANAL,"
             // Amazon sin asociar: el pedido va nulo (el IMEI se sirve igual; el bot solo lee el IMEI).
             + " CASE WHEN f.CANAL IN ('AMAZON', 'AMAZON_STOCKROOM') AND f.ASOCIADA_EN IS NULL THEN NULL ELSE f.PEDIDO END AS PEDIDO,"
@@ -147,7 +157,13 @@ public class FilasDAO {
             + " AND ((u.ID_FILA IS NOT NULL AND (f.CERRADA_EN IS NULL OR f.ENVIO_FECHA IS NOT NULL OR u.ULTIMO > f.CERRADA_EN))"
             + " OR (" + JUNTADA_SINCRONIZADA + " AND (u.ID_FILA IS NOT NULL OR f.SINCRONIZADA_EN >= ?)))"
             + " AND (? IS NULL OR f.CANAL = ?)"
-            + " AND f.IMEI REGEXP '^[0-9]{15}$' ORDER BY FECHA_IMEI DESC, f.ID_FILA DESC LIMIT ?";
+            + " AND f.IMEI REGEXP '^[0-9]{15}$'"
+            // 0.9.53: una venta deshecha (el cliente lo devolvio) ya no se manda descontar.
+            + " AND NOT " + DEVUELTA_TRAS_PONERLO
+            + " ORDER BY FECHA_IMEI DESC, f.ID_FILA DESC LIMIT ?";
+    /** De esas filas, las de una venta deshecha ({@link #DEVUELTA_TRAS_PONERLO}). */
+    static final String SQL_DEVUELTAS = "SELECT f.ID_FILA FROM Pedido_fila f WHERE f.ID_FILA IN (%s) AND f.IMEI IS NOT NULL AND f.IMEI <> ''"
+            + " AND " + DEVUELTA_TRAS_PONERLO;
     static final String SQL_BORRAR_HISTORICO = "DELETE FROM Pedido_fila WHERE ORIGEN = 'HISTORICO'";
     static final String SQL_INSERTAR_HISTORICO = "INSERT INTO Pedido_fila (FECHA, PLATAFORMA, SKU, IMEI, PEDIDO, FECHA_COMPRA, ORIGEN,"
             + " CANAL, POSICION, CERRADA_EN) VALUES (?, ?, ?, ?, ?, ?, 'HISTORICO', NULL, NULL, ?)";
@@ -924,6 +940,15 @@ public class FilasDAO {
 
     static String marcas(int n) {
         return String.join(", ", Collections.nCopies(n, "?"));
+    }
+
+    /** De las filas {@code ids}, las de una venta deshecha: el cliente devolvio el movil despues de ponerlo en ella y no se ha vuelto a
+     *  vender (0.9.53). No cuentan como «ya puestas» (aviso «IMEI en otro pedido», reservas y recomendados). En tandas. */
+    public Set<Integer> devueltasTrasPonerlas(Collection<Integer> ids) {
+        Set<Integer> r = new HashSet<>();
+        for (List<Integer> tanda : trozos(new ArrayList<>(new LinkedHashSet<>(ids))))
+            r.addAll(jdbc.queryForList(String.format(SQL_DEVUELTAS, marcas(tanda.size())), Integer.class, tanda.toArray()));
+        return r;
     }
 
     static <T> List<List<T>> trozos(List<T> lista) {

@@ -110,7 +110,7 @@ public class Reservas {
 
         // «Ya puestos»: el mismo criterio que VistaFilas (filas de ShippyPro con IMEI de los ultimos DIAS_PUESTOS dias).
         Map<String, Set<Integer>> puestos = VistaFilas.puestos(
-                dao.shippyProConImeiDesde(ahora.toLocalDate().minusDays(VistaFilas.DIAS_PUESTOS)), nsysDao);
+                dao.shippyProConImeiDesde(ahora.toLocalDate().minusDays(VistaFilas.DIAS_PUESTOS)), nsysDao, dao);
         Function<MovilNsys, LoQueVale.Valor> vale = null;
 
         // 2. Soltar las reservas que ya no valen.

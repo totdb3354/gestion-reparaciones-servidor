@@ -189,6 +189,16 @@ class ReservasTest {
         verify(dao).reservar(eq(2), eq(IMEI_2), anyString(), eq(AHORA));
     }
 
+    @Test void unaFilaCuyaVentaSeDeshizoNoOcupaElTelefono() {
+        // 0.9.53: el cliente devolvio el movil de la fila 7 (venta deshecha en NSYS): vuelve a poder reservarse.
+        when(dao.shippyProConImeiDesde(HOY.minusDays(60))).thenReturn(List.of(fila(7, IMEI_1, null, null, null, null, null)));
+        when(dao.devueltasTrasPonerlas(List.of(7))).thenReturn(java.util.Set.of(7));
+        filas(esperando(2));
+        stock(enStock(IMEI_1));
+        reservas.pasada(AHORA);
+        verify(dao).reservar(eq(2), eq(IMEI_1), anyString(), eq(AHORA));
+    }
+
     @Test void unaEnviadaCuyoTelefonoYaEstaVendidoNoLoOcupa() {
         // Como en VistaFilas: la enviada solo ocupa su movil mientras NSYS no lo da por vendido.
         FilaPedido enviada = fila(7, IMEI_1, null, AHORA.minusDays(1), AHORA.minusDays(1), null, null);

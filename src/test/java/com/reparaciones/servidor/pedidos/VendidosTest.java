@@ -153,6 +153,29 @@ class VendidosTest {
         assertFalse(new FilasDAO(jdbc, false, true).simuladorAlBot(), "sin al-bot general, nada del Simulador al bot");
     }
 
+    /** 0.9.53: una venta deshecha (el cliente lo devolvio despues de ponerlo en la fila y no se ha vuelto a vender) no se manda descontar. */
+    @Test void unaVentaDeshechaNoSeMandaDescontar() {
+        assertTrue(FilasDAO.SQL_VENDIDOS.contains(" AND NOT " + FilasDAO.DEVUELTA_TRAS_PONERLO + " ORDER BY"));
+        String c = FilasDAO.DEVUELTA_TRAS_PONERLO;
+        assertTrue(c.contains("e.TIPO = 'VENTA_DESHECHA'"), "solo la venta deshecha");
+        assertTrue(!c.contains("REENTRADA"), "una REENTRADA tambien la da una correccion en NSYS: no cuenta");
+        assertTrue(c.contains("w.TIPO = 'VENTA' AND e.FECHA > w.FECHA AND w.FECHA > (SELECT MAX(c.FECHA) FROM Pedido_fila_cambio c"
+                + " WHERE c.ID_FILA = f.ID_FILA AND c.TIPO = 'IMEI' AND c.IMEI_NUEVO = f.IMEI)"), "una venta entre poner el IMEI y la devolucion");
+        assertTrue(c.contains("NOT EXISTS (SELECT 1 FROM Nsys_evento v WHERE v.IMEI_SN = f.IMEI AND v.TIPO = 'VENTA' AND v.FECHA > e.FECHA)"),
+                "sin una venta despues (reenvio del mismo movil)");
+        assertTrue(FilasDAO.SQL_DEVUELTAS.contains("AND " + c));
+    }
+
+    @Test void lasFilasDeVentasDeshechasSePidenEnTandasSinRepetidos() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.queryForList(any(String.class), eq(Integer.class), any(Object[].class))).thenReturn(List.of(7));
+        List<Integer> ids = new java.util.ArrayList<>();
+        for (int i = 1; i <= 501; i++) ids.add(i);
+        ids.add(1);
+        assertEquals(java.util.Set.of(7), new FilasDAO(jdbc).devueltasTrasPonerlas(ids));
+        verify(jdbc, org.mockito.Mockito.times(2)).queryForList(any(String.class), eq(Integer.class), any(Object[].class));
+    }
+
     @Test void conElAjusteApagadoNoSeConsultanLosReservados() throws Exception {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         new FilasDAO(jdbc, false).vendidosDesde(DESDE.toLocalDateTime(), null, 5000);
