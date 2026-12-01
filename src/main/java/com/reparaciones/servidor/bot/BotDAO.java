@@ -89,7 +89,7 @@ public class BotDAO {
             + " OR EXISTS (SELECT 1 FROM Pedido_fila x WHERE x.IMEI = b.IMEI AND x.ORIGEN = 'SHIPPYPRO'"
             + " AND (x.MARCA = 'CANCELADO' OR (x.CERRADA_EN IS NOT NULL AND x.ENVIO_FECHA IS NULL)))"
             // 0.9.53: o el bot lo desconto despues de que el cliente lo devolviera (el ERP aun daba vendida la fila de antes).
-            + " OR EXISTS (SELECT 1 FROM Nsys_evento e WHERE e.IMEI_SN = b.IMEI AND e.TIPO IN ('VENTA_DESHECHA', 'REENTRADA')"
+            + " OR EXISTS (SELECT 1 FROM Nsys_evento e WHERE e.IMEI_SN = b.IMEI AND e.TIPO = 'VENTA_DESHECHA'"
             + " AND e.FECHA <= b.FECHA + INTERVAL 30 MINUTE))"
             + " AND NOT EXISTS (SELECT 1 FROM Pedido_fila f WHERE (f.IMEI = b.IMEI OR f.IMEI_RESERVADO = b.IMEI) AND f.CERRADA_EN IS NULL"
             + " AND (f.MARCA IS NULL OR f.MARCA <> 'CANCELADO'))"
@@ -208,13 +208,14 @@ public class BotDAO {
                 cancelada ? rs.getString("MARCA_POR") : null, puestoEn, esVentaPasada(rs.getString("ORIGEN")));
     }
 
-    /** Devoluciones del cliente segun NSYS (venta deshecha o reentrada; nunca un cambio de ubicacion), por IMEI (0.9.53). */
+    /** Devoluciones del cliente segun NSYS (venta deshecha; nunca un cambio de ubicacion ni una REENTRADA, que tambien da una
+     *  correccion en NSYS), por IMEI (0.9.53). */
     static final String SQL_DEVOLUCIONES_NSYS = "SELECT IMEI_SN, FECHA FROM Nsys_evento WHERE IMEI_SN IN (%s)"
-            + " AND TIPO IN ('VENTA_DESHECHA', 'REENTRADA')";
+            + " AND TIPO = 'VENTA_DESHECHA'";
     /** Ventas segun NSYS (Release), por IMEI (0.9.53). */
     static final String SQL_VENTAS_NSYS = "SELECT IMEI_SN, FECHA FROM Nsys_evento WHERE IMEI_SN IN (%s) AND TIPO = 'VENTA'";
 
-    /** Por IMEI, las fechas en que NSYS registra una devolucion del cliente (venta deshecha o reentrada). */
+    /** Por IMEI, las fechas en que NSYS registra una devolucion del cliente (venta deshecha). */
     public Map<String, List<LocalDateTime>> devolucionesNsys(Collection<String> imeis) {
         return fechasPorImei(SQL_DEVOLUCIONES_NSYS, "IMEI_SN", "FECHA", imeis);
     }

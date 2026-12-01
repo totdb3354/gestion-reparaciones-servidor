@@ -133,12 +133,13 @@ public class FilasDAO {
      *  el mismo valor. */
     static final String JUNTADA_SINCRONIZADA = "f.CANAL IN ('DISTRIBUIDORES', 'PARTICULARES', 'BACKIPHONE') AND f.CERRADA_EN IS NOT NULL"
             + " AND f.ENVIO_FECHA IS NULL AND f.SINCRONIZADA_EN IS NOT NULL";
-    /** Condicion SQL sobre una fila {@code f} con IMEI (0.9.53): NSYS registra que el movil volvio a la empresa (venta deshecha o
-     *  reentrada, nunca un simple cambio de ubicacion) despues de ponerle ese IMEI a la fila (su ultimo apunte IMEI con ese IMEI) y no
-     *  hay ninguna venta (VENTA) despues: la venta de la fila se deshizo. Sin apunte (p. ej. una juntada sin cambio) no se cumple. */
-    static final String DEVUELTA_TRAS_PONERLO = "EXISTS (SELECT 1 FROM Nsys_evento e WHERE e.IMEI_SN = f.IMEI"
-            + " AND e.TIPO IN ('VENTA_DESHECHA', 'REENTRADA')"
-            + " AND e.FECHA > (SELECT MAX(c.FECHA) FROM Pedido_fila_cambio c WHERE c.ID_FILA = f.ID_FILA AND c.TIPO = 'IMEI' AND c.IMEI_NUEVO = f.IMEI)"
+    /** Condicion SQL sobre una fila {@code f} con IMEI (0.9.53): la venta de la fila se deshizo. NSYS registra una venta (VENTA,
+     *  Release) posterior a ponerle ese IMEI a la fila (su ultimo apunte IMEI con ese IMEI) y, despues, una venta deshecha
+     *  (VENTA_DESHECHA: el cliente lo devolvio), sin otra venta despues (reenvio). Nunca cuenta un cambio de ubicacion ni una
+     *  REENTRADA (tambien la da una correccion en NSYS, con el movil vendido). Sin apunte (p. ej. una juntada) no se cumple. */
+    static final String DEVUELTA_TRAS_PONERLO = "EXISTS (SELECT 1 FROM Nsys_evento e WHERE e.IMEI_SN = f.IMEI AND e.TIPO = 'VENTA_DESHECHA'"
+            + " AND EXISTS (SELECT 1 FROM Nsys_evento w WHERE w.IMEI_SN = f.IMEI AND w.TIPO = 'VENTA' AND e.FECHA > w.FECHA"
+            + " AND w.FECHA > (SELECT MAX(c.FECHA) FROM Pedido_fila_cambio c WHERE c.ID_FILA = f.ID_FILA AND c.TIPO = 'IMEI' AND c.IMEI_NUEVO = f.IMEI))"
             + " AND NOT EXISTS (SELECT 1 FROM Nsys_evento v WHERE v.IMEI_SN = f.IMEI AND v.TIPO = 'VENTA' AND v.FECHA > e.FECHA))";
     static final String SQL_VENDIDOS = "SELECT f.IMEI, f.SKU, f.CANAL,"
             // Amazon sin asociar: el pedido va nulo (el IMEI se sirve igual; el bot solo lee el IMEI).

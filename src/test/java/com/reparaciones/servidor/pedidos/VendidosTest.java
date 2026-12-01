@@ -157,9 +157,10 @@ class VendidosTest {
     @Test void unaVentaDeshechaNoSeMandaDescontar() {
         assertTrue(FilasDAO.SQL_VENDIDOS.contains(" AND NOT " + FilasDAO.DEVUELTA_TRAS_PONERLO + " ORDER BY"));
         String c = FilasDAO.DEVUELTA_TRAS_PONERLO;
-        assertTrue(c.contains("e.TIPO IN ('VENTA_DESHECHA', 'REENTRADA')"), "solo devoluciones, nunca un cambio de ubicacion");
-        assertTrue(c.contains("e.FECHA > (SELECT MAX(c.FECHA) FROM Pedido_fila_cambio c WHERE c.ID_FILA = f.ID_FILA AND c.TIPO = 'IMEI'"
-                + " AND c.IMEI_NUEVO = f.IMEI)"), "posterior a ponerle el IMEI a la fila");
+        assertTrue(c.contains("e.TIPO = 'VENTA_DESHECHA'"), "solo la venta deshecha");
+        assertTrue(!c.contains("REENTRADA"), "una REENTRADA tambien la da una correccion en NSYS: no cuenta");
+        assertTrue(c.contains("w.TIPO = 'VENTA' AND e.FECHA > w.FECHA AND w.FECHA > (SELECT MAX(c.FECHA) FROM Pedido_fila_cambio c"
+                + " WHERE c.ID_FILA = f.ID_FILA AND c.TIPO = 'IMEI' AND c.IMEI_NUEVO = f.IMEI)"), "una venta entre poner el IMEI y la devolucion");
         assertTrue(c.contains("NOT EXISTS (SELECT 1 FROM Nsys_evento v WHERE v.IMEI_SN = f.IMEI AND v.TIPO = 'VENTA' AND v.FECHA > e.FECHA)"),
                 "sin una venta despues (reenvio del mismo movil)");
         assertTrue(FilasDAO.SQL_DEVUELTAS.contains("AND " + c));

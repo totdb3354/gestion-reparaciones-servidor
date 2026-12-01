@@ -78,6 +78,12 @@ class ReglaDevolucionesClienteTest {
         assertEquals(Tipo.NADA, evaluar(sin).tipo());
     }
 
+    @Test void sinVentaEnNsysEntreElImeiYLaDevolucionNoSeDevuelve() {
+        // Revision 0.9.53: sin la prueba de que la venta se hizo y se deshizo (p. ej. una correccion en NSYS), nada.
+        assertEquals(Tipo.NADA, evaluar(datos("", List.of(amazon(PUESTO)), List.of())).tipo());
+        assertEquals(Tipo.NADA, evaluar(datos("", List.of(amazon(PUESTO)), List.of(PUESTO.minusDays(3)))).tipo(), "una venta anterior al IMEI no vale");
+    }
+
     @Test void sinFilaDeLaVentaDeAntesNoSeDevuelve() {
         assertEquals(Tipo.NADA, evaluar(datos("", List.of(), List.of(VENTA))).tipo());
         assertNull(ReglaDevoluciones.devolucionYDescuentoDespues(datos("", List.of(amazon(null)), List.of(VENTA)), BOT));

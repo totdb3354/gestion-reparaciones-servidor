@@ -181,10 +181,11 @@ public final class ReglaDevoluciones {
         return new Veredicto(Tipo.DEVOLVER, destino, null, salida);
     }
 
-    /** La salida por devolucion del cliente (0.9.53), o null: la ultima devolucion de NSYS ({@code devoluciones}) sin ninguna venta
-     *  despues, un descuento del bot {@code t} posterior a ella (o hasta {@link #MARGEN_ENTRADA} antes: la fecha del evento es la de
-     *  la importacion), la fila de la venta deshecha (el IMEI se puso en ella antes de la devolucion) y ninguna fila con el IMEI
-     *  puesto despues (seria una venta nueva). La salida va a la fila de la venta deshecha. */
+    /** La salida por devolucion del cliente (0.9.53), o null: la ultima venta deshecha de NSYS ({@code devoluciones}) sin ninguna
+     *  venta despues, un descuento del bot {@code t} posterior a ella (o hasta {@link #MARGEN_ENTRADA} antes: la fecha del evento es la
+     *  de la importacion), la fila de la venta deshecha (el IMEI se puso en ella antes de la devolucion, y NSYS registra la venta entre
+     *  las dos: prueba de que esa venta se hizo y se deshizo) y ninguna fila con el IMEI puesto despues (seria una venta nueva). La
+     *  salida va a la fila de la venta deshecha. */
     static Salida devolucionYDescuentoDespues(Datos d, LocalDateTime t) {
         LocalDateTime devolucion = d.devoluciones().stream().filter(Objects::nonNull).max(Comparator.naturalOrder()).orElse(null);
         if (devolucion == null) return null;
@@ -197,6 +198,8 @@ public final class ReglaDevoluciones {
             if (deshecha == null || f.puestoEn().isAfter(deshecha.puestoEn())) deshecha = f;
         }
         if (deshecha == null) return null;
+        LocalDateTime puesto = deshecha.puestoEn();
+        if (d.ventas().stream().noneMatch(v -> v != null && v.isAfter(puesto) && v.isBefore(devolucion))) return null;
         return new Salida(deshecha.idFila(), devolucion, QUIEN_DEVOLUCION, SALIDA_DEVOLUCION);
     }
 
