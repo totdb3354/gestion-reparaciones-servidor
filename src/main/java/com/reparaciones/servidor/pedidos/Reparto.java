@@ -167,10 +167,11 @@ public final class Reparto {
         return conTrabajo(puesto, conTrabajo, ac, v);
     }
 
-    /** Tabla 4.2 (0.9.49): el SKU exacto del pedido (puesto 1) y, solo si el pedido es A o A100, un N/A (puesto 2: puede salir A
-     *  al revisarlo y ahorrarse la reparación; es el que vende la regla «n/a como A» del ciclo de stock) o un B o C (puesto 3);
-     *  siempre del mismo formato y color, nunca Ms ni ID. Un N/A por la caja (Devolución, sin caja) no vale como exacto: su SKU es
-     *  el de un grado que aún no está revisado; cuenta como N/A. Con un trabajo del taller abierto, solo el puesto 1. */
+    /** Tabla 4.2 (0.9.52, Imad 01/12), siempre del mismo formato y nunca Ms ni ID: 1 el SKU exacto del pedido (mismo color); si el
+     *  pedido es A o A100, 2 un C del mismo color y 3 un C de otro color (el taller le pone chasis); 4 un N/A del mismo color, pida el
+     *  grado que pida; si el pedido es A o A100, 5 un B del mismo color y 6 un B de otro color; 7 un N/A de otro color. Un N/A por la
+     *  caja (Devolución, sin caja) no vale como exacto: su SKU es el de un grado que aún no está revisado; cuenta como N/A. Con un
+     *  trabajo del taller abierto, solo el puesto 1. */
     static Integer puestoWeb(Fila f, MovilNsys m, LoQueVale.Valor v, boolean conTrabajo) {
         Aceptacion ac = f.aceptacion();
         return sirve(ac) ? puestoWeb(f, ac.pide(), m, v, conTrabajo) : null;
@@ -180,14 +181,19 @@ public final class Reparto {
         Aceptacion ac = f.aceptacion();
         if (!mismoModelo(pide, m)) return null;
         Grado g = grado(m, v);
-        if (g.id() || g.ms() || m.esEsim() != pide.esEsim() || !igualDato(v.color(), pide.color())) return null;
+        if (g.id() || g.ms() || m.esEsim() != pide.esEsim()) return null;
+        boolean mismoColor = igualDato(v.color(), pide.color());
         // Lo que acepta el SKU, no el grado de pide(): un «…A100» del maestro puede ser A+100, A100 y C100, y pide() se quedaba con
         // el primero (A+100), que no es «A o A100» (preprod 26/11).
         boolean pedidoA = pedidoA(pide.grado()) || ac.aceptaGrado("A") || ac.aceptaGrado("A100");
+        boolean c = !g.na() && g.letra().equals("C");
+        boolean b = !g.na() && g.letra().equals("B");
         Integer puesto;
-        if (!g.naPorCaja() && aceptaSku(ac, v)) puesto = 1;
-        else if (pedidoA && g.na()) puesto = 2;
-        else if (pedidoA && g.bOC()) puesto = 3;
+        if (mismoColor && !g.naPorCaja() && aceptaSku(ac, v)) puesto = 1;
+        else if (pedidoA && c) puesto = mismoColor ? 2 : 3;
+        else if (mismoColor && g.na()) puesto = 4;
+        else if (pedidoA && b) puesto = mismoColor ? 5 : 6;
+        else if (g.na()) puesto = 7;
         else puesto = null;
         return conTrabajo(puesto, conTrabajo, ac, v);
     }

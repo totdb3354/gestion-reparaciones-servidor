@@ -141,6 +141,18 @@ class VendidosTest {
         assertEquals(List.of("350000000000003"), r.stream().map(Vendido::imei).toList());
     }
 
+    @Test void conElSimuladorAlBotLosReservadosIncluyenLosDelSimulador() throws Exception {
+        assertTrue(FilasDAO.SQL_VENDIDOS_RESERVADOS_CON_SIMULADOR.contains("f.ORIGEN IN ('SHIPPYPRO', 'SIMULADOR')"));
+        assertTrue(FilasDAO.SQL_VENDIDOS_RESERVADOS.contains("f.ORIGEN = 'SHIPPYPRO'"));
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        new FilasDAO(jdbc, true, true).vendidosDesde(DESDE.toLocalDateTime(), null, 5000);
+        verify(jdbc).query(eq(FilasDAO.SQL_VENDIDOS_RESERVADOS_CON_SIMULADOR), any(RowMapper.class), isNull(), isNull(), eq(5000));
+        JdbcTemplate sinSimulador = mock(JdbcTemplate.class);
+        new FilasDAO(sinSimulador, true, false).vendidosDesde(DESDE.toLocalDateTime(), null, 5000);
+        verify(sinSimulador).query(eq(FilasDAO.SQL_VENDIDOS_RESERVADOS), any(RowMapper.class), isNull(), isNull(), eq(5000));
+        assertFalse(new FilasDAO(jdbc, false, true).simuladorAlBot(), "sin al-bot general, nada del Simulador al bot");
+    }
+
     @Test void conElAjusteApagadoNoSeConsultanLosReservados() throws Exception {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         new FilasDAO(jdbc, false).vendidosDesde(DESDE.toLocalDateTime(), null, 5000);

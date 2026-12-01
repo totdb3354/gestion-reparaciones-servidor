@@ -58,7 +58,7 @@ class BotDAOTest {
         // está» y «en Pedidos realizados» entran para quedar sin destino; nunca enviada sin IMEI, con etiqueta, no encontrado, puesto
         // en otra ni no disponible).
         assertTrue(BotDAO.SQL_CANDIDATOS.contains("c.IMEI_ANTERIOR = b.IMEI AND (c.TIPO IN ('IMEI', 'RESERVA_SUSTITUIDA')"
-                + " OR (c.TIPO = 'RESERVA_QUITADA' AND c.DETALLE IN ('CANCELADA', 'MARCADA', 'YA_NO_ESTA', 'EN_PEDIDOS_REALIZADOS')))"));
+                + " OR (c.TIPO = 'RESERVA_QUITADA' AND c.DETALLE IN ('CANCELADA', 'MARCADA', 'SIMULADOR_APAGADO', 'YA_NO_ESTA', 'EN_PEDIDOS_REALIZADOS')))"));
         // O un pedido de ShippyPro cancelado o cerrado sin envio que se quedo con el IMEI.
         assertTrue(BotDAO.SQL_CANDIDATOS.contains("OR EXISTS (SELECT 1 FROM Pedido_fila x WHERE x.IMEI = b.IMEI AND x.ORIGEN = 'SHIPPYPRO'"
                 + " AND (x.MARCA = 'CANCELADO' OR (x.CERRADA_EN IS NOT NULL AND x.ENVIO_FECHA IS NULL)))"));
@@ -234,8 +234,12 @@ class BotDAOTest {
         when(jdbc.query(eq(BotDAO.SQL_ULTIMA_CANCELACION), any(RowMapper.class), eq(imei))).thenReturn(List.of());
         assertEquals(Optional.of(new ReglaDevoluciones.Salida(11, apunte.fecha(), "Ana", "RESERVA")), dao.ultimaSalida(imei));
     }
-    @Test void soltarPorSimuladorApagadoNoEsUnaSalida() {
-        assertFalse(BotDAO.ES_SALIDA.contains(com.reparaciones.servidor.pedidos.Reservas.SIMULADOR_APAGADO));
-        assertFalse(BotDAO.SQL_ULTIMA_SALIDA.contains(com.reparaciones.servidor.pedidos.Reservas.SIMULADOR_APAGADO));
+    /** 0.9.52: con pedidos.simulador.al-bot la reserva del Simulador pudo descontarse; al apagar el Simulador se devuelve. */
+    @Test void soltarPorSimuladorApagadoEsUnaSalidaDeReserva() {
+        String apagado = com.reparaciones.servidor.pedidos.Reservas.SIMULADOR_APAGADO;
+        assertTrue(BotDAO.ES_SALIDA.contains(apagado));
+        assertTrue(BotDAO.SQL_ULTIMA_SALIDA.contains(apagado));
+        BotDAO.Apunte apunte = new BotDAO.Apunte(11, LocalDateTime.of(2026, 12, 1, 9, 0), "350000000000001", null, "RESERVA_QUITADA", apagado, null);
+        assertEquals(new ReglaDevoluciones.Salida(11, apunte.fecha(), "el ERP", ReglaDevoluciones.SALIDA_RESERVA), apunte.salida("350000000000001"));
     }
 }
