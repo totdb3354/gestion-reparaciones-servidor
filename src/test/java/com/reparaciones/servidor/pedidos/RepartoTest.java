@@ -244,7 +244,7 @@ class RepartoTest {
         assertEquals(1, unaFila(Canal.DISTRIBUIDORES, acMaestro(true, "Azul", "A"), movilMaestro("003", true, "Azul", "A", LISTOS)).puesto());
     }
 
-    // ── Ms: nunca se reserva (Imad 25/11; lo decide y lo pica una persona) ──
+    // ── Ms: nunca se reserva (25/11; lo decide y lo pica una persona) ──
 
     @Test void msNuncaSeReservaNiAEspanaNiComoUltimoRecurso() {
         MovilNsys ms = movil("001", "Azul", "MsA", D1);
@@ -370,7 +370,7 @@ class RepartoTest {
         assertEquals(1, puestoWeb(ac(true, "Azul", "A"), movil("006", true, "Azul", "A", LISTOS, D1)));
     }
 
-    // ── Web: la tabla 4.2 de la 0.9.52 (Imad 01/12) ──
+    // ── Web: la tabla 4.2 de la 0.9.52 (01/12) ──
 
     @Test void webCyBSoloConPedidoAoA100ElCAntesYDeCualquierColor() {
         MovilNsys c = movil("001", false, "Azul", "C", REPARACION, D1);

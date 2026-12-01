@@ -25,7 +25,7 @@ public final class EstadoUnidad {
 
     private EstadoUnidad() {}
 
-    /** Con un técnico (decisión de Imad, 24/11): se compara todo igual; si cuadra (o solo hay avisos), «EN_TALLER» con la SIM, el
+    /** Con un técnico (decisión de negocio, 24/11): se compara todo igual; si cuadra (o solo hay avisos), «EN_TALLER» con la SIM, el
      *  n/a y el Ms; si no cuadra, el motivo de verdad (la celda añade quién lo tiene, que va en el detalle del aviso). */
     public static Resultado de(Aceptacion ac, MovilNsys m, LoQueVale.Valor v, List<TrabajoAbierto> trabajos, Canal canal) {
         Resultado r = comparar(ac, m, v, canal);

@@ -22,7 +22,7 @@ public final class Normalizacion {
         return clave(productNameCalidad, null);
     }
 
-    /** La localizacion de NSYS que hace de «sin localizacion» (0.9.48.3, Imad 26/11): NSYS no deja mover un movil a «sin
+    /** La localizacion de NSYS que hace de «sin localizacion» (0.9.48.3, 26/11): NSYS no deja mover un movil a «sin
      *  localizacion», asi que para devolverle a donde estaba se usa esta, que cuenta como stock y no significa nada mas. */
     public static final String SIN_LOCALIZACION = "--------------";
 

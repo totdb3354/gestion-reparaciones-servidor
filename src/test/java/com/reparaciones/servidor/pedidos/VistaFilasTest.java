@@ -472,7 +472,7 @@ class VistaFilasTest {
 
         List<Recomendador.Candidato> r = vista.recomendados(7).orElseThrow();
 
-        // IMEI1 está reservado para la fila 8: no sale (Imad 25/11). IMEI2 es la reserva de esta fila: el primero, marcado.
+        // IMEI1 está reservado para la fila 8: no sale (25/11). IMEI2 es la reserva de esta fila: el primero, marcado.
         assertEquals(List.of(IMEI2, "350000000000003"), r.stream().map(Recomendador.Candidato::imei).toList());
         assertTrue(r.get(0).reservado());
     }

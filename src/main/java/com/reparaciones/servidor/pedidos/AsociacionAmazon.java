@@ -170,7 +170,7 @@ public class AsociacionAmazon {
             imeis.add(p[1]);
         }
         Reparto reparto = new Reparto(canal, cargar(canal, pedidos, imeis), ahora);
-        // Un IMEI en varios pedidos del libro (decision de Imad, 24/11): los pedidos que ya lo tienen confirmado se quedan como estan
+        // Un IMEI en varios pedidos del libro (decision de negocio, 24/11): los pedidos que ya lo tienen confirmado se quedan como estan
         // (su linea cuenta como «ya estaba»). Si solo queda uno sin confirmar, es una reventa (devuelto y vuelto a vender): ese se
         // aplica como cualquier par y los confirmados no pierden el IMEI. Si quedan dos o mas sin confirmar, van a revisar.
         // Solo cuentan los pedidos que el ERP tiene: los demas son ajenos (se cuentan y no van a la lista), como un par suelto.

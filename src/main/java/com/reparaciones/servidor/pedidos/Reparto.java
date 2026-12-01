@@ -149,7 +149,7 @@ public final class Reparto {
         boolean mismoFormato = m.esEsim() == pide.esEsim();
         boolean mismoColor = igualDato(v.color(), pide.color());
         Integer puesto;
-        // Ms (también en Devolución o sin caja): nunca se reserva (Imad 25/11). Es una decisión excepcional de una persona: la fila
+        // Ms (también en Devolución o sin caja): nunca se reserva (25/11). Es una decisión excepcional de una persona: la fila
         // se queda «sin stock» y quien la mira puede picar un Ms a mano (el recomendador los pone al final).
         if (g.ms()) puesto = null;
         else {
@@ -167,7 +167,7 @@ public final class Reparto {
         return conTrabajo(puesto, conTrabajo, ac, v);
     }
 
-    /** Tabla 4.2 (0.9.52, Imad 01/12), siempre del mismo formato y nunca Ms ni ID: 1 el SKU exacto del pedido (mismo color); si el
+    /** Tabla 4.2 (0.9.52, 01/12), siempre del mismo formato y nunca Ms ni ID: 1 el SKU exacto del pedido (mismo color); si el
      *  pedido es A o A100, 2 un C del mismo color y 3 un C de otro color (el taller le pone chasis); 4 un N/A del mismo color, pida el
      *  grado que pida; si el pedido es A o A100, 5 un B del mismo color y 6 un B de otro color; 7 un N/A de otro color. Un N/A por la
      *  caja (Devolución, sin caja) no vale como exacto: su SKU es el de un grado que aún no está revisado; cuenta como N/A. Con un
