@@ -59,6 +59,11 @@ class BotDAOTest {
         // en otra ni no disponible).
         assertTrue(BotDAO.SQL_CANDIDATOS.contains("c.IMEI_ANTERIOR = b.IMEI AND (c.TIPO IN ('IMEI', 'RESERVA_SUSTITUIDA')"
                 + " OR (c.TIPO = 'RESERVA_QUITADA' AND c.DETALLE IN ('CANCELADA', 'MARCADA', 'SIMULADOR_APAGADO', 'YA_NO_ESTA', 'EN_PEDIDOS_REALIZADOS')))"));
+        // 0.9.53: o un descuento posterior a una devolucion del cliente (venta deshecha o reentrada).
+        assertTrue(BotDAO.SQL_CANDIDATOS.contains("OR EXISTS (SELECT 1 FROM Nsys_evento e WHERE e.IMEI_SN = b.IMEI"
+                + " AND e.TIPO IN ('VENTA_DESHECHA', 'REENTRADA') AND e.FECHA <= b.FECHA + INTERVAL 30 MINUTE)"));
+        assertTrue(BotDAO.SQL_DEVOLUCIONES_NSYS.contains("TIPO IN ('VENTA_DESHECHA', 'REENTRADA')"));
+        assertTrue(BotDAO.SQL_VENTAS_NSYS.contains("TIPO = 'VENTA'"));
         // O un pedido de ShippyPro cancelado o cerrado sin envio que se quedo con el IMEI.
         assertTrue(BotDAO.SQL_CANDIDATOS.contains("OR EXISTS (SELECT 1 FROM Pedido_fila x WHERE x.IMEI = b.IMEI AND x.ORIGEN = 'SHIPPYPRO'"
                 + " AND (x.MARCA = 'CANCELADO' OR (x.CERRADA_EN IS NOT NULL AND x.ENVIO_FECHA IS NULL)))"));

@@ -87,7 +87,10 @@ public class BotDAO {
             + " AND EXISTS (SELECT 1 FROM Nsys_movil n WHERE n.IMEI_SN = b.IMEI AND n.ESTADO = 'DE_PEDIDO' AND n.LOCATION = 'Pedidos realizados')"
             + " AND (EXISTS (SELECT 1 FROM Pedido_fila_cambio c WHERE c.IMEI_ANTERIOR = b.IMEI AND " + ES_SALIDA + ")"
             + " OR EXISTS (SELECT 1 FROM Pedido_fila x WHERE x.IMEI = b.IMEI AND x.ORIGEN = 'SHIPPYPRO'"
-            + " AND (x.MARCA = 'CANCELADO' OR (x.CERRADA_EN IS NOT NULL AND x.ENVIO_FECHA IS NULL))))"
+            + " AND (x.MARCA = 'CANCELADO' OR (x.CERRADA_EN IS NOT NULL AND x.ENVIO_FECHA IS NULL)))"
+            // 0.9.53: o el bot lo desconto despues de que el cliente lo devolviera (el ERP aun daba vendida la fila de antes).
+            + " OR EXISTS (SELECT 1 FROM Nsys_evento e WHERE e.IMEI_SN = b.IMEI AND e.TIPO IN ('VENTA_DESHECHA', 'REENTRADA')"
+            + " AND e.FECHA <= b.FECHA + INTERVAL 30 MINUTE))"
             + " AND NOT EXISTS (SELECT 1 FROM Pedido_fila f WHERE (f.IMEI = b.IMEI OR f.IMEI_RESERVADO = b.IMEI) AND f.CERRADA_EN IS NULL"
             + " AND (f.MARCA IS NULL OR f.MARCA <> 'CANCELADO'))"
             + " ORDER BY b.IMEI LIMIT ?";
@@ -203,6 +206,22 @@ public class BotDAO {
         return new ReglaDevoluciones.FilaConImei(rs.getInt("ID_FILA"), fecha(rs, "CERRADA_EN"), fecha(rs, "ENVIO_FECHA"),
                 fecha(rs, "IMPRESA_EN"), fecha(rs, "FALTA_ENVIAR_EN"), cancelada, cancelada ? fecha(rs, "MARCA_EN") : null,
                 cancelada ? rs.getString("MARCA_POR") : null, puestoEn, esVentaPasada(rs.getString("ORIGEN")));
+    }
+
+    /** Devoluciones del cliente segun NSYS (venta deshecha o reentrada; nunca un cambio de ubicacion), por IMEI (0.9.53). */
+    static final String SQL_DEVOLUCIONES_NSYS = "SELECT IMEI_SN, FECHA FROM Nsys_evento WHERE IMEI_SN IN (%s)"
+            + " AND TIPO IN ('VENTA_DESHECHA', 'REENTRADA')";
+    /** Ventas segun NSYS (Release), por IMEI (0.9.53). */
+    static final String SQL_VENTAS_NSYS = "SELECT IMEI_SN, FECHA FROM Nsys_evento WHERE IMEI_SN IN (%s) AND TIPO = 'VENTA'";
+
+    /** Por IMEI, las fechas en que NSYS registra una devolucion del cliente (venta deshecha o reentrada). */
+    public Map<String, List<LocalDateTime>> devolucionesNsys(Collection<String> imeis) {
+        return fechasPorImei(SQL_DEVOLUCIONES_NSYS, "IMEI_SN", "FECHA", imeis);
+    }
+
+    /** Por IMEI, las fechas en que NSYS registra una venta. */
+    public Map<String, List<LocalDateTime>> ventasNsys(Collection<String> imeis) {
+        return fechasPorImei(SQL_VENTAS_NSYS, "IMEI_SN", "FECHA", imeis);
     }
 
     /** Por IMEI, las fechas en que NSYS registra que el movil volvio a la empresa (cualquier lote). */

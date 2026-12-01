@@ -165,7 +165,8 @@ class MarcaDAOTest {
     @Test void losVendidosExcluyenLasMarcadasYCuentanLaRetiradaDeLaMarcaComoFecha() {
         assertTrue(FilasDAO.SQL_VENDIDOS.contains("f.MARCA IS NULL"));
         assertTrue(FilasDAO.SQL_VENDIDOS.contains("TIPO IN ('IMEI', 'MARCA_QUITADA')"));
-        assertFalse(FilasDAO.SQL_VENDIDOS.contains("TIPO = 'IMEI'"));
+        // La ventana mira IMEI y MARCA_QUITADA; solo la venta deshecha (0.9.53) mira cuando se puso el IMEI (TIPO = 'IMEI').
+        assertFalse(FilasDAO.SQL_VENDIDOS.replace(FilasDAO.DEVUELTA_TRAS_PONERLO, "").contains("TIPO = 'IMEI'"));
     }
 
     private static final String QUITAR_FALTA = "UPDATE Pedido_fila SET FALTA_ENVIAR_EN = NULL, FALTA_ENVIAR_USU = NULL WHERE ID_FILA = ?";
