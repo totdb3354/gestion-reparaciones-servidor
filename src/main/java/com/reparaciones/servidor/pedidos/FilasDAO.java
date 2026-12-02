@@ -498,14 +498,17 @@ public class FilasDAO {
     }
 
     /** Los IMEI vendidos (ver {@link #SQL_VENDIDOS}) con ultimo cambio de IMEI (o, en la web juntada, sincronizacion) desde {@code desde}, a lo sumo {@code tope} filas, sin
-     *  IMEI repetidos: si esta en dos filas sale la del cambio mas reciente. Un IMEI quitado de la fila no sale (la fila ya no lo tiene). */
+     *  IMEI repetidos: si esta en dos filas sale la del cambio mas reciente. Un IMEI quitado de la fila no sale (la fila ya no lo tiene).
+     *  Los reservados (con {@code pedidos.reserva.al-bot}) solo van en la lista del bot, que pide sin canal. 1.0.1: con canal pide el
+     *  plugin de la web, que copia el IMEI al pedido de WooCommerce y a la factura: ahi solo cuentan los IMEI puestos de verdad. */
     public List<Vendido> vendidosDesde(LocalDateTime desde, Canal canal, int tope) {
         String nombreCanal = canal == null ? null : canal.name();
+        boolean conReservados = reservadosAlBot && canal == null;
         // El canal filtra en la consulta; el dedup por IMEI va despues, sobre lo ya filtrado.
         List<Vendido> filas = jdbc.query(SQL_VENDIDOS, (rs, n) -> new Vendido(rs.getString("IMEI"), rs.getString("SKU"),
                 rs.getString("CANAL"), rs.getString("PEDIDO"), hora(rs, "FECHA_IMEI")),
                 Timestamp.valueOf(desde), Timestamp.valueOf(desde), nombreCanal, nombreCanal, tope);
-        if (reservadosAlBot) {
+        if (conReservados) {
             List<Vendido> reservados = jdbc.query(simuladorAlBot() ? SQL_VENDIDOS_RESERVADOS_CON_SIMULADOR : SQL_VENDIDOS_RESERVADOS, (rs, n) -> new Vendido(rs.getString("IMEI"), rs.getString("SKU"),
                     rs.getString("CANAL"), rs.getString("PEDIDO"), hora(rs, "FECHA_IMEI")),
                     nombreCanal, nombreCanal, tope);
@@ -518,7 +521,7 @@ public class FilasDAO {
         java.util.Map<String, Vendido> porImei = new java.util.LinkedHashMap<>();
         for (Vendido v : filas) porImei.putIfAbsent(v.imei(), v);
         List<Vendido> r = new ArrayList<>(porImei.values());
-        return reservadosAlBot && r.size() > tope ? new ArrayList<>(r.subList(0, tope)) : r;
+        return conReservados && r.size() > tope ? new ArrayList<>(r.subList(0, tope)) : r;
     }
 
     /** Resultado de {@link #ponerImei}: PUESTO, NO_EXISTE, CERRADA (del historico: no se toca) o CAMBIADA (el IMEI actual no es el que la persona esperaba). */
