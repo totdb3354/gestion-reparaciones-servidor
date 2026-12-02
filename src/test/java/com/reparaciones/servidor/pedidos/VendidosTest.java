@@ -19,6 +19,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -110,7 +111,25 @@ class VendidosTest {
         return rs;
     }
 
-    @Test void conElAjusteEncendidoSirveTambienLosReservadosMezclados() throws Exception {
+    /** 1.0.1: el plugin de la web pide siempre con canal y copia a WooCommerce (a la factura) lo que recibe. Un IMEI solo reservado
+     *  (logistica aun no lo ha picado) no puede llegarle como si ya fuera el del pedido: con canal, solo los IMEI puestos. */
+    @Test void conCanalNoSirveLosReservadosAunqueElAjusteEsteEncendido() throws Exception {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.query(eq(FilasDAO.SQL_VENDIDOS), any(RowMapper.class), any(Timestamp.class), any(Timestamp.class), any(), any(), anyInt())).thenAnswer(inv -> {
+            RowMapper<Vendido> mapa = inv.getArgument(1);
+            return List.of(mapa.mapRow(fila("350000000000001", "a", 11), 0));
+        });
+        when(jdbc.query(eq(FilasDAO.SQL_VENDIDOS_RESERVADOS), any(RowMapper.class), any(), any(), anyInt())).thenAnswer(inv -> {
+            RowMapper<Vendido> mapa = inv.getArgument(1);
+            return List.of(mapa.mapRow(reservada("350000000000003", "r", "DISTRIBUIDORES", 12), 0));
+        });
+        List<Vendido> r = new FilasDAO(jdbc, true, true).vendidosDesde(DESDE.toLocalDateTime(), Canal.DISTRIBUIDORES, 5000);
+        assertEquals(List.of("350000000000001"), r.stream().map(Vendido::imei).toList());
+        verify(jdbc, never()).query(eq(FilasDAO.SQL_VENDIDOS_RESERVADOS), any(RowMapper.class), any(), any(), anyInt());
+        verify(jdbc, never()).query(eq(FilasDAO.SQL_VENDIDOS_RESERVADOS_CON_SIMULADOR), any(RowMapper.class), any(), any(), anyInt());
+    }
+
+    @Test void sinCanalConElAjusteEncendidoSirveTambienLosReservadosMezclados() throws Exception {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         when(jdbc.query(eq(FilasDAO.SQL_VENDIDOS), any(RowMapper.class), any(Timestamp.class), any(Timestamp.class), any(), any(), anyInt())).thenAnswer(inv -> {
             RowMapper<Vendido> mapa = inv.getArgument(1);
@@ -120,11 +139,11 @@ class VendidosTest {
             RowMapper<Vendido> mapa = inv.getArgument(1);
             return List.of(mapa.mapRow(reservada("350000000000003", "r", "AMAZON", 12), 0), mapa.mapRow(reservada("350000000000002", "r2", "AMAZON", 10), 1));
         });
-        List<Vendido> r = new FilasDAO(jdbc, true).vendidosDesde(DESDE.toLocalDateTime(), Canal.AMAZON, 5000);
+        List<Vendido> r = new FilasDAO(jdbc, true).vendidosDesde(DESDE.toLocalDateTime(), null, 5000);
         assertEquals(List.of("350000000000003", "350000000000001", "350000000000002"), r.stream().map(Vendido::imei).toList());
         assertEquals("r2", r.get(2).sku(), "el IMEI repetido se queda con la fecha mas reciente (la reserva de las 10, no la de las 9)");
-        verify(jdbc).query(eq(FilasDAO.SQL_VENDIDOS), any(RowMapper.class), eq(DESDE), eq(DESDE), eq("AMAZON"), eq("AMAZON"), eq(5000));
-        verify(jdbc).query(eq(FilasDAO.SQL_VENDIDOS_RESERVADOS), any(RowMapper.class), eq("AMAZON"), eq("AMAZON"), eq(5000));
+        verify(jdbc).query(eq(FilasDAO.SQL_VENDIDOS), any(RowMapper.class), eq(DESDE), eq(DESDE), isNull(), isNull(), eq(5000));
+        verify(jdbc).query(eq(FilasDAO.SQL_VENDIDOS_RESERVADOS), any(RowMapper.class), isNull(), isNull(), eq(5000));
     }
 
     @Test void conElAjusteEncendidoElTopeSeAplicaTrasMezclar() throws Exception {

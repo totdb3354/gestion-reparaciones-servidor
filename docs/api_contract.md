@@ -49,7 +49,8 @@ de `model/` conservan su nombre.
   `X-API-Key` → lista JSON en la raíz de `Vendido` `{imei, sku, canal, pedido, fechaImei}` (sin `plataforma`: en los pedidos web es el
   nombre del cliente). `canal` es opcional: un nombre del enum `Canal` (`AMAZON`, `AMAZON_STOCKROOM`, `DISTRIBUIDORES`,
   `PARTICULARES`, `BACKIPHONE`) filtra por el canal de la fila; desconocido, `400`; ausente, todos. El filtro va antes de quitar
-  repetidos. Una por IMEI (sin repetidos;
+  repetidos. Los IMEI solo reservados (con `pedidos.reserva.al-bot`) salen únicamente **sin `canal`** (la llamada del bot); con
+  `canal` (la del plugin de la web, que copia el IMEI a la factura) solo los puestos (1.0.1). Una por IMEI (sin repetidos;
   si está en dos filas, la del cambio más reciente). `sku`, `canal` y `pedido` son nullable; `fechaImei` es la hora de Madrid (sin
   zona) del último cambio de IMEI de la fila. Entran las filas `SHIPPYPRO` pendientes o enviadas (no el histórico) y las
   `NO_PENDIENTE` (cerradas sin envío) solo si su último cambio de IMEI es posterior a su cierre (`CERRADA_EN`): alguien tecleó el IMEI
