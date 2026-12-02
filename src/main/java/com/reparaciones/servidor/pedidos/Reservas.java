@@ -28,8 +28,8 @@ import java.util.function.Function;
  *  esperan y apunta «sin stock» a las que se quedan sin. Motivos para soltar (DETALLE de RESERVA_QUITADA): {@link #CANCELADA},
  *  {@link #MARCADA}, {@link #YA_NO_ESTA}, {@link #CON_ETIQUETA}, {@link #ENVIADA_SIN_IMEI} (la fila se envio sin IMEI: logistica
  *  seguramente mando ese movil sin teclearlo, asi que las devoluciones NO deben devolverlo a stock), {@link #NO_ENCONTRADO},
- *  {@link #PUESTO_EN_OTRA}, {@link #NO_DISPONIBLE} y {@link #SIMULADOR_APAGADO}. Las devoluciones del bot ({@code bot.Devoluciones})
- *  siguen el criterio de la 0.9.47: devuelven CANCELADA y MARCADA (y RESERVA_SUSTITUIDA), dejan YA_NO_ESTA «sin destino» (una persona
+ *  {@link #PUESTO_EN_OTRA}, {@link #NO_DISPONIBLE}, {@link #NO_VENDIBLE} (1.1.0) y {@link #SIMULADOR_APAGADO}. Las devoluciones del bot ({@code bot.Devoluciones})
+ *  siguen el criterio de la 0.9.47: devuelven CANCELADA y MARCADA (y RESERVA_SUSTITUIDA y NO_VENDIBLE (1.1.0)), dejan YA_NO_ESTA «sin destino» (una persona
  *  comprueba si salio) y no tocan el resto. Cada escritura es una transaccion por fila con la fila bloqueada
  *  ({@link FilasDAO}), para no pisar a una persona que ponga el IMEI a la vez. */
 @Service
@@ -51,6 +51,9 @@ public class Reservas {
     public static final String NO_ENCONTRADO = "NO_ENCONTRADO";
     /** El movil ya no esta en la empresa o su estado no es STOCK ni «de pedido» (vendido, de baja, caja que no cuenta). */
     public static final String NO_DISPONIBLE = "NO_DISPONIBLE";
+    /** 1.1.0: el grado que vale es F, FD o RMA ({@link EstadoMovil#NO_VENDIBLES}) y el movil esta en stock o, con al-bot, «de pedido»
+     *  por el propio descuento del bot: ya no se vende. Para el bot es una salida de reserva: si lo desconto, lo devuelve a su caja. */
+    public static final String NO_VENDIBLE = "NO_VENDIBLE";
     /** Sin al-bot, el reservado aparece «de pedido» en «Pedidos realizados»: se vendio por otro lado (Simulador) o lo desconto el bot
      *  cuando al-bot estaba encendido (y se apago despues). No se reserva otra vez ni se devuelve solo: una persona lo comprueba. */
     public static final String EN_PEDIDOS_REALIZADOS = "EN_PEDIDOS_REALIZADOS";
@@ -208,8 +211,12 @@ public class Reservas {
         if (f.marca() != null) return f.impresaEn() != null ? CON_ETIQUETA : MARCADA;
         if (movil == null) return NO_DISPONIBLE;
         if (CAJAS_REVISAR.contains(Normalizacion.caja(movil.location()))) return NO_ENCONTRADO;
-        EstadoMovil estado = movil.estado() == null ? null : movil.estado().conGrado(grado(movil, vale));
+        String grado = grado(movil, vale);
+        EstadoMovil estado = movil.estado() == null ? null : movil.estado().conGrado(grado);
         if (estado == EstadoMovil.DE_PEDIDO && !(alBot && (!delSimulador(f) || simuladorAlBot))) return EN_PEDIDOS_REALIZADOS;
+        // 1.1.0: F, FD o RMA no se venden; tambien «de pedido» (con al-bot, el descuento del bot no cambia el grado).
+        boolean vivo = movil.estado() == EstadoMovil.STOCK || movil.estado() == EstadoMovil.DE_PEDIDO;
+        if (vivo && grado != null && EstadoMovil.NO_VENDIBLES.contains(grado.strip().toUpperCase(java.util.Locale.ROOT))) return NO_VENDIBLE;
         if (estado != EstadoMovil.STOCK && estado != EstadoMovil.DE_PEDIDO) return NO_DISPONIBLE;
         if (puesto) return PUESTO_EN_OTRA;
         return null;

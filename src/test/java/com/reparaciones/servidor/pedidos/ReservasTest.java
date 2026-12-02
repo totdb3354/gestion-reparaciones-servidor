@@ -300,14 +300,36 @@ class ReservasTest {
         for (int id = 1; id <= 4; id++) verify(dao).soltarReserva(eq(id), anyString(), eq(Reservas.NO_DISPONIBLE), eq(AHORA));
     }
 
-    @Test void enStockConUnGradoQueNoSeVendeSeSueltaComoNoDisponible() {
+    @Test void enStockConUnGradoQueNoSeVendeSeSueltaComoNoVendible() {
         filas(reservada(1, IMEI_1));
         MovilNsys conRma = new MovilNsys(IMEI_1, "BT-1", "Apple iPhone 13 128GB", "RMA", "Available", LISTOS, "Proveedor", null, null,
                 SKU, "13", "13", "128GB", "Azul", "RMA", false, null, null, EstadoMovil.STOCK, null, null);
         reservados(conRma);
         stock();
         reservas.pasada(AHORA);
-        verify(dao).soltarReserva(eq(1), anyString(), eq(Reservas.NO_DISPONIBLE), eq(AHORA));
+        verify(dao).soltarReserva(eq(1), anyString(), eq(Reservas.NO_VENDIBLE), eq(AHORA));
+    }
+
+    @Test void conAlBotUnReservadoEnPedidosRealizadosConGradoFSeSueltaComoNoVendible() {
+        when(dao.reservadosAlBot()).thenReturn(true);
+        filas(reservada(1, IMEI_1), reservada(2, IMEI_2));
+        MovilNsys conF = new MovilNsys(IMEI_1, "BT-1", "Apple iPhone 13 128GB", "F", "Available", "Pedidos realizados", "Proveedor", null,
+                null, SKU, "13", "13", "128GB", "Azul", "F", false, null, null, EstadoMovil.DE_PEDIDO, null, null);
+        reservados(conF, movil(IMEI_2, "Pedidos realizados", EstadoMovil.DE_PEDIDO));
+        stock();
+        reservas.pasada(AHORA);
+        verify(dao).soltarReserva(eq(1), anyString(), eq(Reservas.NO_VENDIBLE), eq(AHORA));
+        verify(dao, never()).soltarReserva(eq(2), any(), any(), any());
+    }
+
+    @Test void sinAlBotUnReservadoEnPedidosRealizadosConGradoFSigueSiendoEnPedidosRealizados() {
+        filas(reservada(1, IMEI_1));
+        MovilNsys conF = new MovilNsys(IMEI_1, "BT-1", "Apple iPhone 13 128GB", "F", "Available", "Pedidos realizados", "Proveedor", null,
+                null, SKU, "13", "13", "128GB", "Azul", "F", false, null, null, EstadoMovil.DE_PEDIDO, null, null);
+        reservados(conF);
+        stock();
+        reservas.pasada(AHORA);
+        verify(dao).soltarReserva(eq(1), anyString(), eq(Reservas.EN_PEDIDOS_REALIZADOS), eq(AHORA));
     }
 
     @Test void puestoEnOtraFilaSeSueltaComoPuestoEnOtra() {
