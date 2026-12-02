@@ -171,12 +171,13 @@ public class VistaFilas {
     }
 
     private List<FilaVista> vistas(List<FilaPedido> filas) {
-        // Una sola carga para todas: solo las pendientes, las no pendientes y las enviadas sin imprimir, con IMEI, llevan aviso.
+        // Una sola carga para todas: las pendientes, las no pendientes y las enviadas con IMEI picado o, sin el, reservado (1.1.0), llevan aviso.
         Set<String> imeis = new LinkedHashSet<>();
         Set<String> skus = new LinkedHashSet<>();
         for (FilaPedido f : filas) {
-            if (!llevaAviso(f)) continue;
-            imeis.add(f.imei());
+            String imei = imeiAviso(f);
+            if (imei == null) continue;
+            imeis.add(imei);
             if (f.sku() != null) skus.add(f.sku());
         }
         Map<String, MovilNsys> moviles = new HashMap<>();
@@ -196,12 +197,13 @@ public class VistaFilas {
         List<FilaVista> vistas = new ArrayList<>();
         for (FilaPedido f : filas) {
             AvisoImei aviso = null;
-            if (llevaAviso(f)) {
-                String clave = NsysDAO.claveCruce(f.imei());
+            String imeiAviso = imeiAviso(f);
+            if (imeiAviso != null) {
+                String clave = NsysDAO.claveCruce(imeiAviso);
                 MovilNsys m = moviles.get(clave);
                 LoQueVale.Valor v = m == null ? null : vale.apply(m);
                 Aceptacion ac = f.canal() == null ? null : acepta.para(f.canal(), f.sku());
-                // Otra fila (no esta) con el mismo movil puesto.
+                // Otra fila (no esta) con el mismo movil picado; la reserva de esta fila no cuenta.
                 boolean enOtraFila = puestos.getOrDefault(clave, Set.of()).stream().anyMatch(id -> id != f.id());
                 aviso = AvisoImei.de(ac, f.canal(), m, v, trabajos.getOrDefault(clave, List.of()), enOtraFila);
             }
@@ -237,12 +239,14 @@ public class VistaFilas {
         return c == null ? null : c.name();
     }
 
-    private static boolean llevaAviso(FilaPedido f) {
+    /** El IMEI del que se calcula el aviso (1.1.0): el picado; sin el, el reservado. Null si la fila no lleva aviso: solo las de
+     *  ShippyPro pendientes, no pendientes y enviadas (en una impresa el aviso solo informa, 0.9.46.2; la web no la cuenta en «no
+     *  cuadran» ni deja validarla). */
+    static String imeiAviso(FilaPedido f) {
         String estado = estado(f);
-        // Todas las de ShippyPro, tambien las enviadas: en una impresa el aviso solo informa de lo que salio (0.9.46.2; la web no la
-        // cuenta en «no cuadran» ni deja validarla).
-        boolean conAviso = PENDIENTE.equals(estado) || NO_PENDIENTE.equals(estado) || ENVIADA.equals(estado);
-        return conAviso && f.imei() != null && !f.imei().isBlank();
+        if (!PENDIENTE.equals(estado) && !NO_PENDIENTE.equals(estado) && !ENVIADA.equals(estado)) return null;
+        if (f.imei() != null && !f.imei().isBlank()) return f.imei();
+        return f.imeiReservado() == null || f.imeiReservado().isBlank() ? null : f.imeiReservado();
     }
 
     /** ShippyPro y NSYS, en este orden. Un ERROR enseña un motivo fijo: su texto puede llevar datos internos. */
