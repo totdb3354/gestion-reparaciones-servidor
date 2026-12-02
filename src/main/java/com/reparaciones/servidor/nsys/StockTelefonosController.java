@@ -58,27 +58,36 @@ public class StockTelefonosController {
     private final TallerNsys taller;
     private final Clock clock;
 
+    private final ReservasDeStock reservas;
+
     @Autowired
-    public StockTelefonosController(NsysDAO dao, TallerNsys taller) {
-        this(dao, taller, Clock.system(MADRID));
+    public StockTelefonosController(NsysDAO dao, TallerNsys taller, ReservasDeStock reservas) {
+        this(dao, taller, Clock.system(MADRID), reservas);
     }
 
     StockTelefonosController(NsysDAO dao, TallerNsys taller, Clock clock) {
+        this(dao, taller, clock, Map::of);
+    }
+
+    StockTelefonosController(NsysDAO dao, TallerNsys taller, Clock clock, ReservasDeStock reservas) {
         this.dao = dao;
         this.taller = taller;
         this.clock = clock;
+        this.reservas = reservas;
     }
 
     /** Los móviles que están en la empresa (en stock, de pedido o que no cuentan; desde la 0.9.30, un grado F, FD o RMA
      *  tampoco cuenta, aquí y en el buscador, la ficha y «comprobar»), cada uno con sus trabajos abiertos del
      *  taller (0.9.18) y lo que vale (0.9.21, SKU del taller). Los días y la caja de un móvil de pedido cuentan con su cadena
-     *  de correcciones de NSYS (0.9.21). La web filtra en local y calcula «Quién lo tiene». */
+     *  de correcciones de NSYS (0.9.21). La web filtra en local y calcula «Quién lo tiene».
+     *  Desde la 1.1.0, la reserva de Pedidos de cada móvil (nula sin reserva): solo para enseñarla, no cambia el estado. */
     @GetMapping
     public List<MovilStock> stock() {
         LocalDate hoy = LocalDate.now(clock);
         Map<String, List<TrabajoAbierto>> abiertos = dao.trabajosAbiertos();
         Map<String, Correcciones> correcciones = correccionesPorImei();
         Function<MovilNsys, LoQueVale.Valor> vale = taller.valedorDeTodos();
+        Map<String, ReservaMovil> reservadas = reservas.porClave();
         return dao.enEmpresa().stream().map(m -> {
             Correcciones c = correcciones.getOrDefault(m.imeiSn(), Correcciones.NINGUNA);
             MovilNsys primero = Objects.requireNonNullElse(c.lote(c.primerLote(m.batch())), m);
@@ -86,7 +95,7 @@ public class StockTelefonosController {
             return new MovilStock(m.imeiSn(), m.batch(), m.modelo(), m.modeloMaestro(), m.capacidad(), v.color(), v.grado(),
                     v.bateriaNueva(), m.esEsim(), v.sku(), ubicacionVisible(m, c), m.estado().conGrado(v.grado()).name(), dias(primero, hoy),
                     abiertos.getOrDefault(NsysDAO.claveCruce(m.imeiSn()), List.of()), v.colorNsys(), v.gradoNsys(),
-                    v.skuNsys());
+                    v.skuNsys(), reservadas.get(NsysDAO.claveCruce(m.imeiSn())));
         }).toList();
     }
 
@@ -295,7 +304,7 @@ public class StockTelefonosController {
                               @Schema(nullable = true) String sku, @Schema(nullable = true) String ubicacion, String estado,
                               @Schema(nullable = true) Integer dias, List<TrabajoAbierto> trabajos,
                               @Schema(nullable = true) String colorNsys, @Schema(nullable = true) String gradoNsys,
-                              @Schema(nullable = true) String skuNsys) {}
+                              @Schema(nullable = true) String skuNsys, @Schema(nullable = true) ReservaMovil reserva) {}
 
     private record EstadoImportacion(@Schema(nullable = true) LocalDateTime ultimaExportacion, String nivel,
                                      @Schema(nullable = true) LocalDateTime ultimoFallo,

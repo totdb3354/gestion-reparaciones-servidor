@@ -10,6 +10,7 @@ import com.reparaciones.servidor.nsys.HechoDAO;
 import com.reparaciones.servidor.nsys.MovilNsys;
 import com.reparaciones.servidor.nsys.NsysDAO;
 import com.reparaciones.servidor.nsys.ResumenHistorico;
+import com.reparaciones.servidor.nsys.ReservasDeStock;
 import com.reparaciones.servidor.nsys.TallerDAO;
 import com.reparaciones.servidor.nsys.TarjetaHecho;
 import com.reparaciones.servidor.security.JwtUtil;
@@ -72,6 +73,8 @@ class RolesStockTelefonosTest {
     @MockBean DescarteDAO descarteDao;
     @MockBean VueltaIgnoradaDAO ignoradoDao;
     @MockBean LogDAO logDao;
+    /** Las reservas de Pedidos (1.1.0) salen de su tabla: sin base de datos, un mock (devuelve un mapa vacio). */
+    @MockBean ReservasDeStock reservasDeStock;
     /** «Revisado» es @Transactional y este test no tiene base de datos: sin esto no abre conexión. */
     @MockBean PlatformTransactionManager transactionManager;
 
