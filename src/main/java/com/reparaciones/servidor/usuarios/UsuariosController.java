@@ -1,0 +1,237 @@
+package com.reparaciones.servidor.usuarios;
+
+import com.reparaciones.servidor.controller.ValidacionUsuarios;
+import com.reparaciones.servidor.dao.LogDAO;
+import com.reparaciones.servidor.dao.ReparacionDAO;
+import com.reparaciones.servidor.dao.UsuarioDAO;
+import com.reparaciones.servidor.idempotencia.RegistroIdempotencia;
+import com.reparaciones.servidor.model.ContadoresPendientes;
+import com.reparaciones.servidor.model.ValorTexto;
+import com.reparaciones.servidor.security.EstadoUsuarioService;
+import com.reparaciones.servidor.security.PasswordTemporal;
+import com.reparaciones.servidor.security.Rol;
+import com.reparaciones.servidor.security.RolesEfectivos;
+import com.reparaciones.servidor.security.UsuarioPrincipal;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Gestión › Usuarios con roles que se suman (spec 2026-12-03 §5.5). Solo ADMIN. Cada escritura retira el estado
+ * cacheado de la persona (EstadoUsuarioService) y queda en el registro de actividad. Sustituirá a las rutas de
+ * {@code /api/usuarios/tecnicos/**} cuando la web cambie de pantalla.
+ */
+@RestController
+@RequestMapping("/api/usuarios")
+@PreAuthorize("hasRole('ADMIN')")
+public class UsuariosController {
+
+    static final String OP_ALTA = "alta-usuario";
+    static final String MSG_NO_ENCONTRADO = "Usuario no encontrado.";
+
+    public record AltaUsuarioRequest(String nombre, String nombreUsuario, List<String> roles) {}
+    public record CambiarRolesRequest(List<String> roles) {}
+
+    private final UsuariosDAO           dao;
+    private final UsuarioDAO            usuarioDao;
+    private final ReparacionDAO         reparacionDao;
+    private final LogDAO                logDao;
+    private final RegistroIdempotencia  idempotencia;
+    private final EstadoUsuarioService  estadoUsuario;
+    private final PasswordEncoder       passwordEncoder;
+
+    public UsuariosController(UsuariosDAO dao, UsuarioDAO usuarioDao, ReparacionDAO reparacionDao, LogDAO logDao,
+                              RegistroIdempotencia idempotencia, EstadoUsuarioService estadoUsuario,
+                              PasswordEncoder passwordEncoder) {
+        this.dao             = dao;
+        this.usuarioDao      = usuarioDao;
+        this.reparacionDao   = reparacionDao;
+        this.logDao          = logDao;
+        this.idempotencia    = idempotencia;
+        this.estadoUsuario   = estadoUsuario;
+        this.passwordEncoder = passwordEncoder;
+    }
+
+    @GetMapping
+    public List<UsuarioVista> listar() {
+        return dao.listar();
+    }
+
+    /** Alta con roles. Como el alta de Técnicos: nombres recortados, 422 antes que 409, contraseña temporal generada por
+     *  el servidor y devuelta una sola vez, y clave de reintento. */
+    @PostMapping
+    @ApiResponses({
+        @ApiResponse(responseCode = "201", content = @Content(schema = @Schema(implementation = ValorTexto.class))),
+        @ApiResponse(responseCode = "409", content = @Content),
+        @ApiResponse(responseCode = "422", content = @Content)
+    })
+    public ResponseEntity<?> alta(@RequestBody AltaUsuarioRequest req,
+                                  @AuthenticationPrincipal UsuarioPrincipal principal,
+                                  @RequestHeader(value = RegistroIdempotencia.CABECERA, required = false)
+                                  String claveIdempotencia) {
+        String nombre = recortar(req.nombre());
+        String nombreUsuario = recortar(req.nombreUsuario());
+        ValidacionUsuarios.validarNombres(nombre, nombreUsuario);
+        Set<Rol> roles = rolesDe(req.roles());
+        var peticion = new AltaUsuarioRequest(nombre, nombreUsuario, roles.stream().map(Enum::name).toList());
+        try {
+            return idempotencia.ejecutar(principal.getIdUsu(), OP_ALTA, claveIdempotencia, peticion,
+                    () -> {
+                        if (dao.existeNombre(nombre)
+                                || (roles.contains(Rol.TECNICO) && usuarioDao.existeNombreTecnico(nombre))) {
+                            throw new Duplicado("Ya existe una persona con ese nombre.");
+                        }
+                        if (usuarioDao.existeNombreUsuario(nombreUsuario)) {
+                            throw new Duplicado("Ese nombre de usuario ya existe.");
+                        }
+                        String password = PasswordTemporal.generar();
+                        try {
+                            dao.alta(nombre, nombreUsuario, passwordEncoder.encode(password), roles);
+                        } catch (DataIntegrityViolationException e) {
+                            throw new Duplicado("Ese nombre de usuario ya existe.");
+                        }
+                        return ResponseEntity.status(HttpStatus.CREATED).body(new ValorTexto(password));
+                    },
+                    ignorado -> logDao.insertar(principal.getIdUsu(), "CREAR_USUARIO",
+                            "NOMBRE_USUARIO: " + nombreUsuario + ", NOMBRE: " + nombre + ", ROLES: " + texto(roles)));
+        } catch (Duplicado d) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", d.getMessage()));
+        }
+    }
+
+    @PutMapping("/{idUsu}/roles")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @ApiResponses({
+        @ApiResponse(responseCode = "204", content = @Content),
+        @ApiResponse(responseCode = "404", content = @Content),
+        @ApiResponse(responseCode = "409", content = @Content),
+        @ApiResponse(responseCode = "422", content = @Content)
+    })
+    public void cambiarRoles(@PathVariable int idUsu, @RequestBody CambiarRolesRequest req,
+                             @AuthenticationPrincipal UsuarioPrincipal principal) {
+        Set<Rol> nuevos = rolesDe(req.roles());
+        UsuariosDAO.Estado e = exigir(idUsu);
+        conflictoSi(ReglasRoles.comprobarCambio(idUsu, principal.getIdUsu(), e.marcados(), nuevos,
+                pendientes(e.idTec()), dao.adminsActivosSalvo(idUsu), e.activo()));
+        dao.cambiarRoles(idUsu, nuevos);
+        estadoUsuario.invalidar(idUsu);
+        logDao.insertar(principal.getIdUsu(), "CAMBIAR_ROLES", "ID_USU: " + idUsu + ", NOMBRE: " + e.nombre()
+                + ", ANTES: " + texto(e.marcados()) + ", DESPUES: " + texto(nuevos));
+    }
+
+    @PatchMapping("/{idUsu}/activar")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @ApiResponses({
+        @ApiResponse(responseCode = "204", content = @Content),
+        @ApiResponse(responseCode = "404", content = @Content)
+    })
+    public void activar(@PathVariable int idUsu, @AuthenticationPrincipal UsuarioPrincipal principal) {
+        UsuariosDAO.Estado e = exigir(idUsu);
+        dao.activar(idUsu, true);
+        estadoUsuario.invalidar(idUsu);
+        logDao.insertar(principal.getIdUsu(), "ACTIVAR_USUARIO", "ID_USU: " + idUsu + ", NOMBRE: " + e.nombre());
+    }
+
+    @PatchMapping("/{idUsu}/desactivar")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @ApiResponses({
+        @ApiResponse(responseCode = "204", content = @Content),
+        @ApiResponse(responseCode = "404", content = @Content),
+        @ApiResponse(responseCode = "409", content = @Content)
+    })
+    public void desactivar(@PathVariable int idUsu, @AuthenticationPrincipal UsuarioPrincipal principal) {
+        UsuariosDAO.Estado e = exigir(idUsu);
+        conflictoSi(ReglasRoles.comprobarDesactivar(idUsu, principal.getIdUsu(),
+                e.activo() && e.marcados().contains(Rol.ADMIN), dao.adminsActivosSalvo(idUsu)));
+        dao.activar(idUsu, false);
+        estadoUsuario.invalidar(idUsu);
+        logDao.insertar(principal.getIdUsu(), "DESACTIVAR_USUARIO", "ID_USU: " + idUsu + ", NOMBRE: " + e.nombre());
+    }
+
+    /** Solo si no tiene historial (lo mismo que el borrado de Técnicos: reparaciones, revisiones, envíos…). */
+    @DeleteMapping("/{idUsu}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @ApiResponses({
+        @ApiResponse(responseCode = "204", content = @Content),
+        @ApiResponse(responseCode = "404", content = @Content),
+        @ApiResponse(responseCode = "409", content = @Content)
+    })
+    public void eliminar(@PathVariable int idUsu, @AuthenticationPrincipal UsuarioPrincipal principal) {
+        UsuariosDAO.Estado e = exigir(idUsu);
+        conflictoSi(ReglasRoles.comprobarEliminar(idUsu, principal.getIdUsu(),
+                e.activo() && e.marcados().contains(Rol.ADMIN), dao.adminsActivosSalvo(idUsu)));
+        boolean historial = e.idTec() != null ? usuarioDao.tieneReferencias(e.idTec())
+                                              : usuarioDao.tieneReferenciasDeUsuario(idUsu);
+        if (historial) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, ValidacionUsuarios.msgTieneReferencias(e.nombre()));
+        }
+        dao.eliminar(idUsu, e.idTec());
+        estadoUsuario.invalidar(idUsu);
+        logDao.insertar(principal.getIdUsu(), "ELIMINAR_USUARIO", "ID_USU: " + idUsu + ", NOMBRE: " + e.nombre());
+    }
+
+    private UsuariosDAO.Estado exigir(int idUsu) {
+        return dao.estado(idUsu).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, MSG_NO_ENCONTRADO));
+    }
+
+    private int pendientes(Integer idTec) {
+        if (idTec == null) return 0;
+        ContadoresPendientes c = reparacionDao.contarPendientes(idTec);
+        return c.reparaciones() + c.glass() + c.pulidos();
+    }
+
+    /** 422 si falta la lista, está vacía o trae un rol que no existe (también SUPERTECNICO, que es un atajo de la web). */
+    private static Set<Rol> rolesDe(List<String> textos) {
+        Set<Rol> roles;
+        try {
+            roles = RolesEfectivos.desdeTextos(textos == null ? List.of() : textos);
+        } catch (IllegalArgumentException e) {
+            throw ValidacionUsuarios.regla(ValidacionUsuarios.MSG_ROL);
+        }
+        String error = ReglasRoles.validar(roles);
+        if (error != null) throw ValidacionUsuarios.regla(error);
+        return roles;
+    }
+
+    private static void conflictoSi(String mensaje) {
+        if (mensaje != null) throw new ResponseStatusException(HttpStatus.CONFLICT, mensaje);
+    }
+
+    private static String texto(Set<Rol> roles) {
+        return roles.stream().map(Enum::name).toList().toString();
+    }
+
+    private static String recortar(String s) {
+        return s == null ? null : s.trim();
+    }
+
+    /** 409 de duplicado dentro de la escritura del alta: no se registra y se responde con su mensaje. */
+    private static final class Duplicado extends RuntimeException {
+        Duplicado(String mensaje) {
+            super(mensaje, null, false, false);
+        }
+    }
+}

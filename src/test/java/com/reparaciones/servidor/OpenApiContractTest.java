@@ -577,6 +577,12 @@ class OpenApiContractTest {
         assertCodigos(paths, "/api/usuarios/tecnicos/{idTec}", "delete", "204", "404", "409");
         assertCodigos(paths, "/api/usuarios/tecnicos/{idTec}/activar", "patch", "204", "404");
         assertCodigos(paths, "/api/usuarios/tecnicos/{idTec}/desactivar", "patch", "204", "404");
+        // 1.3.0: Gestión › Usuarios con roles que se suman.
+        assertCodigos(paths, "/api/usuarios", "post", "201", "409", "422");
+        assertCodigos(paths, "/api/usuarios/{idUsu}/roles", "put", "204", "404", "409", "422");
+        assertCodigos(paths, "/api/usuarios/{idUsu}/activar", "patch", "204", "404");
+        assertCodigos(paths, "/api/usuarios/{idUsu}/desactivar", "patch", "204", "404", "409");
+        assertCodigos(paths, "/api/usuarios/{idUsu}", "delete", "204", "404", "409");
         assertCodigos(paths, "/api/auth/cambiar-password", "patch", "204", "422", "429");
     }
 
@@ -810,6 +816,7 @@ class OpenApiContractTest {
                 "post /api/proveedores",
                 "post /api/clientes",
                 "post /api/usuarios/tecnicos",
+                "post /api/usuarios",
                 "post /api/reparaciones/{idRep}/incidencia",
                 "put /api/pedidos/filas/{id}/imei",
                 "put /api/pedidos/filas/{id}/falta-enviar",

@@ -1,6 +1,8 @@
 package com.reparaciones.servidor.dao;
 
 import com.reparaciones.servidor.model.Usuario;
+import com.reparaciones.servidor.security.Rol;
+import com.reparaciones.servidor.security.RolesEfectivos;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -12,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.util.List;
+import java.util.Set;
 
 @Repository
 public class UsuarioDAO {
@@ -42,16 +45,18 @@ public class UsuarioDAO {
                        u.ID_TEC, t.NOMBRE AS NOMBRE_TECNICO, t.ACTIVO
                 FROM Usuario u
                 JOIN Tecnico t ON u.ID_TEC = t.ID_TEC
-                WHERE u.ROL IN ('TECNICO', 'SUPERTECNICO')
+                WHERE EXISTS (SELECT 1 FROM Usuario_Rol r WHERE r.ID_USU = u.ID_USU AND r.ROL = 'TECNICO')
                 ORDER BY t.NOMBRE
                 """;
         return jdbc.query(sql, MAPPER);
     }
 
+    /** Alta de la pantalla de Técnicos (rol de la 1.2.1: técnico o supertécnico). Desde la 1.3.0 deja también el nombre y
+     *  los roles de la persona (técnico → TECNICO; supertécnico → TECNICO + LOGISTICA), como Gestión › Usuarios. */
     @Transactional
     public void registrarTecnico(String nombreTecnico, String nombreUsuario, String password, String rol) {
-        if (!rol.equals("TECNICO") && !rol.equals("SUPERTECNICO"))
-            throw new IllegalArgumentException("Rol no permitido: " + rol);
+        Set<Rol> roles = RolesEfectivos.desdeAntiguo(rol);
+        if (roles.contains(Rol.ADMIN)) throw new IllegalArgumentException("Rol no permitido: " + rol);
         KeyHolder kh = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
@@ -64,18 +69,36 @@ public class UsuarioDAO {
         String hash  = passwordEncoder.encode(password);
         // La contraseña que elige el administrador queda marcada como temporal, igual que un restablecimiento
         // (spec sp7b §5.4): quien la recibe tiene que cambiarla al entrar.
-        jdbc.update(
-                "INSERT INTO Usuario (NOMBRE_USUARIO, PASSWORD, ROL, ID_TEC, PASSWORD_TEMPORAL) VALUES (?, ?, ?, ?, 1)",
-                nombreUsuario, hash, rol, idTec);
+        KeyHolder khUsu = new GeneratedKeyHolder();
+        jdbc.update(con -> {
+            PreparedStatement ps = con.prepareStatement(
+                    "INSERT INTO Usuario (NOMBRE_USUARIO, NOMBRE, ACTIVO, PASSWORD, ROL, ID_TEC, PASSWORD_TEMPORAL)"
+                            + " VALUES (?, ?, 1, ?, ?, ?, 1)",
+                    Statement.RETURN_GENERATED_KEYS);
+            ps.setString(1, nombreUsuario);
+            ps.setString(2, nombreTecnico);
+            ps.setString(3, hash);
+            ps.setString(4, RolesEfectivos.haciaAntiguo(roles));
+            ps.setInt(5, idTec);
+            return ps;
+        }, khUsu);
+        int idUsu = khUsu.getKey().intValue();
+        for (Rol r : roles) {
+            jdbc.update("INSERT INTO Usuario_Rol (ID_USU, ROL) VALUES (?, ?)", idUsu, r.name());
+        }
     }
 
-    // Solo actualiza Tecnico.ACTIVO — no hay ACTIVO en Usuario
+    // 1.3.0: la persona (Usuario.ACTIVO) y su ficha de técnico (Tecnico.ACTIVO) van juntas.
+    @Transactional
     public void activarTecnico(int idTec) {
         jdbc.update("UPDATE Tecnico SET ACTIVO = 1 WHERE ID_TEC = ?", idTec);
+        jdbc.update("UPDATE Usuario SET ACTIVO = 1 WHERE ID_TEC = ?", idTec);
     }
 
+    @Transactional
     public void desactivarTecnico(int idTec) {
         jdbc.update("UPDATE Tecnico SET ACTIVO = 0 WHERE ID_TEC = ?", idTec);
+        jdbc.update("UPDATE Usuario SET ACTIVO = 0 WHERE ID_TEC = ?", idTec);
     }
 
     // Solo actualiza Tecnico.ES_ESTADISTICA — espejo de activar/desactivar
@@ -123,6 +146,15 @@ public class UsuarioDAO {
         }
         Integer idUsu = getIdUsuByIdTec(idTec);
         if (idUsu == null) return false;
+        for (String sql : REFERENCIAS_USUARIO) {
+            if (existe(sql, idUsu)) return true;
+        }
+        return false;
+    }
+
+    /** true si el usuario (sin mirar su ficha de técnico) aparece en alguna columna con FK hacia él (1.3.0: personas sin
+     *  ficha, como alguien solo de logística). */
+    public boolean tieneReferenciasDeUsuario(int idUsu) {
         for (String sql : REFERENCIAS_USUARIO) {
             if (existe(sql, idUsu)) return true;
         }
