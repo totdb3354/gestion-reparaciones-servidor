@@ -88,4 +88,18 @@ class ReservasParaStockTest {
         assertEquals("AMAZON", r.get("350000000000002").canal());
         assertNull(r.get("350000000000002").aviso());
     }
+
+    @Test void siElAvisoFallaLasReservasVanSinAviso() {
+        FilasDAO dao = mock(FilasDAO.class);
+        VistaFilas vistas = mock(VistaFilas.class);
+        FilaPedido f = fila(1, "", "350000000000001", "PARTICULARES", "10499", "Cliente Dos", T);
+        when(dao.conReservaOEsperando()).thenReturn(List.of(f));
+        when(vistas.vistasDe(anyList())).thenThrow(new IllegalStateException("fallo de prueba"));
+
+        Map<String, ReservaMovil> r = new ReservasParaStock(dao, vistas).porClave();
+
+        assertEquals(1, r.size());
+        assertEquals("10499", r.get("350000000000001").pedido());
+        assertNull(r.get("350000000000001").aviso());
+    }
 }

@@ -4,6 +4,8 @@ import com.reparaciones.servidor.nsys.AvisoReserva;
 import com.reparaciones.servidor.nsys.NsysDAO;
 import com.reparaciones.servidor.nsys.ReservaMovil;
 import com.reparaciones.servidor.nsys.ReservasDeStock;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
@@ -16,6 +18,8 @@ import java.util.Map;
 /** Las reservas vivas de Pedidos para Stock de teléfonos (1.1.0, spec «reservados con ayudas» parte 2), con el aviso de su fila (1.2.0). */
 @Component
 public class ReservasParaStock implements ReservasDeStock {
+
+    private static final Logger log = LoggerFactory.getLogger(ReservasParaStock.class);
 
     private final FilasDAO dao;
     private final VistaFilas vistaFilas;
@@ -32,13 +36,19 @@ public class ReservasParaStock implements ReservasDeStock {
         for (FilaPedido f : dao.conReservaOEsperando())
             if (f.imeiReservado() != null && !f.imeiReservado().isBlank() && (f.imei() == null || f.imei().isEmpty())) filas.add(f);
         filas.sort(Comparator.comparing(FilaPedido::reservadaEn, Comparator.nullsLast(Comparator.naturalOrder())).thenComparingInt(FilaPedido::id));
-        List<FilaVista> vistas = vistaFilas.vistasDe(filas);
+        // Si el aviso falla, el stock sigue: las reservas van sin color (aviso nulo).
+        List<FilaVista> vistas = null;
+        try {
+            vistas = vistaFilas.vistasDe(filas);
+        } catch (RuntimeException e) {
+            log.warn("Stock: no se pudo calcular el aviso de las reservas; van sin color", e);
+        }
         Map<String, ReservaMovil> r = new LinkedHashMap<>();
         for (int i = 0; i < filas.size(); i++) {
             FilaPedido f = filas.get(i);
-            FilaVista v = vistas.get(i);
+            FilaVista v = vistas == null ? null : vistas.get(i);
             r.putIfAbsent(NsysDAO.claveCruce(f.imeiReservado()), reserva(f.canal() == null ? null : f.canal().name(), f.pedido(),
-                    f.plataforma(), f.asociadaEn(), f.reservadaEn(), v.nivel(), v.motivo(), v.detalle()));
+                    f.plataforma(), f.asociadaEn(), f.reservadaEn(), v == null ? null : v.nivel(), v == null ? null : v.motivo(), v == null ? null : v.detalle()));
         }
         return r;
     }
