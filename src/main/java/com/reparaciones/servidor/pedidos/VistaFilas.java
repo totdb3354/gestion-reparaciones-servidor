@@ -170,6 +170,11 @@ public class VistaFilas {
         return puestos;
     }
 
+    /** Las vistas (con su aviso) de unas filas ya leidas, para quien las necesite fuera de Pedidos (1.2.0: el aviso de las reservas en Stock). */
+    public List<FilaVista> vistasDe(List<FilaPedido> filas) {
+        return vistas(filas);
+    }
+
     private List<FilaVista> vistas(List<FilaPedido> filas) {
         // Una sola carga para todas: las pendientes, las no pendientes y las enviadas con IMEI picado o, sin el, reservado (1.1.0), llevan aviso.
         Set<String> imeis = new LinkedHashSet<>();
