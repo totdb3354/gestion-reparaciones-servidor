@@ -676,13 +676,15 @@ class StockTelefonosControllerTest {
         when(dao.enEmpresa()).thenReturn(List.of(
                 movil("350000000000001", "BT-9001", "A", "Listos", "Listos", EstadoMovil.DE_PEDIDO),
                 movil("350000000000002", "BT-9001", "A", "Listos", "Listos", EstadoMovil.STOCK)));
-        ReservaMovil r = new ReservaMovil("10482", "Cliente Uno", "PARTICULARES", AHORA.minusHours(3));
+        ReservaMovil r = new ReservaMovil("10482", "Cliente Uno", "PARTICULARES", AHORA.minusHours(3),
+                new AvisoReserva("OK", null, null, true, false, null));
         StockTelefonosController conReservas = new StockTelefonosController(dao, new TallerNsys(dao, tallerDao, logDao, reloj), reloj,
                 () -> Map.of(NsysDAO.claveCruce("350000000000001"), r));
         JsonNode stock = json(conReservas.stock());
         assertEquals("Cliente Uno", stock.get(0).get("reserva").get("cliente").asText());
         assertEquals("10482", stock.get(0).get("reserva").get("pedido").asText());
         assertEquals("PARTICULARES", stock.get(0).get("reserva").get("canal").asText());
+        assertTrue(stock.get(0).get("reserva").get("aviso").get("na").asBoolean());
         assertTrue(stock.get(1).get("reserva").isNull());
     }
 }
