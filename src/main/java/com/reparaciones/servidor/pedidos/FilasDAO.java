@@ -251,6 +251,23 @@ public class FilasDAO {
         return r;
     }
 
+    static final String SQL_RESERVAS_PARA_STOCK = "SELECT IMEI_RESERVADO, CANAL, PEDIDO, PLATAFORMA, ASOCIADA_EN, RESERVADA_EN"
+            + " FROM Pedido_fila WHERE IMEI_RESERVADO IS NOT NULL AND (IMEI IS NULL OR IMEI = '') ORDER BY RESERVADA_EN, ID_FILA";
+
+    /** Las reservas de ahora por IMEI ({@link NsysDAO#claveCruce}) para el stock (1.1.0); con un IMEI en dos filas (no deberia),
+     *  la mas antigua. */
+    public Map<String, com.reparaciones.servidor.nsys.ReservaMovil> reservasParaStock() {
+        Map<String, com.reparaciones.servidor.nsys.ReservaMovil> r = new LinkedHashMap<>();
+        jdbc.query(SQL_RESERVAS_PARA_STOCK, (ResultSet rs) -> {
+            Timestamp asociada = rs.getTimestamp("ASOCIADA_EN");
+            Timestamp desde = rs.getTimestamp("RESERVADA_EN");
+            r.putIfAbsent(NsysDAO.claveCruce(rs.getString("IMEI_RESERVADO")), ReservasParaStock.reserva(rs.getString("CANAL"),
+                    rs.getString("PEDIDO"), rs.getString("PLATAFORMA"), asociada == null ? null : asociada.toLocalDateTime(),
+                    desde == null ? null : desde.toLocalDateTime()));
+        });
+        return r;
+    }
+
     /** {@code pedidos.reserva.al-bot}: el bot descuenta tambien los reservados (los pasa a «Pedidos realizados»). */
     public boolean reservadosAlBot() {
         return reservadosAlBot;

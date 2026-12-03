@@ -58,7 +58,7 @@ class BotDAOTest {
         // está» y «en Pedidos realizados» entran para quedar sin destino; nunca enviada sin IMEI, con etiqueta, no encontrado, puesto
         // en otra ni no disponible).
         assertTrue(BotDAO.SQL_CANDIDATOS.contains("c.IMEI_ANTERIOR = b.IMEI AND (c.TIPO IN ('IMEI', 'RESERVA_SUSTITUIDA')"
-                + " OR (c.TIPO = 'RESERVA_QUITADA' AND c.DETALLE IN ('CANCELADA', 'MARCADA', 'SIMULADOR_APAGADO', 'YA_NO_ESTA', 'EN_PEDIDOS_REALIZADOS')))"));
+                + " OR (c.TIPO = 'RESERVA_QUITADA' AND c.DETALLE IN ('CANCELADA', 'MARCADA', 'SIMULADOR_APAGADO', 'NO_VENDIBLE', 'YA_NO_ESTA', 'EN_PEDIDOS_REALIZADOS')))"));
         // 0.9.53: o un descuento posterior a una devolucion del cliente (venta deshecha o reentrada).
         assertTrue(BotDAO.SQL_CANDIDATOS.contains("OR EXISTS (SELECT 1 FROM Nsys_evento e WHERE e.IMEI_SN = b.IMEI"
                 + " AND e.TIPO = 'VENTA_DESHECHA' AND e.FECHA <= b.FECHA + INTERVAL 30 MINUTE)"));
@@ -199,7 +199,7 @@ class BotDAOTest {
         // Se pico otro encima del reservado: la devolucion prioritaria.
         assertEquals(new ReglaDevoluciones.Salida(7, t, "Ana", "RESERVA"),
                 new BotDAO.Apunte(7, t, imei, "350000000000009", "RESERVA_SUSTITUIDA", null, "Ana").salida(imei));
-        for (String motivo : List.of("CANCELADA", "MARCADA"))
+        for (String motivo : List.of("CANCELADA", "MARCADA", "NO_VENDIBLE"))
             assertEquals(new ReglaDevoluciones.Salida(7, t, "el ERP", "RESERVA"),
                     new BotDAO.Apunte(7, t, imei, null, "RESERVA_QUITADA", motivo, null).salida(imei), motivo);
         // «Ya no está en ShippyPro»: salida, pero la regla la deja sin destino (como en la 0.9.47).
@@ -246,6 +246,15 @@ class BotDAOTest {
         assertTrue(BotDAO.ES_SALIDA.contains(apagado));
         assertTrue(BotDAO.SQL_ULTIMA_SALIDA.contains(apagado));
         BotDAO.Apunte apunte = new BotDAO.Apunte(11, LocalDateTime.of(2026, 12, 1, 9, 0), "350000000000001", null, "RESERVA_QUITADA", apagado, null);
+        assertEquals(new ReglaDevoluciones.Salida(11, apunte.fecha(), "el ERP", ReglaDevoluciones.SALIDA_RESERVA), apunte.salida("350000000000001"));
+    }
+
+    /** 1.1.0: un reservado al que el taller le pone F, FD o RMA suelta la reserva; si el bot lo desconto, lo devuelve a su caja. */
+    @Test void soltarPorGradoNoVendibleEsUnaSalidaDeReserva() {
+        String noVendible = com.reparaciones.servidor.pedidos.Reservas.NO_VENDIBLE;
+        assertTrue(BotDAO.ES_SALIDA.contains(noVendible));
+        assertTrue(BotDAO.SQL_ULTIMA_SALIDA.contains(noVendible));
+        BotDAO.Apunte apunte = new BotDAO.Apunte(11, LocalDateTime.of(2026, 12, 2, 9, 0), "350000000000001", null, "RESERVA_QUITADA", noVendible, null);
         assertEquals(new ReglaDevoluciones.Salida(11, apunte.fecha(), "el ERP", ReglaDevoluciones.SALIDA_RESERVA), apunte.salida("350000000000001"));
     }
 }

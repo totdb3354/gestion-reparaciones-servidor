@@ -7,6 +7,7 @@ import com.reparaciones.servidor.nsys.LoQueVale;
 import com.reparaciones.servidor.nsys.MovilNsys;
 import com.reparaciones.servidor.nsys.NsysDAO;
 import com.reparaciones.servidor.nsys.TallerNsys;
+import com.reparaciones.servidor.nsys.TrabajoAbierto;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
@@ -675,5 +676,66 @@ class VistaFilasTest {
         assertEquals(LocalDateTime.of(2026, 11, 24, 10, 0), f.get(0).reservadaEn());
         assertNull(f.get(1).imeiReservado());
         assertNull(f.get(1).reservadaEn());
+    }
+
+    /** Una fila pendiente sin IMEI y con {@code reservado} reservado hace una hora. */
+    private static FilaPedido reservada(int id, String reservado) {
+        FilaPedido f = fila(id, null, null);
+        return new FilaPedido(f.id(), f.fecha(), f.plataforma(), f.sku(), null, f.pedido(), f.fechaCompra(), f.origen(), f.canal(),
+                f.posicion(), f.cerradaEn(),
+                null, null, null,                    // envioFecha, transportista, seguimiento
+                null, null, null, null,              // reabiertaEn, envioId, impresaEn, faltaEnviarEn
+                null, null, null, null, null,        // sincronizadaEn, marca, marcaNota, marcaEn, marcaPor
+                null, null,                          // asociadaEn, asociadaOrigen
+                null, null, null,                    // validadaImei, validadaEn, validadaPor
+                null, null,                          // fechaSalida, pais
+                reservado, AHORA.minusHours(1), null);
+    }
+
+    /** Como {@link #reservada}, con un IMEI ya picado. */
+    private static FilaPedido picadaConReserva(int id, String imei, String reservado) {
+        FilaPedido r = reservada(id, reservado);
+        return new FilaPedido(r.id(), r.fecha(), r.plataforma(), r.sku(), imei, r.pedido(), r.fechaCompra(), r.origen(), r.canal(),
+                r.posicion(), r.cerradaEn(), null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, reservado, r.reservadaEn(), null);
+    }
+
+    @Test void unaFilaReservadaTraeElAvisoDelReservado() {
+        when(dao.delPeriodo(any(), any())).thenReturn(List.of(reservada(1, IMEI1)));
+        when(dao.shippyProConImei(any(), any())).thenReturn(List.of());
+        nsysConUnMovilQueCuadra(movil(IMEI1));
+        when(nsys.trabajosAbiertos(anyCollection())).thenReturn(Map.of(NsysDAO.claveCruce(IMEI1),
+                List.of(new TrabajoAbierto("REPARACION", "Técnico 1", AHORA.minusHours(2), null))));
+
+        FilaVista f = vista.filas(null, null, null).filas().get(0);
+
+        assertNull(f.imei());
+        assertEquals(IMEI1, f.imeiReservado());
+        assertNotNull(f.nivel(), "el reservado lleva aviso");
+        assertEquals("Listos", f.caja());
+        assertEquals(1, f.detalle().trabajos().size(), "quién lo tiene sale también en el reservado");
+        assertNull(f.motivoValidado());
+    }
+
+    @Test void unReservadoPicadoEnOtraFilaEsEnOtroPedido() {
+        when(dao.delPeriodo(any(), any())).thenReturn(List.of(reservada(1, IMEI1)));
+        when(dao.shippyProConImei(any(), any())).thenReturn(List.of(fila(7, IMEI1, null)));
+        nsysConUnMovilQueCuadra(movil(IMEI1));
+
+        FilaVista f = vista.filas(null, null, null).filas().get(0);
+
+        assertEquals("MAL", f.nivel());
+        assertEquals("EN_OTRA_FILA", f.motivo());
+    }
+
+    @Test void conImeiPicadoElAvisoEsDelPicadoAunqueHayaReserva() {
+        when(dao.delPeriodo(any(), any())).thenReturn(List.of(picadaConReserva(1, IMEI1, IMEI2)));
+        when(dao.shippyProConImei(any(), any())).thenReturn(List.of());
+        nsysConUnMovilQueCuadra(movil(IMEI1)); // IMEI2 no esta en NSYS: si el aviso fuera del reservado, saldria NO_EN_NSYS
+
+        FilaVista f = vista.filas(null, null, null).filas().get(0);
+
+        assertEquals("OK", f.nivel());
+        assertNull(f.motivo());
     }
 }

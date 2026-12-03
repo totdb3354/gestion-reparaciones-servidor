@@ -24,6 +24,7 @@ import java.time.LocalDateTime;
  *  salidaDesde: en las webs, primer dia en que el pedido ya «sale hoy» (la entrada, o el primer laborable si entro en festivo o fin de
  *  semana); nulo en Amazon, en el historico y sin fecha de salida.
  *  detalle: lo que acompaña al motivo (DetalleAviso); nulo sin aviso o sin nada que decir. Validada: conserva sim, na y ms.
+ *  Sin IMEI y con reserva, el aviso (nivel, motivo, skuMovil, caja y detalle) es del reservado (1.1.0).
  *  pais: pais de destino (2 letras), nulo si no se conoce.
  *  imeiReservado: el IMEI que el ERP aparta para la fila (reserva; nulo = sin reserva; la fila sigue contando como sin IMEI);
  *  reservadaEn: cuando se reservo (hora de Madrid). */
