@@ -252,7 +252,7 @@ public class FilasDAO {
     }
 
     static final String SQL_RESERVAS_PARA_STOCK = "SELECT IMEI_RESERVADO, CANAL, PEDIDO, PLATAFORMA, ASOCIADA_EN, RESERVADA_EN"
-            + " FROM Pedido_fila WHERE IMEI_RESERVADO IS NOT NULL ORDER BY RESERVADA_EN, ID_FILA";
+            + " FROM Pedido_fila WHERE IMEI_RESERVADO IS NOT NULL AND (IMEI IS NULL OR IMEI = '') ORDER BY RESERVADA_EN, ID_FILA";
 
     /** Las reservas de ahora por IMEI ({@link NsysDAO#claveCruce}) para el stock (1.1.0); con un IMEI en dos filas (no deberia),
      *  la mas antigua. */

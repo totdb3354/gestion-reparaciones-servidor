@@ -71,7 +71,8 @@ public class BotDAO {
 
     /** Los motivos de RESERVA_QUITADA que devuelven el movil a stock (como «Cancelar móvil» en la 0.9.47). NO_DISPONIBLE no: el
      *  movil se vendio, se dio de baja o (sin al-bot) lo descontaron por otra venta, p. ej. del Simulador; devolverlo dejaria en
-     *  NSYS un movil que ya salio. NO_VENDIBLE (1.1.0) si: el movil sigue en la empresa, con un grado que no se vende. */
+     *  NSYS un movil que ya salio. NO_VENDIBLE (1.1.0) si: el movil sigue en la empresa, con un grado que no se vende; la regla de devoluciones lo deja
+     *  «sin destino» si NSYS ya le da grado F, FD o RMA o si se reparo despues del descuento. */
     static final Set<String> MOTIVOS_RESERVA_SALIDA = Set.of(Reservas.CANCELADA, Reservas.MARCADA, Reservas.SIMULADOR_APAGADO,
             Reservas.NO_VENDIBLE);
     /** Condicion SQL sobre un apunte {@code c} de Pedido_fila_cambio: saca a {@code c.IMEI_ANTERIOR} de su fila (la misma eleccion

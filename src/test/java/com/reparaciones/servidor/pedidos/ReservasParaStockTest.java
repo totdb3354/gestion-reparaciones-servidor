@@ -49,7 +49,7 @@ class ReservasParaStockTest {
         assertEquals(2, r.size());
         assertEquals("10482", r.get("350000000000001").pedido());
         assertEquals("AMAZON", r.get("350000000000002").canal());
-        assertTrue(FilasDAO.SQL_RESERVAS_PARA_STOCK.contains("WHERE IMEI_RESERVADO IS NOT NULL ORDER BY RESERVADA_EN, ID_FILA"));
+        assertTrue(FilasDAO.SQL_RESERVAS_PARA_STOCK.contains("WHERE IMEI_RESERVADO IS NOT NULL AND (IMEI IS NULL OR IMEI = '') ORDER BY RESERVADA_EN, ID_FILA"));
     }
 
     private static ResultSet fila(String imei, String canal, String pedido, String plataforma, LocalDateTime desde) throws Exception {

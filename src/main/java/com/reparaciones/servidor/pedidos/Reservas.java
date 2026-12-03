@@ -29,7 +29,7 @@ import java.util.function.Function;
  *  {@link #MARCADA}, {@link #YA_NO_ESTA}, {@link #CON_ETIQUETA}, {@link #ENVIADA_SIN_IMEI} (la fila se envio sin IMEI: logistica
  *  seguramente mando ese movil sin teclearlo, asi que las devoluciones NO deben devolverlo a stock), {@link #NO_ENCONTRADO},
  *  {@link #PUESTO_EN_OTRA}, {@link #NO_DISPONIBLE}, {@link #NO_VENDIBLE} (1.1.0) y {@link #SIMULADOR_APAGADO}. Las devoluciones del bot ({@code bot.Devoluciones})
- *  siguen el criterio de la 0.9.47: devuelven CANCELADA y MARCADA (y RESERVA_SUSTITUIDA y NO_VENDIBLE (1.1.0)), dejan YA_NO_ESTA «sin destino» (una persona
+ *  siguen el criterio de la 0.9.47: devuelven CANCELADA y MARCADA (y RESERVA_SUSTITUIDA y NO_VENDIBLE (1.1.0); esta ultima queda «sin destino» si NSYS ya le da grado F, FD o RMA o se reparo despues del descuento), dejan YA_NO_ESTA «sin destino» (una persona
  *  comprueba si salio) y no tocan el resto. Cada escritura es una transaccion por fila con la fila bloqueada
  *  ({@link FilasDAO}), para no pisar a una persona que ponga el IMEI a la vez. */
 @Service
@@ -52,7 +52,8 @@ public class Reservas {
     /** El movil ya no esta en la empresa o su estado no es STOCK ni «de pedido» (vendido, de baja, caja que no cuenta). */
     public static final String NO_DISPONIBLE = "NO_DISPONIBLE";
     /** 1.1.0: el grado que vale es F, FD o RMA ({@link EstadoMovil#NO_VENDIBLES}) y el movil esta en stock o, con al-bot, «de pedido»
-     *  por el propio descuento del bot: ya no se vende. Para el bot es una salida de reserva: si lo desconto, lo devuelve a su caja. */
+     *  por el propio descuento del bot: ya no se vende. Para el bot es una salida de reserva: si lo desconto, lo devuelve a su caja,
+     *  salvo que la regla de devoluciones lo deje «sin destino» (NSYS ya le da grado F, FD o RMA, o se reparo despues del descuento). */
     public static final String NO_VENDIBLE = "NO_VENDIBLE";
     /** Sin al-bot, el reservado aparece «de pedido» en «Pedidos realizados»: se vendio por otro lado (Simulador) o lo desconto el bot
      *  cuando al-bot estaba encendido (y se apago despues). No se reserva otra vez ni se devuelve solo: una persona lo comprueba. */

@@ -47,8 +47,8 @@ public final class ReglaDevoluciones {
     public static final String SALIDA_IMEI = "IMEI";
     public static final String SALIDA_CANCELADO = "CANCELADO";
     public static final String SALIDA_YA_NO_ESTA = "YA_NO_ESTA";
-    /** La reserva de IMEI de una fila se solto sin que nadie picara ese movil: se puso otro (RESERVA_SUSTITUIDA) o la fila se
-     *  cancelo o se marco (RESERVA_QUITADA con CANCELADA o MARCADA). */
+    /** La reserva de IMEI de una fila se solto sin que nadie picara ese movil: se puso otro (RESERVA_SUSTITUIDA) o se quito
+     *  sin IMEI (RESERVA_QUITADA con CANCELADA, MARCADA, SIMULADOR_APAGADO o NO_VENDIBLE). */
     public static final String SALIDA_RESERVA = "RESERVA";
     /** El cliente devolvio el movil (venta deshecha o reentrada en NSYS) y el bot lo volvio a descontar porque el ERP aun daba vendida
      *  la fila de antes (0.9.53). */
