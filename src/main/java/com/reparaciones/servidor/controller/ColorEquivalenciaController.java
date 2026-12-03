@@ -25,12 +25,12 @@ public class ColorEquivalenciaController {
 
     // Equivalencias de color no las usa la tienda: sus lecturas exigen el mismo rol que sus escrituras (spec sp7b §4.2).
     @GetMapping
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     public List<Map<String, String>> getAll() { return dao.getAll(); }
 
     @PutMapping
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     public void guardar(@RequestBody EquivalenciaRequest req,
                         @AuthenticationPrincipal UsuarioPrincipal principal) {
         dao.guardar(req.textoExterno(), req.colorOficial());

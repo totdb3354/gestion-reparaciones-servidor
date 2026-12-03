@@ -42,7 +42,7 @@ import static com.reparaciones.servidor.nsys.ImportadorNsys.*;
  *  y ADMIN; no hay jerarquía de roles, así que van los dos nombrados. */
 @RestController
 @RequestMapping("/api/stock-telefonos")
-@PreAuthorize("hasAnyRole('SUPERTECNICO', 'ADMIN')")
+@PreAuthorize("hasRole('LOGISTICA')")
 public class StockTelefonosController {
 
     static final String MOTIVO_ERROR = "Error al leer de Drive o al guardar; ver el registro del servidor";

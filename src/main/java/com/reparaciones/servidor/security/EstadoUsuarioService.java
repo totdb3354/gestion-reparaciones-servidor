@@ -14,10 +14,10 @@ import java.util.function.Supplier;
 
 /**
  * ¿El usuario del token sigue existiendo y puede operar? Misma condición que aplica el inicio de sesión
- * (UserDetailsServiceImpl): los administradores no tienen técnico y siempre pasan; el resto necesita su técnico
- * activo. Con esto, desactivar o borrar a alguien surte efecto sin esperar a que caduque su token (spec sp7b §5.1).
- * El rol que lleva el token no se vuelve a comprobar aquí: un cambio de rol no tiene efecto hasta que la sesión
- * caduque.
+ * (UserDetailsServiceImpl): {@code Usuario.ACTIVO = 1} (desde la 1.3.0, de la persona; antes era el de su ficha de
+ * técnico). Con esto, desactivar o borrar a alguien surte efecto sin esperar a que caduque su token (spec sp7b §5.1).
+ * También da la versión de sus roles ({@code Usuario.VERSION_ROLES}): si no coincide con la del token, le han cambiado
+ * los roles y el filtro le pide volver a entrar (spec 2026-12-03 §5.4).
  *
  * También dice si el usuario tiene la contraseña marcada como temporal (spec sp7b §5.4), reutilizando la misma
  * consulta y la misma caché.
@@ -38,14 +38,13 @@ public class EstadoUsuarioService {
     public static final long TTL_MS = 30_000L;
 
     private static final String SQL = """
-            SELECT u.PASSWORD_TEMPORAL
+            SELECT u.PASSWORD_TEMPORAL, u.VERSION_ROLES
             FROM Usuario u
-            LEFT JOIN Tecnico t ON u.ID_TEC = t.ID_TEC
             WHERE u.ID_USU = ?
-              AND (u.ID_TEC IS NULL OR t.ACTIVO = 1)
+              AND u.ACTIVO = 1
             """;
 
-    private record Entrada(boolean operativo, boolean passwordTemporal, long hasta) {}
+    private record Entrada(boolean operativo, boolean passwordTemporal, int versionRoles, long hasta) {}
 
     private final Map<Integer, Entrada> cache = new ConcurrentHashMap<>();
     private final JdbcTemplate jdbc;
@@ -70,6 +69,11 @@ public class EstadoUsuarioService {
         return entrada(idUsu).passwordTemporal();
     }
 
+    /** Versión de los roles del usuario, o -1 si no está operativo o no se pudo consultar (entonces no se compara). */
+    public int versionRoles(int idUsu) {
+        return entrada(idUsu).versionRoles();
+    }
+
     /** Retira la entrada cacheada de un usuario, para que un cambio recién escrito en él (su contraseña, su
      *  estado activo, su borrado) surta efecto en su siguiente petición sin esperar hasta {@link #TTL_MS}. Se
      *  llama después de la escritura. */
@@ -83,15 +87,21 @@ public class EstadoUsuarioService {
         if (e != null && ahora < e.hasta()) return e;
         Entrada nueva;
         try {
-            List<Boolean> filas = jdbc.queryForList(SQL, Boolean.class, idUsu);
+            List<Map<String, Object>> filas = jdbc.queryForList(SQL, idUsu);
             boolean operativo = !filas.isEmpty();
-            boolean passwordTemporal = operativo && Boolean.TRUE.equals(filas.get(0));
-            nueva = new Entrada(operativo, passwordTemporal, ahora + TTL_MS);
+            boolean passwordTemporal = operativo && esVerdadero(filas.get(0).get("PASSWORD_TEMPORAL"));
+            int versionRoles = operativo && filas.get(0).get("VERSION_ROLES") instanceof Number n ? n.intValue() : -1;
+            nueva = new Entrada(operativo, passwordTemporal, versionRoles, ahora + TTL_MS);
         } catch (DataAccessException ex) {
             log.warn("No se pudo comprobar el estado del usuario {}: {}", idUsu, ex.toString());
-            return new Entrada(true, false, ahora);
+            return new Entrada(true, false, -1, ahora);
         }
         cache.put(idUsu, nueva);
         return nueva;
+    }
+
+    /** TINYINT(1) llega como Boolean o como número según el driver. */
+    private static boolean esVerdadero(Object v) {
+        return v instanceof Boolean b ? b : v instanceof Number n && n.intValue() != 0;
     }
 }

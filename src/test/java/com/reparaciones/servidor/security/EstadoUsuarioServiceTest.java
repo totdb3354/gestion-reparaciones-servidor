@@ -4,8 +4,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -27,8 +29,14 @@ class EstadoUsuarioServiceTest {
     }
 
     private void responde(int idUsu, boolean operativo, boolean passwordTemporal) {
-        when(jdbc.queryForList(anyString(), eq(Boolean.class), eq(idUsu)))
-                .thenReturn(operativo ? List.of(passwordTemporal) : List.of());
+        responde(idUsu, operativo, passwordTemporal, 0);
+    }
+
+    private void responde(int idUsu, boolean operativo, boolean passwordTemporal, int versionRoles) {
+        when(jdbc.queryForList(anyString(), eq(idUsu)))
+                .thenReturn(operativo
+                        ? List.of(Map.<String, Object>of("PASSWORD_TEMPORAL", passwordTemporal, "VERSION_ROLES", versionRoles))
+                        : List.of());
     }
 
     @Test void unUsuarioActivoEsOperativo() {
@@ -46,7 +54,7 @@ class EstadoUsuarioServiceTest {
         servicio.estaOperativo(8);
         ahora.addAndGet(EstadoUsuarioService.TTL_MS - 1);
         servicio.estaOperativo(8);
-        verify(jdbc, times(1)).queryForList(anyString(), eq(Boolean.class), eq(8));
+        verify(jdbc, times(1)).queryForList(anyString(), eq(8));
     }
 
     @Test void pasadaLaVentanaVuelveAConsultar() {
@@ -54,7 +62,7 @@ class EstadoUsuarioServiceTest {
         servicio.estaOperativo(8);
         ahora.addAndGet(EstadoUsuarioService.TTL_MS);
         servicio.estaOperativo(8);
-        verify(jdbc, times(2)).queryForList(anyString(), eq(Boolean.class), eq(8));
+        verify(jdbc, times(2)).queryForList(anyString(), eq(8));
     }
 
     @Test void unaDesactivacionSeNotaAlCaducarLaVentana() {
@@ -74,7 +82,7 @@ class EstadoUsuarioServiceTest {
 
     /** Si la base de datos falla, no se expulsa a nadie: se deja pasar y se registra. */
     @Test void siLaConsultaFallaDejaPasar() {
-        when(jdbc.queryForList(anyString(), eq(Boolean.class), eq(8)))
+        when(jdbc.queryForList(anyString(), eq(8)))
                 .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("caída"));
         assertTrue(servicio.estaOperativo(8));
     }
@@ -100,7 +108,7 @@ class EstadoUsuarioServiceTest {
         responde(8, true, true);
         servicio.estaOperativo(8);
         servicio.tienePasswordTemporal(8);
-        verify(jdbc, times(1)).queryForList(anyString(), eq(Boolean.class), eq(8));
+        verify(jdbc, times(1)).queryForList(anyString(), eq(8));
     }
 
     /** Tras invalidar, la próxima consulta vuelve a la base aunque siga dentro de la ventana de caché
@@ -112,6 +120,27 @@ class EstadoUsuarioServiceTest {
         responde(8, true, false);
         servicio.invalidar(8);
         assertFalse(servicio.tienePasswordTemporal(8));
-        verify(jdbc, times(2)).queryForList(anyString(), eq(Boolean.class), eq(8));
+        verify(jdbc, times(2)).queryForList(anyString(), eq(8));
+    }
+
+    /** 1.3.0: la versión de los roles sale de la misma consulta y la misma caché (spec 2026-12-03 §5.4). */
+    @Test void laVersionDeLosRolesSaleDeLaMismaConsulta() {
+        responde(8, true, false, 3);
+        assertTrue(servicio.estaOperativo(8));
+        assertEquals(3, servicio.versionRoles(8));
+        verify(jdbc, times(1)).queryForList(anyString(), eq(8));
+    }
+
+    /** Si la base falla, la versión es -1: el filtro no cierra la sesión por no poder comprobarla. */
+    @Test void siLaConsultaFallaLaVersionEsMenosUno() {
+        when(jdbc.queryForList(anyString(), eq(8)))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("caída"));
+        assertEquals(-1, servicio.versionRoles(8));
+    }
+
+    /** Un usuario desactivado o borrado no tiene versión que comparar: -1 (ya lo frena estaOperativo). */
+    @Test void sinUsuarioLaVersionEsMenosUno() {
+        responde(8, false);
+        assertEquals(-1, servicio.versionRoles(8));
     }
 }

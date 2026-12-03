@@ -32,7 +32,7 @@ public class BloqueCompraController {
         this.logDao = logDao;
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PatchMapping("/compras/{idCompra}/bloque")
     public void mover(@PathVariable int idCompra, @RequestBody MoverRequest req,
                       @AuthenticationPrincipal UsuarioPrincipal principal) {
@@ -41,7 +41,7 @@ public class BloqueCompraController {
     }
 
     /** 0.9.15 (spec «Añadir otro» §4.3): mover un otro, con las reglas y los mensajes de mover una pieza. */
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PatchMapping("/compras-otros/{id}/bloque")
     public void moverOtro(@PathVariable int id, @RequestBody MoverRequest req,
                           @AuthenticationPrincipal UsuarioPrincipal principal) {
@@ -49,35 +49,35 @@ public class BloqueCompraController {
         registro.movimiento(principal.getIdUsu(), m);
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PostMapping("/bloques-compra/{idBloque}/confirmar")
     public void confirmar(@PathVariable int idBloque, @RequestBody LineasRequest req,
                           @AuthenticationPrincipal UsuarioPrincipal principal) {
         aplicar(idBloque, BloqueCompraService.Accion.CONFIRMAR, req, principal);
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PostMapping("/bloques-compra/{idBloque}/recibir")
     public void recibir(@PathVariable int idBloque, @RequestBody LineasRequest req,
                           @AuthenticationPrincipal UsuarioPrincipal principal) {
         aplicar(idBloque, BloqueCompraService.Accion.RECIBIR, req, principal);
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PostMapping("/bloques-compra/{idBloque}/cancelar")
     public void cancelar(@PathVariable int idBloque, @RequestBody LineasRequest req,
                           @AuthenticationPrincipal UsuarioPrincipal principal) {
         aplicar(idBloque, BloqueCompraService.Accion.CANCELAR, req, principal);
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PostMapping("/bloques-compra/{idBloque}/borrar")
     public void borrar(@PathVariable int idBloque, @RequestBody LineasRequest req,
                           @AuthenticationPrincipal UsuarioPrincipal principal) {
         aplicar(idBloque, BloqueCompraService.Accion.BORRAR, req, principal);
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PostMapping("/bloques-compra/{idBloque}/separar")
     public SepararRespuesta separar(@PathVariable int idBloque, @RequestBody LineasRequest req,
                                     @AuthenticationPrincipal UsuarioPrincipal principal) {
@@ -88,7 +88,7 @@ public class BloqueCompraController {
         return new SepararRespuesta(s.nuevo());
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PostMapping("/bloques-compra/{idBloque}/juntar")
     public void juntar(@PathVariable int idBloque, @RequestBody JuntarRequest req,
                        @AuthenticationPrincipal UsuarioPrincipal principal) {
@@ -97,7 +97,7 @@ public class BloqueCompraController {
                 conIds("DE: " + u.origen() + " A: " + u.destino(), u.ids(), u.idsOtros()));
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PatchMapping("/bloques-compra/{idBloque}/nota")
     public void nota(@PathVariable int idBloque, @RequestBody NotaRequest req,
                      @AuthenticationPrincipal UsuarioPrincipal principal) {

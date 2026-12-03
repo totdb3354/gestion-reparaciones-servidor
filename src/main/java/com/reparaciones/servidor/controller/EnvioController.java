@@ -25,7 +25,7 @@ public class EnvioController {
     }
 
     @PostMapping
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     public EnvioDAO.ResultadoLote enviar(@RequestBody EnvioRequest req,
                                          @AuthenticationPrincipal UsuarioPrincipal principal) {
         boolean sinCliente = req.idCli() == null;

@@ -41,25 +41,25 @@ public class ProveedorController {
         this.idempotencia = idempotencia;
     }
 
-    @PreAuthorize("hasAnyRole('SUPERTECNICO', 'ADMIN')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @GetMapping
     public List<Proveedor> getAll(@RequestParam(required = false) String tipo) {
         return dao.getAll(tipo);
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @GetMapping("/activos")
     public List<Proveedor> getActivos(@RequestParam(required = false) String tipo) {
         return dao.getActivos(tipo);
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @GetMapping("/{idProv}/tiene-pedidos")
     public Map<String, Boolean> tienePedidos(@PathVariable int idProv) {
         return Map.of("value", dao.tienePedidos(idProv));
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public void insertar(@RequestBody AltaRequest req,
@@ -78,7 +78,7 @@ public class ProveedorController {
                 ignorado -> logDao.insertar(principal.getIdUsu(), "CREAR_PROVEEDOR", "NOMBRE: " + nombre));
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PatchMapping("/{idProv}/activo")
     public void setActivo(@PathVariable int idProv, @RequestBody ActivoRequest req,
                           @AuthenticationPrincipal UsuarioPrincipal principal) {
@@ -87,7 +87,7 @@ public class ProveedorController {
                 req.activo() ? "ALTA_PROVEEDOR" : "BAJA_PROVEEDOR", "ID_PROV: " + idProv);
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PutMapping("/{idProv}")
     public void editar(@PathVariable int idProv, @RequestBody EditarRequest req,
                        @AuthenticationPrincipal UsuarioPrincipal principal) {
@@ -98,7 +98,7 @@ public class ProveedorController {
 
     /** Guard que hasta el 4a solo aplicaba el cliente: sin él, la clave foránea de compras y lotes hacía fallar el
      *  DELETE con 500 y el cliente lo enseñaba como "servidor no disponible". */
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @DeleteMapping("/{idProv}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void borrar(@PathVariable int idProv, @AuthenticationPrincipal UsuarioPrincipal principal) {

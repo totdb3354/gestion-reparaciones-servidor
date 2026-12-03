@@ -6,8 +6,8 @@ import org.springframework.web.server.ResponseStatusException;
 /**
  * Regla única del parámetro {@code ?tecnico=} de las listas del taller (spec web-taller 2026-09-16 §5.1):
  * un TECNICO solo consulta lo suyo (sin parámetro o con su propio id); pedir otro técnico es 403.
- * SUPERTECNICO y ADMIN mantienen el filtro libre (sin parámetro = todo). Cualquier rol que no sea
- * SUPERTECNICO ni ADMIN se trata como TECNICO, por prudencia.
+ * Quien tiene LOGISTICA (también el ADMIN, que la incluye; antes SUPERTECNICO y ADMIN) mantiene el filtro libre
+ * (sin parámetro = todo). Sin LOGISTICA se trata como TECNICO, por prudencia (1.3.0, roles que se suman).
  */
 public final class FiltroTecnico {
 
@@ -22,8 +22,7 @@ public final class FiltroTecnico {
      * @throws ResponseStatusException 403 si un técnico pide un técnico distinto del suyo (o no tiene técnico)
      */
     public static Integer efectivo(UsuarioPrincipal principal, Integer tecnico) {
-        String rol = principal.getRol();
-        if ("SUPERTECNICO".equals(rol) || "ADMIN".equals(rol)) return tecnico;
+        if (principal.tiene(Rol.LOGISTICA)) return tecnico;
         Integer propio = principal.getIdTec();
         if (propio == null || (tecnico != null && !tecnico.equals(propio))) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, MSG_SOLO_PROPIOS);

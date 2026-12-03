@@ -66,7 +66,7 @@ public class CompraLoteController {
         this.registroBloques = registroBloques;
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PostMapping("/compras/lote")
     public LoteCompras.Respuesta guardarLoteCompras(@RequestBody LoteCompras.Peticion req,
                                                     @AuthenticationPrincipal UsuarioPrincipal principal,
@@ -93,7 +93,7 @@ public class CompraLoteController {
                 }).respuesta();
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PostMapping("/compras-otros/lote")
     public LoteCompras.Respuesta guardarLoteOtros(@RequestBody LoteComprasOtros.Peticion req,
                                                   @AuthenticationPrincipal UsuarioPrincipal principal,

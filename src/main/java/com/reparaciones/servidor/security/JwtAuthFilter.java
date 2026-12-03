@@ -6,16 +6,21 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 
 @Component
 public class JwtAuthFilter extends OncePerRequestFilter {
+
+    /** Texto del 401 cuando al usuario le han cambiado los roles con la sesión abierta. La web lo enseña en la pantalla de
+     *  entrada (spec 2026-12-03 §5.4). */
+    public static final String MSG_ROLES_CAMBIADOS = "Tus permisos han cambiado; vuelve a entrar.";
 
     /**
      * Texto de ese 403. **La web lo reconoce por este texto** para llevar a la pantalla de cambio obligatorio en vez de
@@ -56,17 +61,20 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         }
 
         String token = header.substring(7);
-        Claims  claims;
-        String  username;
-        String  rol;
-        Integer idUsu;
-        Integer idTec;
+        Claims   claims;
+        String   username;
+        Set<Rol> marcados;
+        Integer  idUsu;
+        Integer  idTec;
+        int      versionRoles;
         try {
             claims   = jwtUtil.parseToken(token);
             username = claims.getSubject();
-            rol      = claims.get("rol", String.class);
             idUsu    = claims.get("idUsu", Integer.class);
             idTec    = claims.get("idTec", Integer.class);
+            marcados = marcadosDelToken(claims);
+            Integer vr = claims.get("vr", Integer.class);
+            versionRoles = vr != null ? vr : 0;
         } catch (RuntimeException e) {
             response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Token inválido o expirado");
             return;
@@ -74,7 +82,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
 
         // Un token bien firmado pero sin los datos del usuario no identifica a nadie: 401,
         // y sin autoridad de rol (spec sp7b §4.5).
-        if (idUsu == null || username == null || rol == null || rol.isBlank()) {
+        if (idUsu == null || username == null || marcados == null || marcados.isEmpty()) {
             response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Token inválido o expirado");
             return;
         }
@@ -83,6 +91,14 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         // porque es lo único que devuelve al usuario a la pantalla de entrada en los dos clientes (spec sp7b D4).
         if (!estadoUsuario.estaOperativo(idUsu)) {
             response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Token inválido o expirado");
+            return;
+        }
+
+        // Le han cambiado los roles con la sesión abierta: el token lleva los de antes. 401 para que vuelva a entrar
+        // con los nuevos (spec 2026-12-03 §5.4). -1 = no se pudo consultar: se deja pasar, como estaOperativo.
+        int versionActual = estadoUsuario.versionRoles(idUsu);
+        if (versionActual >= 0 && versionActual != versionRoles) {
+            response.sendError(HttpServletResponse.SC_UNAUTHORIZED, MSG_ROLES_CAMBIADOS);
             return;
         }
 
@@ -98,12 +114,28 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             return;
         }
 
-        var principal = new UsuarioPrincipal(idUsu, username, "", rol, idTec);
-        var auth = new UsernamePasswordAuthenticationToken(
-                principal, null,
-                List.of(new SimpleGrantedAuthority("ROLE_" + rol)));
+        var principal = new UsuarioPrincipal(idUsu, username, "", marcados, idTec, versionRoles);
+        var auth = new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities());
         SecurityContextHolder.getContext().setAuthentication(auth);
 
         chain.doFilter(request, response);
+    }
+
+    /**
+     * Roles marcados del token. Uno de la 1.3.0 trae {@code roles} (los efectivos: si viene ADMIN, LOGISTICA va
+     * incluida y se quita para reconstruir los marcados); uno de la 1.2.1 solo trae {@code rol}, que se traduce
+     * ({@link RolesEfectivos#desdeAntiguo}), así que nadie tiene que volver a entrar al desplegar. Sin ninguno de los
+     * dos, null. Un nombre desconocido lanza, y el llamante responde 401.
+     */
+    static Set<Rol> marcadosDelToken(Claims claims) {
+        Object roles = claims.get("roles");
+        if (roles instanceof List<?> lista && !lista.isEmpty()) {
+            Set<Rol> r = EnumSet.copyOf(RolesEfectivos.desdeTextos(lista.stream().map(String::valueOf).toList()));
+            if (r.contains(Rol.ADMIN)) r.remove(Rol.LOGISTICA);
+            return r;
+        }
+        String rol = claims.get("rol", String.class);
+        if (rol == null || rol.isBlank()) return null;
+        return RolesEfectivos.desdeAntiguo(rol);
     }
 }

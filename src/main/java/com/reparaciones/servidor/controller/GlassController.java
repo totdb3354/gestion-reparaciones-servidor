@@ -65,7 +65,7 @@ public class GlassController {
         return descripcion.rellenar(dao.getHistorialGlass(FiltroTecnico.efectivo(principal, tecnico)));
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PostMapping("/asignaciones")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> insertarAsignacion(@RequestBody GlassAsignacionRequest req,
@@ -89,7 +89,7 @@ public class GlassController {
     /** Glass automática del modal "Asignar trabajos" (spec 3b §4.1). POST porque lleva las verdes del modal,
      *  pero no escribe nada. Carga lo mismo que /reparaciones/carga-tecnicos: las tres categorías abiertas y las
      *  cerradas hoy (si esa consulta falla, degrada a solo lo abierto). */
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PostMapping("/prediccion")
     public PrediccionGlassRespuesta predecir(@RequestBody PrediccionRequest req) {
         if (req.imei() == null || !req.imei().matches("\\d{15}"))

@@ -52,7 +52,7 @@ public class PulidoController {
         return descripcion.rellenar(dao.getHistorialPulido(FiltroTecnico.efectivo(principal, tecnico)));
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PostMapping("/asignaciones")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> insertarAsignacion(@RequestBody AsignacionPulidoRequest req,
@@ -79,7 +79,7 @@ public class PulidoController {
                 "IDS: " + String.join(",", req.ids()));
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PatchMapping("/asignaciones/{idAP}")
     public void actualizarAsignacion(@PathVariable String idAP,
                                       @RequestBody ActualizarPulidoRequest req,
@@ -90,7 +90,7 @@ public class PulidoController {
                 "ID_REP: " + idAP + (imei != null ? ", IMEI: " + imei : ""));
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @DeleteMapping("/asignaciones/{idAP}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void eliminarAsignacion(@PathVariable String idAP,
@@ -101,7 +101,7 @@ public class PulidoController {
                 "ID_REP: " + idAP + (imei != null ? ", IMEI: " + imei : ""));
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @DeleteMapping("/historial/{idP}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void eliminarPulido(@PathVariable String idP,

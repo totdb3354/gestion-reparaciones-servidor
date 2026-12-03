@@ -71,8 +71,10 @@ public class AuthController {
             logDao.insertar(principal.getIdUsu(), "LOGIN", "");
 
             return ResponseEntity.ok(new LoginResponse(
-                    principal.getIdUsu(), principal.getUsername(), principal.getRol(),
-                    principal.getIdTec(), token, usuarioDao.tienePasswordTemporal(principal.getIdUsu())));
+                    principal.getIdUsu(), principal.getUsername(), principal.getRolAntiguo(),
+                    principal.getIdTec(), token, usuarioDao.tienePasswordTemporal(principal.getIdUsu()),
+                    usuarioDao.getNombre(principal.getIdUsu()),
+                    principal.getRoles().stream().map(Enum::name).toList()));
         } catch (BadCredentialsException e) {
             // Deja constancia del intento con el nombre tal cual se escribió, aunque no exista ese usuario
             // (spec sp7b §5.2).
@@ -108,7 +110,7 @@ public class AuthController {
         ValidacionUsuarios.validarCambioPassword(req.passwordActual(), req.passwordNueva());
         // La regla de la nueva antes de comprobar la actual: un rechazo por la regla no es un intento fallido.
         EvaluacionPassword evaluacion = politica.evaluar(req.passwordNueva(), req.passwordActual(),
-                principal.getUsername(), nombreTecnico(principal), principal.getRol());
+                principal.getUsername(), nombreTecnico(principal), principal.getRolAntiguo());
         if (!evaluacion.aceptable()) throw ValidacionUsuarios.regla(evaluacion.mensaje());
         try {
             usuarioDao.cambiarPassword(principal.getIdUsu(), req.passwordActual(), req.passwordNueva());
@@ -135,7 +137,7 @@ public class AuthController {
     public EvaluacionPassword evaluarPassword(@AuthenticationPrincipal UsuarioPrincipal principal,
                                               @RequestBody EvaluarPasswordRequest req) {
         return politica.evaluar(req.password(), null, principal.getUsername(), nombreTecnico(principal),
-                principal.getRol());
+                principal.getRolAntiguo());
     }
 
     /** Nombre visible del técnico de la sesión, para que la regla lo penalice; null sin técnico o si no se encuentra. */

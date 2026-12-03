@@ -47,15 +47,14 @@ class PropiedadAsignacionTest {
         assertEquals(3, PropiedadAsignacion.tecnicoEfectivo(SUPER, null));
     }
 
-    @Test void exigirSupertecnicoDejaPasarSoloAlSupertecnico() {
-        assertDoesNotThrow(() -> PropiedadAsignacion.exigirSupertecnico(SUPER));
-        for (UsuarioPrincipal otro : new UsuarioPrincipal[] { TECNICO, ADMIN }) {
-            ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                    () -> PropiedadAsignacion.exigirSupertecnico(otro));
-            assertEquals(403, ex.getStatusCode().value());
-            assertEquals(PropiedadAsignacion.MSG_SOLO_SUPERTECNICO, ex.getReason());
-        }
-        assertEquals("Solo el supertécnico puede corregir una reparación ya hecha",
-                PropiedadAsignacion.MSG_SOLO_SUPERTECNICO);
+    /** 1.3.0: corregir una reparación ya hecha es de LOGISTICA; el ADMIN la incluye, así que también puede. */
+    @Test void exigirLogisticaDejaPasarAlSupertecnicoYAlAdmin() {
+        assertDoesNotThrow(() -> PropiedadAsignacion.exigirLogistica(SUPER));
+        assertDoesNotThrow(() -> PropiedadAsignacion.exigirLogistica(ADMIN));
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> PropiedadAsignacion.exigirLogistica(TECNICO));
+        assertEquals(403, ex.getStatusCode().value());
+        assertEquals(PropiedadAsignacion.MSG_SOLO_LOGISTICA, ex.getReason());
+        assertEquals("Solo logística puede corregir una reparación ya hecha", PropiedadAsignacion.MSG_SOLO_LOGISTICA);
     }
 }

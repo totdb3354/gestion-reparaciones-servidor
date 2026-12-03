@@ -31,20 +31,20 @@ public class SolicitudStockController {
         this.idempotencia = idempotencia;
     }
 
-    @PreAuthorize("hasAnyRole('SUPERTECNICO','ADMIN')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @GetMapping
     public List<SolicitudStock> getSolicitudes(
             @RequestParam(required = false) String estado) {
         return dao.getSolicitudes(estado);
     }
 
-    @PreAuthorize("hasAnyRole('SUPERTECNICO','ADMIN')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @GetMapping("/count")
     public ValorEntero count() {
         return new ValorEntero(dao.contarPendientes());
     }
 
-    @PreAuthorize("hasAnyRole('TECNICO','SUPERTECNICO')")
+    @PreAuthorize("hasRole('TECNICO')")
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public void insertar(@RequestBody InsertarRequest req,
@@ -60,7 +60,7 @@ public class SolicitudStockController {
                         "ID_COM: " + req.idCom()));
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PatchMapping("/{idSol}/estado")
     public void actualizarEstado(@PathVariable int idSol,
                                   @RequestBody EstadoRequest body,
@@ -72,7 +72,7 @@ public class SolicitudStockController {
         logDao.insertar(principal.getIdUsu(), accion, "ID_SOL: " + idSol + ", ESTADO: " + estado);
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @DeleteMapping("/{idSol}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void borrar(@PathVariable int idSol,

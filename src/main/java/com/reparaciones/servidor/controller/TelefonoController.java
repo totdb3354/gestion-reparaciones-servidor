@@ -1,5 +1,6 @@
 package com.reparaciones.servidor.controller;
 
+import com.reparaciones.servidor.security.Rol;
 import com.reparaciones.servidor.dao.EnvioDAO;
 import com.reparaciones.servidor.dao.LogDAO;
 import com.reparaciones.servidor.dao.MovimientoDAO;
@@ -42,7 +43,7 @@ public class TelefonoController {
 
     // Inventario y lotes no los usa la tienda: sus lecturas exigen el mismo rol que sus escrituras (spec sp7b §4.2).
     @GetMapping("/inventario")
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     public List<TelefonoInventario> getInventario() {
         return dao.getInventario();
     }
@@ -68,8 +69,8 @@ public class TelefonoController {
                          @AuthenticationPrincipal UsuarioPrincipal principal) {
         boolean explicito = Boolean.TRUE.equals(req.clienteExplicito());
         boolean cambiaCliente = req.idCli() != null || explicito;   // asignar o quitar
-        if (cambiaCliente && !"SUPERTECNICO".equals(principal.getRol())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Solo SUPERTECNICO puede cambiar cliente");
+        if (cambiaCliente && !principal.tiene(Rol.LOGISTICA)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Solo logística puede cambiar el cliente");
         }
         dao.insertar(req.imei(), req.modelo(), req.idCli(), explicito);
         if (req.idCli() != null) {
@@ -82,7 +83,7 @@ public class TelefonoController {
 
     @PatchMapping("/{imei}/observacion")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     public void actualizarObservacion(@PathVariable String imei,
                                       @RequestBody ObservacionRequest req,
                                       @AuthenticationPrincipal UsuarioPrincipal principal) {
@@ -92,7 +93,7 @@ public class TelefonoController {
 
     @PatchMapping("/{imei}/cliente")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     public void actualizarCliente(@PathVariable String imei,
                                   @RequestBody ClienteRequest req,
                                   @AuthenticationPrincipal UsuarioPrincipal principal) {
@@ -103,7 +104,7 @@ public class TelefonoController {
 
     @PatchMapping("/{imei}/atributos")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     public void actualizarAtributos(@PathVariable String imei,
                                     @RequestBody AtributosRequest req,
                                     @AuthenticationPrincipal UsuarioPrincipal principal) {
@@ -114,7 +115,7 @@ public class TelefonoController {
     }
 
     @DeleteMapping("/{imei}")
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void eliminar(@PathVariable String imei,
                          @AuthenticationPrincipal UsuarioPrincipal principal) {
@@ -129,7 +130,7 @@ public class TelefonoController {
      */
     @PutMapping("/{imei}/revision-logistica")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     public void actualizarRevisionLogistica(@PathVariable String imei,
                                             @RequestBody RevisionLogisticaRequest req) {
         // no-op
@@ -137,7 +138,7 @@ public class TelefonoController {
 
     /** F2b: escaneo masivo "a revisar" — clasifica cada IMEI y pasa a EN_REVISION los que tocan. */
     @PostMapping("/a-revisar")
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     public List<ResultadoARevisarResponse> aRevisar(@RequestBody ImeisRequest req,
                                                     @AuthenticationPrincipal UsuarioPrincipal principal) {
         List<ResultadoARevisarResponse> out = new java.util.ArrayList<>();
@@ -155,7 +156,7 @@ public class TelefonoController {
     /** F2b: guarda la parte estética de la revisión vigente (sella autor+fecha, espeja grado). */
     @PatchMapping("/{imei}/revision/estetica")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     public void guardarRevisionEstetica(@PathVariable String imei, @RequestBody EsteticaRequest req,
                                         @AuthenticationPrincipal UsuarioPrincipal principal) {
         revisionDao.guardarEstetica(imei, req.grado(), req.pant(), principal.getIdUsu());
@@ -165,7 +166,7 @@ public class TelefonoController {
     /** F2b: guarda la parte funcional; con bloqueo de operador marcado, el teléfono pasa a BLOQUEADO. */
     @PatchMapping("/{imei}/revision/funcional")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     public void guardarRevisionFuncional(@PathVariable String imei, @RequestBody FuncionalRequest req,
                                          @AuthenticationPrincipal UsuarioPrincipal principal) {
         com.reparaciones.servidor.model.RevisionFuncional f = new com.reparaciones.servidor.model.RevisionFuncional(
@@ -182,7 +183,7 @@ public class TelefonoController {
 
     /** F2b: revisión vigente (última pasada) para la ficha; existe=false si nunca hubo. */
     @GetMapping("/{imei}/revision")
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     public RevisionResponse getRevision(@PathVariable String imei) {
         com.reparaciones.servidor.model.Revision r = revisionDao.getVigente(imei);
         return new RevisionResponse(r != null, r);
@@ -190,7 +191,7 @@ public class TelefonoController {
 
     /** F2c: registro masivo de devoluciones — cada teléfono vuelve al almacén marcado. */
     @PostMapping("/devoluciones")
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     public List<com.reparaciones.servidor.dao.EnvioDAO.ItemDevolucion> devoluciones(
             @RequestBody DevolucionesRequest req, @AuthenticationPrincipal UsuarioPrincipal principal) {
         List<com.reparaciones.servidor.dao.EnvioDAO.ItemDevolucion> out = new java.util.ArrayList<>();
@@ -207,14 +208,14 @@ public class TelefonoController {
 
     /** F2c: línea de vida del teléfono para el historial de la ficha. */
     @GetMapping("/{imei}/movimientos")
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     public List<com.reparaciones.servidor.model.MovimientoTelefono> getMovimientos(@PathVariable String imei) {
         return movimientoDao.getPorImei(imei);
     }
 
     /** F2b: acciones de estado de la revisión. OK/BLOQUEAR/DESBLOQUEAR/DESGUACE (motivo obligatorio). */
     @PostMapping("/{imei}/estado")
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void accionEstado(@PathVariable String imei, @RequestBody EstadoRequest req,
                              @AuthenticationPrincipal UsuarioPrincipal principal) {

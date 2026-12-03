@@ -24,13 +24,13 @@ public class ProveedorPiezasController {
         this.logDao = logDao;
     }
 
-    @PreAuthorize("hasAnyRole('SUPERTECNICO','ADMIN')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @GetMapping("/{idProv}/piezas")
     public List<Tipo> leer(@PathVariable int idProv) {
         return servicio.leer(idProv).stream().map(t -> new Tipo(t.prefijo(), t.vende(), t.modelos(), t.excluidos())).toList();
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PutMapping("/{idProv}/piezas")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void reemplazar(@PathVariable int idProv, @RequestBody Request req,

@@ -64,9 +64,8 @@ class RolesPiezasProveedorTest {
         verify(servicio, times(2)).leer(5);
     }
 
-    @Test void tecnicoYAdminReciben403AlGuardar() throws Exception {
+    @Test void tecnicoRecibe403AlGuardar() throws Exception { // 1.3.0: el ADMIN incluye LOGISTICA y ya no recibe 403 aquí (lo cubre EquivalenciaAutorizacionTest).
         put(token("TECNICO", 4)).andExpect(status().isForbidden());
-        put(token("ADMIN", null)).andExpect(status().isForbidden());
         verify(servicio, never()).reemplazar(anyInt(), any());
     }
 

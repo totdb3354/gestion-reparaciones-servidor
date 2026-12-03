@@ -20,7 +20,7 @@ public class ReparacionComponenteController {
         this.logDao = logDao;
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @DeleteMapping("/{idRep}/incidencia")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void borrarIncidencia(@PathVariable String idRep,

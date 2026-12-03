@@ -177,6 +177,13 @@ public class UsuarioDAO {
                 passwordEncoder.encode(password), idUsu);
     }
 
+    /** Nombre visible de la persona (Usuario.NOMBRE, 1.3.0); null si no existe. */
+    public String getNombre(int idUsu) {
+        List<String> n = jdbc.queryForList(
+                "SELECT COALESCE(NOMBRE, NOMBRE_USUARIO) FROM Usuario WHERE ID_USU = ?", String.class, idUsu);
+        return n.isEmpty() ? null : n.get(0);
+    }
+
     public boolean tienePasswordTemporal(int idUsu) {
         Boolean b = jdbc.queryForObject(
                 "SELECT PASSWORD_TEMPORAL FROM Usuario WHERE ID_USU = ?", Boolean.class, idUsu);

@@ -81,12 +81,13 @@ class PropiedadAsignacionControllersTest {
         verify(dao, never()).getIdTecDeAsignacion(any());
     }
 
+    /** 1.3.0: el ADMIN incluye LOGISTICA y ya puede registrar una completa sin asignación; el técnico sigue sin poder. */
     @Test void completaSinAsignacionSiendoTecnicoEs403() {
-        for (UsuarioPrincipal quien : List.of(tecnico, admin)) {
+        for (UsuarioPrincipal quien : List.of(tecnico)) {
             ResponseStatusException ex = rechazo(() -> ctl.insertarCompleta(
                     new ReparacionController.InsertarCompletaRequest(filas, IMEI, 4, null, null, "R"), quien, null));
             assertEquals(403, ex.getStatusCode().value());
-            assertEquals(PropiedadAsignacion.MSG_SOLO_SUPERTECNICO, ex.getReason());
+            assertEquals(PropiedadAsignacion.MSG_SOLO_LOGISTICA, ex.getReason());
         }
         verify(dao, never()).insertarCompleta(any(), any(), anyInt(), any(), any(), any());
         verifyNoInteractions(logDao);
