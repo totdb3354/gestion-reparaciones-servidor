@@ -113,12 +113,24 @@ CREATE TABLE Telefono (
 CREATE TABLE Usuario (
     ID_USU            INT          NOT NULL AUTO_INCREMENT,
     NOMBRE_USUARIO    VARCHAR(50)  NOT NULL UNIQUE,
+    NOMBRE            VARCHAR(100) NOT NULL,
+    ACTIVO            TINYINT(1)   NOT NULL DEFAULT 1,
+    VERSION_ROLES     INT          NOT NULL DEFAULT 0,
     PASSWORD          VARCHAR(255) NOT NULL,
+    -- Rol único de la 1.2.1: solo para poder volver atrás (los roles están en Usuario_Rol desde la 1.3.0).
     ROL               ENUM('ADMIN','SUPERTECNICO','TECNICO') NOT NULL,
     ID_TEC            INT          NULL,
     PASSWORD_TEMPORAL TINYINT(1)   NOT NULL DEFAULT 0,
     PRIMARY KEY (ID_USU),
     CONSTRAINT fk_usuario_tecnico FOREIGN KEY (ID_TEC) REFERENCES Tecnico (ID_TEC)
+);
+
+-- Roles que se suman (1.3.0): los marcados de cada usuario. ADMIN incluye LOGISTICA en el servidor, no aquí.
+CREATE TABLE Usuario_Rol (
+    ID_USU INT NOT NULL,
+    ROL    ENUM('TECNICO','LOGISTICA','ADMIN') NOT NULL,
+    PRIMARY KEY (ID_USU, ROL),
+    CONSTRAINT fk_usuario_rol_usuario FOREIGN KEY (ID_USU) REFERENCES Usuario (ID_USU) ON DELETE CASCADE
 );
 
 CREATE TABLE Revision (
