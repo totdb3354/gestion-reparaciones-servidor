@@ -40,8 +40,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Gestión › Usuarios con roles que se suman (spec 2026-12-03 §5.5). Solo ADMIN. El rol ADMIN no se da ni se quita
- * desde aquí, y a un admin no se le desactiva ni se le elimina ({@link ReglasRoles}). Cada escritura retira el estado
+ * Gestión › Usuarios con roles que se suman (spec 2026-12-03 §5.5). Solo ADMIN. Los administradores no salen en la lista
+ * ni se cambia nada sobre ellos, y el rol ADMIN no se da desde aquí ({@link ReglasRoles}). Cada escritura retira el estado
  * cacheado de la persona (EstadoUsuarioService) y queda en el registro de actividad. Sustituirá a las rutas de
  * {@code /api/usuarios/tecnicos/**} cuando la web cambie de pantalla.
  */
@@ -149,10 +149,12 @@ public class UsuariosController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @ApiResponses({
         @ApiResponse(responseCode = "204", content = @Content),
-        @ApiResponse(responseCode = "404", content = @Content)
+        @ApiResponse(responseCode = "404", content = @Content),
+        @ApiResponse(responseCode = "409", content = @Content)
     })
     public void activar(@PathVariable int idUsu, @AuthenticationPrincipal UsuarioPrincipal principal) {
         UsuariosDAO.Estado e = exigir(idUsu);
+        conflictoSi(ReglasRoles.comprobarQueNoEsAdmin(e.marcados()));
         dao.activar(idUsu, true);
         estadoUsuario.invalidar(idUsu);
         logDao.insertar(principal.getIdUsu(), "ACTIVAR_USUARIO", "ID_USU: " + idUsu + ", NOMBRE: " + e.nombre());
@@ -167,7 +169,7 @@ public class UsuariosController {
     })
     public void desactivar(@PathVariable int idUsu, @AuthenticationPrincipal UsuarioPrincipal principal) {
         UsuariosDAO.Estado e = exigir(idUsu);
-        conflictoSi(ReglasRoles.comprobarDesactivarOEliminar(e.marcados()));
+        conflictoSi(ReglasRoles.comprobarQueNoEsAdmin(e.marcados()));
         dao.activar(idUsu, false);
         estadoUsuario.invalidar(idUsu);
         logDao.insertar(principal.getIdUsu(), "DESACTIVAR_USUARIO", "ID_USU: " + idUsu + ", NOMBRE: " + e.nombre());
@@ -183,7 +185,7 @@ public class UsuariosController {
     })
     public void eliminar(@PathVariable int idUsu, @AuthenticationPrincipal UsuarioPrincipal principal) {
         UsuariosDAO.Estado e = exigir(idUsu);
-        conflictoSi(ReglasRoles.comprobarDesactivarOEliminar(e.marcados()));
+        conflictoSi(ReglasRoles.comprobarQueNoEsAdmin(e.marcados()));
         boolean historial = e.idTec() != null ? usuarioDao.tieneReferencias(e.idTec())
                                               : usuarioDao.tieneReferenciasDeUsuario(idUsu);
         if (historial) {

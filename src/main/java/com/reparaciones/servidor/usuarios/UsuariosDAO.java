@@ -39,8 +39,11 @@ public class UsuariosDAO {
         this.jdbc = jdbc;
     }
 
+    /** Las personas de Gestión › Usuarios: todas salvo los administradores, que se gestionan fuera de la aplicación. */
     public List<UsuarioVista> listar() {
-        return jdbc.query(SELECT_VISTA + " ORDER BY u.NOMBRE", (rs, i) -> {
+        return jdbc.query(SELECT_VISTA + """
+                 WHERE NOT EXISTS (SELECT 1 FROM Usuario_Rol a WHERE a.ID_USU = u.ID_USU AND a.ROL = 'ADMIN')
+                 ORDER BY u.NOMBRE""", (rs, i) -> {
             int idTecRaw = rs.getInt("ID_TEC");
             Integer idTec = rs.wasNull() ? null : idTecRaw;
             return new UsuarioVista(rs.getInt("ID_USU"), rs.getString("NOMBRE"), rs.getString("NOMBRE_USUARIO"),

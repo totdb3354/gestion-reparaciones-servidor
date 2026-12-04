@@ -139,20 +139,16 @@ class UsuariosControllerTest {
         verifyNoInteractions(logDao);
     }
 
-    @Test void niSeDaNiSeQuitaAdminEs409() {
+    @Test void noSeDaAdminNiSeTocaAUnAdminEs409() {
         existe(5, Set.of(LOGISTICA), true, null);
         assertEquals(ReglasRoles.MSG_ADMIN_FUERA, rechazo(() -> ctl.cambiarRoles(5,
                 new UsuariosController.CambiarRolesRequest(List.of("LOGISTICA", "ADMIN")), admin)).getReason());
         existe(6, Set.of(ADMIN), true, null);
-        assertEquals(ReglasRoles.MSG_ADMIN_FUERA, rechazo(() -> ctl.cambiarRoles(6,
-                new UsuariosController.CambiarRolesRequest(List.of("LOGISTICA")), admin)).getReason());
+        for (List<String> roles : List.of(List.of("LOGISTICA"), List.of("ADMIN", "TECNICO"))) {
+            assertEquals(ReglasRoles.MSG_ADMIN_FIJO, rechazo(() -> ctl.cambiarRoles(6,
+                    new UsuariosController.CambiarRolesRequest(roles), admin)).getReason());
+        }
         verify(dao, never()).cambiarRoles(anyInt(), any());
-    }
-
-    @Test void aUnAdminSeLePuedeAnadirTecnico() {
-        existe(6, Set.of(ADMIN), true, null);
-        ctl.cambiarRoles(6, new UsuariosController.CambiarRolesRequest(List.of("ADMIN", "TECNICO")), admin);
-        verify(dao).cambiarRoles(6, EnumSet.of(TECNICO, ADMIN));
     }
 
     @Test void cambiarASinRolesEs422() {
@@ -172,6 +168,7 @@ class UsuariosControllerTest {
         existe(6, Set.of(ADMIN), true, null);
         assertEquals(ReglasRoles.MSG_ADMIN_FIJO, rechazo(() -> ctl.desactivar(6, admin)).getReason());
         assertEquals(ReglasRoles.MSG_ADMIN_FIJO, rechazo(() -> ctl.eliminar(6, admin)).getReason());
+        assertEquals(ReglasRoles.MSG_ADMIN_FIJO, rechazo(() -> ctl.activar(6, admin)).getReason());
         verify(dao, never()).eliminar(anyInt(), any());
         existe(5, Set.of(LOGISTICA), true, null);
         ctl.desactivar(5, admin);

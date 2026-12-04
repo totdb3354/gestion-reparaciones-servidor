@@ -10,8 +10,8 @@ import static com.reparaciones.servidor.security.Rol.TECNICO;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
-/** Reglas de la gestión de usuarios con roles que se suman (spec 2026-12-03 §5.5). El rol ADMIN no se gestiona desde
- *  la aplicación: ni se da ni se quita, y a un admin no se le desactiva ni se le elimina. */
+/** Reglas de la gestión de usuarios con roles que se suman (spec 2026-12-03 §5.5). Los administradores no se gestionan
+ *  desde la aplicación: el rol ADMIN no se da, y sobre un admin no se cambia nada. */
 class ReglasRolesTest {
 
     @Test void sinRolesNoVale() {
@@ -24,12 +24,11 @@ class ReglasRolesTest {
         assertEquals(ReglasRoles.MSG_ADMIN_FUERA, ReglasRoles.validarAlta(Set.of(ADMIN, TECNICO)));
     }
 
-    @Test void niSeDaNiSeQuitaAdmin() {
+    @Test void noSeDaAdminNiSeTocaAUnAdmin() {
         assertEquals(ReglasRoles.MSG_ADMIN_FUERA, ReglasRoles.comprobarCambio(Set.of(LOGISTICA), Set.of(LOGISTICA, ADMIN), 0));
-        assertEquals(ReglasRoles.MSG_ADMIN_FUERA, ReglasRoles.comprobarCambio(Set.of(ADMIN), Set.of(LOGISTICA), 0));
-        // A un admin sí se le puede añadir o quitar TECNICO (un admin que repara).
-        assertNull(ReglasRoles.comprobarCambio(Set.of(ADMIN), Set.of(ADMIN, TECNICO), 0));
-        assertNull(ReglasRoles.comprobarCambio(Set.of(ADMIN, TECNICO), Set.of(ADMIN), 0));
+        assertEquals(ReglasRoles.MSG_ADMIN_FIJO, ReglasRoles.comprobarCambio(Set.of(ADMIN), Set.of(LOGISTICA), 0));
+        // Tampoco se le añade TECNICO: sobre un admin no se cambia nada.
+        assertEquals(ReglasRoles.MSG_ADMIN_FIJO, ReglasRoles.comprobarCambio(Set.of(ADMIN), Set.of(ADMIN, TECNICO), 0));
     }
 
     @Test void sinRolesTampocoAlCambiar() {
@@ -47,8 +46,8 @@ class ReglasRolesTest {
     }
 
     @Test void aUnAdminNoSeLeDesactivaNiSeLeElimina() {
-        assertEquals(ReglasRoles.MSG_ADMIN_FIJO, ReglasRoles.comprobarDesactivarOEliminar(Set.of(ADMIN)));
-        assertEquals(ReglasRoles.MSG_ADMIN_FIJO, ReglasRoles.comprobarDesactivarOEliminar(Set.of(ADMIN, TECNICO)));
-        assertNull(ReglasRoles.comprobarDesactivarOEliminar(Set.of(TECNICO, LOGISTICA)));
+        assertEquals(ReglasRoles.MSG_ADMIN_FIJO, ReglasRoles.comprobarQueNoEsAdmin(Set.of(ADMIN)));
+        assertEquals(ReglasRoles.MSG_ADMIN_FIJO, ReglasRoles.comprobarQueNoEsAdmin(Set.of(ADMIN, TECNICO)));
+        assertNull(ReglasRoles.comprobarQueNoEsAdmin(Set.of(TECNICO, LOGISTICA)));
     }
 }
