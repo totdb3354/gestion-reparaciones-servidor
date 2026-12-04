@@ -273,10 +273,11 @@ class RepartoTest {
 
     // ── Nunca: ID, F, FD, RMA. Devolución y sin caja = N/A ──
 
-    @Test void idNunca() {
+    @Test void idNuncaEnAmazonNiEnUnPedidoWebQueNoEsDeId() {
         MovilNsys id = movil("001", "Azul", "ID", D1);
         assertNull(puestoAmazon(AMZ_AZUL_A, "ES", id));
-        assertNull(puestoWeb(ac(false, "Azul", "ID"), id));
+        assertNull(puestoWeb(ac(false, "Azul", "A"), id));
+        assertEquals(1, puestoWeb(ac(false, "Azul", "ID"), id), "a un pedido de ID, sí (04/12)");
         assertNull(puestoAmazon(AMZ_AZUL_A, "ES", movil("002", "Azul", "MsID", D1)));
         assertEquals(Arrays.asList((String) null), imeis(de(amazonN(1, AMZ_AZUL_A), List.of(id))));
     }
@@ -318,6 +319,32 @@ class RepartoTest {
         }
         assertEquals(Arrays.asList(null, null, null),
                 imeis(de(amazonN(3, AMZ_AZUL_A), List.of(idDevolucion, idSinCaja, idRojoDevolucion))));
+    }
+
+    // ── 04/12: a un pedido de ID, solo un ID exacto; si no, en blanco ──
+
+    @Test void pedidoDeIdSoloConUnIdExacto() {
+        Aceptacion webId = ac(false, "Azul", "ID");
+        assertEquals(1, puestoWeb(webId, movil("001", "Azul", "ID", D1)));
+        assertNull(puestoWeb(webId, movil("002", "Rojo", "ID", D1)), "ID de otro color: en blanco");
+        assertNull(puestoWeb(webId, movil("003", true, "Azul", "ID", LISTOS, D1)), "ID eSIM para un pedido físico: en blanco");
+        assertNull(puestoWeb(webId, movil("004", false, "Azul", "ID", DEVOLUCION, D1)), "ID en Devolución: en blanco");
+        assertNull(puestoWeb(webId, movil("005", "Azul", "MsID", D1)), "un Ms, nunca");
+        List<Reparto.Resultado> r = de(List.of(fila(1, Canal.DISTRIBUIDORES, "ES", HOY, webId)),
+                List.of(movil("006", "Azul", "n/a", D1), movil("007", "Azul", "ID", D2)));
+        assertEquals(List.of("007"), imeis(r));
+        assertEquals(List.of(1), puestos(r));
+    }
+
+    @Test void pedidoDeIdNuncaConOtroGradoNiConUnNa() {
+        Aceptacion webId = ac(false, "Azul", "ID");
+        for (String grado : List.of("n/a", "A", "A100", "B", "C"))
+            assertNull(puestoWeb(webId, movil("001", "Azul", grado, D1)), grado);
+        assertNull(puestoWeb(webId, movil("002", "Rojo", "n/a", D1)), "ni un n/a de otro color (antes, puesto 7)");
+        assertNull(puestoWeb(webId, movil("003", false, "Azul", "A", SIN_CAJA, D1)), "ni un A sin caja (N/A por la caja)");
+        List<Reparto.Resultado> r = de(List.of(fila(1, Canal.DISTRIBUIDORES, "ES", HOY, webId)),
+                List.of(movil("004", "Azul", "n/a", D1), movil("005", "Azul", "A", D1)));
+        assertEquals(Arrays.asList((String) null), imeis(r), "sin ID: en blanco");
     }
 
     @Test void msEnDevolucionOSinCajaTampocoComoNa() {

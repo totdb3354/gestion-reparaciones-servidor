@@ -171,7 +171,7 @@ public final class Reparto {
      *  pedido es A o A100, 2 un C del mismo color y 3 un C de otro color (el taller le pone chasis); 4 un N/A del mismo color, pida el
      *  grado que pida; si el pedido es A o A100, 5 un B del mismo color y 6 un B de otro color; 7 un N/A de otro color. Un N/A por la
      *  caja (Devolución, sin caja) no vale como exacto: su SKU es el de un grado que aún no está revisado; cuenta como N/A. Con un
-     *  trabajo del taller abierto, solo el puesto 1. */
+     *  trabajo del taller abierto, solo el puesto 1. Un pedido que pide ID (04/12): solo el puesto 1 con un ID; ningún otro. */
     static Integer puestoWeb(Fila f, MovilNsys m, LoQueVale.Valor v, boolean conTrabajo) {
         Aceptacion ac = f.aceptacion();
         return sirve(ac) ? puestoWeb(f, ac.pide(), m, v, conTrabajo) : null;
@@ -181,6 +181,12 @@ public final class Reparto {
         Aceptacion ac = f.aceptacion();
         if (!mismoModelo(pide, m)) return null;
         Grado g = grado(m, v);
+        if (ac.pideId()) {
+            // 04/12: a un pedido de ID solo un ID exacto (puesto 1); si no hay, en blanco. Nunca un n/a, un Ms ni otro grado.
+            if (!g.id() || g.ms() || m.esEsim() != pide.esEsim()) return null;
+            boolean exacto = igualDato(v.color(), pide.color()) && !g.naPorCaja() && aceptaSku(ac, v);
+            return conTrabajo(exacto ? 1 : null, conTrabajo, ac, v);
+        }
         if (g.id() || g.ms() || m.esEsim() != pide.esEsim()) return null;
         boolean mismoColor = igualDato(v.color(), pide.color());
         // Lo que acepta el SKU, no el grado de pide(): un «…A100» del maestro puede ser A+100, A100 y C100, y pide() se quedaba con

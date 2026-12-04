@@ -41,6 +41,11 @@ public record Aceptacion(List<ProductoMaestro> productos, List<ProductoMaestro> 
         return productos.stream().anyMatch(p -> igual(p.calidadDetalle(), grado));
     }
 
+    /** 04/12: ¿pide grado ID? Basta con que acepte un producto de grado ID: a ese pedido solo se le da un ID. */
+    public boolean pideId() {
+        return aceptaGrado(GradoId.ID);
+    }
+
     /** Lo que pide el pedido, para la tabla de diferencias: el modelo, la capacidad y la eSIM de sus productos, y el color y el
      *  grado del producto de grado A si lo hay (si no, del primero). */
     public Atributos pide() {
