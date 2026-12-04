@@ -1,4 +1,4 @@
-package com.reparaciones.servidor.usuarios;
+package com.reparaciones.servidor.administracion;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 

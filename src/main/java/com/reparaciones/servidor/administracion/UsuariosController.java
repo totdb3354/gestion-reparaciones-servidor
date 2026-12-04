@@ -1,4 +1,4 @@
-package com.reparaciones.servidor.usuarios;
+package com.reparaciones.servidor.administracion;
 
 import com.reparaciones.servidor.controller.ValidacionUsuarios;
 import com.reparaciones.servidor.dao.LogDAO;
