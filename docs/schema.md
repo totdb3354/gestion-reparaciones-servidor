@@ -7,7 +7,8 @@ Tablas (generado con grep el 2026-09-14):
 - `Tecnico`
 - `Cliente`
 - `Telefono`
-- `Usuario`
+- `Usuario` (1.3.0: `NOMBRE` —nombre visible—, `ACTIVO` —puede entrar— y `VERSION_ROLES` —sube con cada cambio de roles y cierra las sesiones con los de antes—; `ROL`, el rol único de antes, se mantiene al día solo para poder volver a la 1.2.1 y se quitará en una 1.3.x)
+- `Usuario_Rol` (1.3.0: los roles marcados de cada usuario —`TECNICO`, `LOGISTICA`, `ADMIN`—, que se suman; ADMIN incluye LOGISTICA en el servidor, no en la tabla; ver `sql/migracion-roles-acumulables.sql`)
 - `Revision`
 - `Envio`
 - `Envio_Telefono`
