@@ -76,7 +76,7 @@ class RolesSolicitudesStockTest {
         }
     }
 
-    @Test void cambiarEstadoYBorrarSoloLogistica() throws Exception { // 1.3.0: el ADMIN incluye LOGISTICA y ya no recibe 403 aquí (lo cubre EquivalenciaAutorizacionTest).
+    @Test void cambiarEstadoYBorrarSoloLogistica() throws Exception { // 1.4.0: el ADMIN incluye LOGISTICA y ya no recibe 403 aquí (lo cubre EquivalenciaAutorizacionTest).
         String cuerpo = "{\"estado\":\"RECHAZADA\"}";
         for (String quien : new String[] { tecnico() }) {
             assertEquals(403, status(json(patch("/api/solicitudes-stock/701/estado"), cuerpo), quien));

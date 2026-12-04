@@ -78,7 +78,7 @@ class PrediccionGlassControllerTest {
                 .contentType(MediaType.APPLICATION_JSON).content(cuerpo));
     }
 
-    @Test void tecnicoRecibe403() throws Exception { // 1.3.0: el ADMIN incluye LOGISTICA y ya no recibe 403 aquí (lo cubre EquivalenciaAutorizacionTest).
+    @Test void tecnicoRecibe403() throws Exception { // 1.4.0: el ADMIN incluye LOGISTICA y ya no recibe 403 aquí (lo cubre EquivalenciaAutorizacionTest).
         predecir(tecnico(), CUERPO).andExpect(status().isForbidden());
     }
 

@@ -35,7 +35,7 @@ public class UsuarioPrincipal implements UserDetails {
         this.versionRoles  = versionRoles;
     }
 
-    /** Con el rol único de la 1.2.1 (TECNICO, SUPERTECNICO o ADMIN), traducido a sus roles marcados; versión 0.
+    /** Con el rol único de la 1.3.1 (TECNICO, SUPERTECNICO o ADMIN), traducido a sus roles marcados; versión 0.
      *  Lo usan las pruebas, que así siguen comprobando que para los usuarios de antes nada cambia. */
     public UsuarioPrincipal(int idUsu, String nombreUsuario, String password, String rolAntiguo, Integer idTec) {
         this(idUsu, nombreUsuario, password, RolesEfectivos.desdeAntiguo(rolAntiguo), idTec, 0);
@@ -49,7 +49,7 @@ public class UsuarioPrincipal implements UserDetails {
     /** Los roles con los que se decide (marcados + LOGISTICA si es ADMIN). */
     public Set<Rol> getRoles()        { return efectivos; }
     public boolean  tiene(Rol rol)    { return efectivos.contains(rol); }
-    /** Equivalente en el rol único de la 1.2.1: claim «rol» del token y respuesta del login, para poder volver atrás. */
+    /** Equivalente en el rol único de la 1.3.1: claim «rol» del token y respuesta del login, para poder volver atrás. */
     public String   getRolAntiguo()   { return RolesEfectivos.haciaAntiguo(marcados); }
 
     @Override public String  getUsername()               { return nombreUsuario; }

@@ -298,7 +298,7 @@ public class ReparacionController {
      * editar una reparación ya hecha): exige LOGISTICA y conserva el {@code idTec} del cuerpo, que es el
      * técnico original del trabajo (spec web-formulario §5.1).
      */
-    // 1.3.0: con idAsignacion es trabajo propio (TECNICO); sin ella, una corrección de gestión (exigirLogistica).
+    // 1.4.0: con idAsignacion es trabajo propio (TECNICO); sin ella, una corrección de gestión (exigirLogistica).
     @PreAuthorize("hasAnyRole('TECNICO','LOGISTICA')")
     @PostMapping("/completa")
     @ResponseStatus(HttpStatus.CREATED)

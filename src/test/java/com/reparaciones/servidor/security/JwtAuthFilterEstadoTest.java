@@ -64,7 +64,7 @@ class JwtAuthFilterEstadoTest {
            .andExpect(status().isUnauthorized());
     }
 
-    /** 1.3.0: si le han cambiado los roles (la versión de la base no es la del token), 401 con su texto, que la web
+    /** 1.4.0: si le han cambiado los roles (la versión de la base no es la del token), 401 con su texto, que la web
      *  reconoce para decir «Tus permisos han cambiado; vuelve a entrar.» (spec 2026-12-03 §5.4). */
     @Test void conLosRolesCambiadosEs401ConSuTexto() throws Exception {
         when(estado.estaOperativo(anyInt())).thenReturn(true);
@@ -84,7 +84,7 @@ class JwtAuthFilterEstadoTest {
         }
     }
 
-    /** Un token de la 1.2.1 (solo «rol», sin «roles» ni «vr») sigue valiendo: nadie vuelve a entrar al desplegar. */
+    /** Un token de la 1.3.1 (solo «rol», sin «roles» ni «vr») sigue valiendo: nadie vuelve a entrar al desplegar. */
     @Test void unTokenDeLaVersionAnteriorSigueValiendo() throws Exception {
         when(estado.estaOperativo(anyInt())).thenReturn(true);
         String antiguo = io.jsonwebtoken.Jwts.builder().subject("tecnico_n").claim("idUsu", 8).claim("rol", "TECNICO").claim("idTec", 4)

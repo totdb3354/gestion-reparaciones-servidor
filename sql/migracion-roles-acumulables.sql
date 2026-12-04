@@ -1,5 +1,5 @@
--- 1.3.0 Roles que se suman (spec 2026-12-03-roles-acumulables-design.md).
--- Solo añade: la 1.2.1 sigue funcionando sobre esta base porque lee Usuario.ROL, que la 1.3.0 mantiene al día.
+-- 1.4.0 Roles que se suman (spec 2026-12-03-roles-acumulables-design.md).
+-- Solo añade: la 1.3.1 sigue funcionando sobre esta base porque lee Usuario.ROL, que la 1.4.0 mantiene al día.
 -- Antes: copia de seguridad. Ejecutar entero; se puede volver a ejecutar sin daño.
 
 -- 1) Columnas de la persona: nombre visible, si puede entrar y versión de sus roles (cierra sesiones con roles viejos).
@@ -44,7 +44,7 @@ SELECT x.rol_antiguo, x.roles_nuevos, COUNT(*) AS usuarios
          GROUP BY u.ID_USU, u.ROL) x
  GROUP BY x.rol_antiguo, x.roles_nuevos;
 
--- (c) Admins con ficha de técnico ACTIVA: si sale alguno, decidir a mano ANTES de desplegar la 1.3.0 si se queda
+-- (c) Admins con ficha de técnico ACTIVA: si sale alguno, decidir a mano ANTES de desplegar la 1.4.0 si se queda
 --     solo ADMIN o recibe también TECNICO (spec §3.1).
 SELECT u.ID_USU, u.NOMBRE_USUARIO
   FROM Usuario u JOIN Tecnico t ON t.ID_TEC = u.ID_TEC

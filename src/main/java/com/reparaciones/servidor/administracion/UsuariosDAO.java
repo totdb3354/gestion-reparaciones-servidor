@@ -18,7 +18,7 @@ import java.util.Set;
 
 /**
  * Personas y sus roles (spec 2026-12-03 §3 y §5.5). Mantiene el invariante: {@code Tecnico.ACTIVO = 1} si y solo si la
- * persona está activa y tiene TECNICO, y la columna antigua {@code Usuario.ROL} al día para poder volver a la 1.2.1.
+ * persona está activa y tiene TECNICO, y la columna antigua {@code Usuario.ROL} al día para poder volver a la 1.3.1.
  */
 @Repository
 public class UsuariosDAO {

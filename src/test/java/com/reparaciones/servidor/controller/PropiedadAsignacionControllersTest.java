@@ -81,7 +81,7 @@ class PropiedadAsignacionControllersTest {
         verify(dao, never()).getIdTecDeAsignacion(any());
     }
 
-    /** 1.3.0: el ADMIN incluye LOGISTICA y ya puede registrar una completa sin asignación; el técnico sigue sin poder. */
+    /** 1.4.0: el ADMIN incluye LOGISTICA y ya puede registrar una completa sin asignación; el técnico sigue sin poder. */
     @Test void completaSinAsignacionSiendoTecnicoEs403() {
         for (UsuarioPrincipal quien : List.of(tecnico)) {
             ResponseStatusException ex = rechazo(() -> ctl.insertarCompleta(

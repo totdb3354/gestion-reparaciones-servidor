@@ -25,7 +25,7 @@ public final class PropiedadAsignacion {
      */
     public static int tecnicoEfectivo(UsuarioPrincipal principal, Integer idTecDueno) {
         Integer propio = principal.getIdTec();
-        // 1.3.0: el trabajo propio es del rol TECNICO; una ficha de técnico sin el rol (un admin migrado) no basta.
+        // 1.4.0: el trabajo propio es del rol TECNICO; una ficha de técnico sin el rol (un admin migrado) no basta.
         if (propio == null || !principal.tiene(Rol.TECNICO) || (idTecDueno != null && !idTecDueno.equals(propio))) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, MSG_NO_ES_TUYA);
         }
@@ -33,7 +33,7 @@ public final class PropiedadAsignacion {
     }
 
     /** @throws ResponseStatusException 403 (MSG_NO_ES_TUYA) sin el rol TECNICO o sin ficha de técnico: no tiene trabajo
-     *  propio. Para comprobarlo antes de leer la asignación (1.3.0). */
+     *  propio. Para comprobarlo antes de leer la asignación (1.4.0). */
     public static void exigirTrabajoPropio(UsuarioPrincipal principal) {
         if (principal.getIdTec() == null || !principal.tiene(Rol.TECNICO)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, MSG_NO_ES_TUYA);
@@ -41,7 +41,7 @@ public final class PropiedadAsignacion {
     }
 
     /** @throws ResponseStatusException 403 (MSG_SOLO_LOGISTICA) sin LOGISTICA (antes: si no era SUPERTECNICO; desde la
-     *  1.3.0 también puede el ADMIN, que la incluye). */
+     *  1.4.0 también puede el ADMIN, que la incluye). */
     public static void exigirLogistica(UsuarioPrincipal principal) {
         if (!principal.tiene(Rol.LOGISTICA)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, MSG_SOLO_LOGISTICA);

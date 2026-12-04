@@ -21,16 +21,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 /**
- * Roles que se suman (spec 2026-12-03 §7.1): para los usuarios de la 1.2.1 la autorización no cambia, salvo que el
+ * Roles que se suman (spec 2026-12-03 §7.1): para los usuarios de la 1.3.1 la autorización no cambia, salvo que el
  * ADMIN gana lo que antes era del SUPERTECNICO (porque ahora incluye LOGISTICA, D5).
  *
- * {@code autorizacion-1.2.1.txt} es la instantánea de las {@code @PreAuthorize} de la 1.2.1 (método o, si no tiene,
+ * {@code autorizacion-1.3.1.txt} es la instantánea de las {@code @PreAuthorize} de la 1.3.1 (método o, si no tiene,
  * la de su clase), una línea por método público de controlador: {@code firma<TAB>expresión}. Cada expresión antigua
  * se evalúa con el rol único de entonces y la actual con los roles efectivos equivalentes.
  */
 class EquivalenciaAutorizacionTest {
 
-    private static final Path INSTANTANEA = Path.of("src/test/resources/autorizacion-1.2.1.txt");
+    private static final Path INSTANTANEA = Path.of("src/test/resources/autorizacion-1.3.1.txt");
     private static final List<String> ROLES_ANTIGUOS = List.of("TECNICO", "SUPERTECNICO", "ADMIN");
 
     /** Raíz de la expresión: solo lo que usan las {@code @PreAuthorize} del servidor. */
@@ -114,7 +114,7 @@ class EquivalenciaAutorizacionTest {
         assertTrue(malas.isEmpty(), "Quedan comprobaciones con SUPERTECNICO:\n" + String.join("\n", malas));
     }
 
-    /** SUPERTECNICO ya no es un rol: solo puede aparecer como texto en la traducción de la 1.2.1. */
+    /** SUPERTECNICO ya no es un rol: solo puede aparecer como texto en la traducción de la 1.3.1. */
     @Test
     void elCodigoNoUsaElLiteralSupertecnico() throws IOException {
         List<String> malas;

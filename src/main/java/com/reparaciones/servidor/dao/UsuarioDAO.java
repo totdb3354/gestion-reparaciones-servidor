@@ -51,7 +51,7 @@ public class UsuarioDAO {
         return jdbc.query(sql, MAPPER);
     }
 
-    /** Alta de la pantalla de Técnicos (rol de la 1.2.1: técnico o supertécnico). Desde la 1.3.0 deja también el nombre y
+    /** Alta de la pantalla de Técnicos (rol de la 1.3.1: técnico o supertécnico). Desde la 1.4.0 deja también el nombre y
      *  los roles de la persona (técnico → TECNICO; supertécnico → TECNICO + LOGISTICA), como Gestión › Usuarios. */
     @Transactional
     public void registrarTecnico(String nombreTecnico, String nombreUsuario, String password, String rol) {
@@ -88,7 +88,7 @@ public class UsuarioDAO {
         }
     }
 
-    // 1.3.0: la persona (Usuario.ACTIVO) y su ficha de técnico (Tecnico.ACTIVO) van juntas.
+    // 1.4.0: la persona (Usuario.ACTIVO) y su ficha de técnico (Tecnico.ACTIVO) van juntas.
     @Transactional
     public void activarTecnico(int idTec) {
         jdbc.update("UPDATE Tecnico SET ACTIVO = 1 WHERE ID_TEC = ?", idTec);
@@ -152,7 +152,7 @@ public class UsuarioDAO {
         return false;
     }
 
-    /** true si el usuario (sin mirar su ficha de técnico) aparece en alguna columna con FK hacia él (1.3.0: personas sin
+    /** true si el usuario (sin mirar su ficha de técnico) aparece en alguna columna con FK hacia él (1.4.0: personas sin
      *  ficha, como alguien solo de logística). */
     public boolean tieneReferenciasDeUsuario(int idUsu) {
         for (String sql : REFERENCIAS_USUARIO) {
@@ -209,7 +209,7 @@ public class UsuarioDAO {
                 passwordEncoder.encode(password), idUsu);
     }
 
-    /** Nombre visible de la persona (Usuario.NOMBRE, 1.3.0); null si no existe. */
+    /** Nombre visible de la persona (Usuario.NOMBRE, 1.4.0); null si no existe. */
     public String getNombre(int idUsu) {
         List<String> n = jdbc.queryForList(
                 "SELECT COALESCE(NOMBRE, NOMBRE_USUARIO) FROM Usuario WHERE ID_USU = ?", String.class, idUsu);

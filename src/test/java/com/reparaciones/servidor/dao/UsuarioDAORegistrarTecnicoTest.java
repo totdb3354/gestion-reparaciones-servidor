@@ -33,7 +33,7 @@ class UsuarioDAORegistrarTecnicoTest {
 
         dao.registrarTecnico("tecnico-a", "usuario-a", "secreta1", "SUPERTECNICO");
 
-        // Dos inserciones con clave generada (la ficha de técnico y la persona) y, desde la 1.3.0, sus roles:
+        // Dos inserciones con clave generada (la ficha de técnico y la persona) y, desde la 1.4.0, sus roles:
         // supertécnico = TECNICO + LOGISTICA. La persona se inserta con PASSWORD_TEMPORAL = 1 en el propio SQL.
         verify(jdbc, times(2)).update(any(PreparedStatementCreator.class), any(KeyHolder.class));
         verify(jdbc).update("INSERT INTO Usuario_Rol (ID_USU, ROL) VALUES (?, ?)", 4, "TECNICO");

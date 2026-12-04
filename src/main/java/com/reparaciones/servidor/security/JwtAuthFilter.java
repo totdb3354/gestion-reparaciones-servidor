@@ -122,8 +122,8 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     }
 
     /**
-     * Roles marcados del token. Uno de la 1.3.0 trae {@code roles} (los efectivos: si viene ADMIN, LOGISTICA va
-     * incluida y se quita para reconstruir los marcados); uno de la 1.2.1 solo trae {@code rol}, que se traduce
+     * Roles marcados del token. Uno de la 1.4.0 trae {@code roles} (los efectivos: si viene ADMIN, LOGISTICA va
+     * incluida y se quita para reconstruir los marcados); uno de la 1.3.1 solo trae {@code rol}, que se traduce
      * ({@link RolesEfectivos#desdeAntiguo}), así que nadie tiene que volver a entrar al desplegar. Sin ninguno de los
      * dos, null. Un nombre desconocido lanza, y el llamante responde 401.
      */

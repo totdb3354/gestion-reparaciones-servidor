@@ -24,7 +24,7 @@ public class TecnicoDAO {
         this.jdbc = jdbc;
     }
 
-    /** Técnicos para filtros e historial (1.3.0): los que tienen el rol TECNICO y, para no perder su historial, las
+    /** Técnicos para filtros e historial (1.4.0): los que tienen el rol TECNICO y, para no perder su historial, las
      *  fichas desactivadas (también de quien ya no tiene TECNICO). */
     public List<Tecnico> getAll() {
         return jdbc.query("""
@@ -36,7 +36,7 @@ public class TecnicoDAO {
                 """, MAPPER);
     }
 
-    /** Técnicos a los que se puede asignar trabajo (1.3.0): ficha activa y el rol TECNICO. */
+    /** Técnicos a los que se puede asignar trabajo (1.4.0): ficha activa y el rol TECNICO. */
     public List<Tecnico> getAllActivos() {
         return jdbc.query("""
                 SELECT t.ID_TEC, t.NOMBRE, t.ACTIVO, t.ES_ESTADISTICA, t.ES_GLASS FROM Tecnico t

@@ -47,7 +47,7 @@ class PropiedadAsignacionTest {
         assertEquals(3, PropiedadAsignacion.tecnicoEfectivo(SUPER, null));
     }
 
-    /** 1.3.0: corregir una reparación ya hecha es de LOGISTICA; el ADMIN la incluye, así que también puede. */
+    /** 1.4.0: corregir una reparación ya hecha es de LOGISTICA; el ADMIN la incluye, así que también puede. */
     @Test void exigirLogisticaDejaPasarAlSupertecnicoYAlAdmin() {
         assertDoesNotThrow(() -> PropiedadAsignacion.exigirLogistica(SUPER));
         assertDoesNotThrow(() -> PropiedadAsignacion.exigirLogistica(ADMIN));

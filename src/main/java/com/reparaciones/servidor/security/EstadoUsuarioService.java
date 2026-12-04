@@ -14,7 +14,7 @@ import java.util.function.Supplier;
 
 /**
  * ¿El usuario del token sigue existiendo y puede operar? Misma condición que aplica el inicio de sesión
- * (UserDetailsServiceImpl): {@code Usuario.ACTIVO = 1} (desde la 1.3.0, de la persona; antes era el de su ficha de
+ * (UserDetailsServiceImpl): {@code Usuario.ACTIVO = 1} (desde la 1.4.0, de la persona; antes era el de su ficha de
  * técnico). Con esto, desactivar o borrar a alguien surte efecto sin esperar a que caduque su token (spec sp7b §5.1).
  * También da la versión de sus roles ({@code Usuario.VERSION_ROLES}): si no coincide con la del token, le han cambiado
  * los roles y el filtro le pide volver a entrar (spec 2026-12-03 §5.4).

@@ -8,7 +8,7 @@ import java.util.Set;
 /**
  * Reglas de los roles que se suman (spec 2026-12-03 §3.2 y §4). Es el único sitio que sabe que ADMIN incluye LOGISTICA
  * (y nunca TECNICO) y cómo se traduce el rol único de antes: la columna {@code Usuario.ROL} y el claim «rol» de los
- * tokens de la 1.2.1, que se siguen escribiendo para poder volver atrás. Puro.
+ * tokens de la 1.3.1, que se siguen escribiendo para poder volver atrás. Puro.
  */
 public final class RolesEfectivos {
 
@@ -21,7 +21,7 @@ public final class RolesEfectivos {
         return Collections.unmodifiableSet(r);
     }
 
-    /** Roles marcados equivalentes al rol único de la 1.2.1. */
+    /** Roles marcados equivalentes al rol único de la 1.3.1. */
     public static Set<Rol> desdeAntiguo(String rol) {
         if (rol == null) throw new IllegalArgumentException("Rol antiguo nulo");
         return switch (rol) {
@@ -33,8 +33,8 @@ public final class RolesEfectivos {
     }
 
     /**
-     * Valor de la columna {@code Usuario.ROL} (y del claim «rol») para poder volver a la 1.2.1. Solo LOGISTICA va como
-     * SUPERTECNICO: en la 1.2.1, sin ficha de técnico, no recibe trabajo ni ve «Pendientes».
+     * Valor de la columna {@code Usuario.ROL} (y del claim «rol») para poder volver a la 1.3.1. Solo LOGISTICA va como
+     * SUPERTECNICO: en la 1.3.1, sin ficha de técnico, no recibe trabajo ni ve «Pendientes».
      */
     public static String haciaAntiguo(Set<Rol> marcados) {
         if (marcados.isEmpty()) throw new IllegalArgumentException("Sin roles");

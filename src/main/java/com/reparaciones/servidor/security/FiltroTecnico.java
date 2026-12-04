@@ -7,7 +7,7 @@ import org.springframework.web.server.ResponseStatusException;
  * Regla única del parámetro {@code ?tecnico=} de las listas del taller (spec web-taller 2026-09-16 §5.1):
  * un TECNICO solo consulta lo suyo (sin parámetro o con su propio id); pedir otro técnico es 403.
  * Quien tiene LOGISTICA (también el ADMIN, que la incluye; antes SUPERTECNICO y ADMIN) mantiene el filtro libre
- * (sin parámetro = todo). Sin LOGISTICA se trata como TECNICO, por prudencia (1.3.0, roles que se suman).
+ * (sin parámetro = todo). Sin LOGISTICA se trata como TECNICO, por prudencia (1.4.0, roles que se suman).
  */
 public final class FiltroTecnico {
 

@@ -577,7 +577,7 @@ class OpenApiContractTest {
         assertCodigos(paths, "/api/usuarios/tecnicos/{idTec}", "delete", "204", "404", "409");
         assertCodigos(paths, "/api/usuarios/tecnicos/{idTec}/activar", "patch", "204", "404");
         assertCodigos(paths, "/api/usuarios/tecnicos/{idTec}/desactivar", "patch", "204", "404");
-        // 1.3.0: Gestión › Usuarios con roles que se suman.
+        // 1.4.0: Gestión › Usuarios con roles que se suman.
         assertCodigos(paths, "/api/usuarios", "post", "201", "409", "422");
         assertCodigos(paths, "/api/usuarios/{idUsu}/roles", "put", "204", "404", "409", "422");
         assertCodigos(paths, "/api/usuarios/{idUsu}/activar", "patch", "204", "404", "409");

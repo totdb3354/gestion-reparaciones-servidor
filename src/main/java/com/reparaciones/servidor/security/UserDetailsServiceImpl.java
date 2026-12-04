@@ -17,7 +17,7 @@ public class UserDetailsServiceImpl implements UserDetailsService {
         this.jdbc = jdbc;
     }
 
-    /** Desde la 1.3.0 (spec 2026-12-03 §5.3): puede entrar quien tiene {@code Usuario.ACTIVO = 1} (antes, su ficha de
+    /** Desde la 1.4.0 (spec 2026-12-03 §5.3): puede entrar quien tiene {@code Usuario.ACTIVO = 1} (antes, su ficha de
      *  técnico activa) y sus roles son los marcados en {@code Usuario_Rol}. Sin ningún rol no entra. */
     @Override
     public UserDetails loadUserByUsername(String username) throws UsernameNotFoundException {

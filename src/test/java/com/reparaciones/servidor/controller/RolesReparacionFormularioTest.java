@@ -118,7 +118,7 @@ class RolesReparacionFormularioTest {
         verifyNoInteractions(dao);
     }
 
-    /** 1.3.0: editar una reparación ya hecha es de LOGISTICA y el ADMIN la incluye: ya no es 403. */
+    /** 1.4.0: editar una reparación ya hecha es de LOGISTICA y el ADMIN la incluye: ya no es 403. */
     @Test void editarSiendoAdminYaNoEs403() throws Exception {
         assertNotEquals(403, editarComo(admin()));
     }

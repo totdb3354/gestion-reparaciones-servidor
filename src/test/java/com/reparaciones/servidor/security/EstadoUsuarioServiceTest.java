@@ -123,7 +123,7 @@ class EstadoUsuarioServiceTest {
         verify(jdbc, times(2)).queryForList(anyString(), eq(8));
     }
 
-    /** 1.3.0: la versión de los roles sale de la misma consulta y la misma caché (spec 2026-12-03 §5.4). */
+    /** 1.4.0: la versión de los roles sale de la misma consulta y la misma caché (spec 2026-12-03 §5.4). */
     @Test void laVersionDeLosRolesSaleDeLaMismaConsulta() {
         responde(8, true, false, 3);
         assertTrue(servicio.estaOperativo(8));

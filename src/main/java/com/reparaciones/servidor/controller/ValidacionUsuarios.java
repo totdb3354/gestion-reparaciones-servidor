@@ -34,8 +34,8 @@ public final class ValidacionUsuarios {
         if (rol != null && !esRolDeAltaAntigua(rol)) throw regla(MSG_ROL);
     }
 
-    /** Alta de la pantalla de Técnicos (hasta la 1.3.0): los dos roles del combo, técnico o supertécnico (nombres de la
-     *  1.2.1); ADMIN no se crea desde ahí. */
+    /** Alta de la pantalla de Técnicos (hasta la 1.4.0): los dos roles del combo, técnico o supertécnico (nombres de la
+     *  1.3.1); ADMIN no se crea desde ahí. */
     static boolean esRolDeAltaAntigua(String rol) {
         try {
             return !com.reparaciones.servidor.security.RolesEfectivos.desdeAntiguo(rol)
@@ -45,7 +45,7 @@ public final class ValidacionUsuarios {
         }
     }
 
-    /** Alta de Gestión › Usuarios (1.3.0): campos → 50 → 100. Los nombres llegan ya recortados. */
+    /** Alta de Gestión › Usuarios (1.4.0): campos → 50 → 100. Los nombres llegan ya recortados. */
     public static void validarNombres(String nombre, String nombreUsuario) {
         if (vacio(nombre) || vacio(nombreUsuario)) throw regla(MSG_CAMPOS);
         if (nombreUsuario.length() > 50) throw regla(MSG_USUARIO_LARGO);

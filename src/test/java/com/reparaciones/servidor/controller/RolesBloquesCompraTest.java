@@ -76,7 +76,7 @@ class RolesBloquesCompraTest {
                 .contentType(MediaType.APPLICATION_JSON).content(op.cuerpo()));
     }
 
-    @Test void tecnicoRecibe403EnTodas() throws Exception { // 1.3.0: el ADMIN incluye LOGISTICA y ya no recibe 403 aquí (lo cubre EquivalenciaAutorizacionTest).
+    @Test void tecnicoRecibe403EnTodas() throws Exception { // 1.4.0: el ADMIN incluye LOGISTICA y ya no recibe 403 aquí (lo cubre EquivalenciaAutorizacionTest).
         for (Op op : ESCRITURAS) {
             llamar(op, tecnico()).andExpect(status().isForbidden());
         }
