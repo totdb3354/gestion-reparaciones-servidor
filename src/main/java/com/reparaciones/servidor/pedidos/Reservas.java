@@ -53,7 +53,8 @@ public class Reservas {
     public static final String NO_DISPONIBLE = "NO_DISPONIBLE";
     /** 1.1.0: el grado que vale es F, FD o RMA ({@link EstadoMovil#NO_VENDIBLES}) y el movil esta en stock o, con al-bot, «de pedido»
      *  por el propio descuento del bot: ya no se vende. Para el bot es una salida de reserva: si lo desconto, lo devuelve a su caja,
-     *  salvo que la regla de devoluciones lo deje «sin destino» (NSYS ya le da grado F, FD o RMA, o se reparo despues del descuento). */
+     *  salvo que la regla de devoluciones lo deje «sin destino» (NSYS ya le da grado F, FD o RMA, o se reparo despues del descuento).
+     *  04/12: tambien un ID que no va con su pedido (ID solo con ID): la regla de devoluciones lo devuelve a su caja. */
     public static final String NO_VENDIBLE = "NO_VENDIBLE";
     /** Sin al-bot, el reservado aparece «de pedido» en «Pedidos realizados»: se vendio por otro lado (Simulador) o lo desconto el bot
      *  cuando al-bot estaba encendido (y se apago despues). No se reserva otra vez ni se devuelve solo: una persona lo comprueba. */
@@ -128,10 +129,17 @@ public class Reservas {
             // De cada IMEI, el lote mas reciente (porImeis los da primero).
             for (MovilNsys m : nsysDao.porImeis(imeis)) moviles.putIfAbsent(NsysDAO.claveCruce(m.imeiSn()), m);
             vale = taller.valedorDeTodos();
+            // 04/12: lo que pide cada fila con reserva, para soltar un ID que no toca (o el móvil de un pedido de ID que ya no lo es).
+            Set<String> skusReservadas = new LinkedHashSet<>();
+            for (FilaPedido f : conReserva) if (f.sku() != null) skusReservadas.add(f.sku());
+            AceptaSku aceptaReservadas = new AceptaSku(skusReservadas.isEmpty() ? List.of()
+                    : nsysDao.productosPorSkuDeCanal(AceptaSku.conVariantes(skusReservadas)));
             for (FilaPedido f : conReserva) {
                 String clave = NsysDAO.claveCruce(f.imeiReservado());
+                Aceptacion ac = f.canal() == null ? null : aceptaReservadas.para(f.canal(), f.sku());
                 String motivo = !simuladorActivo && delSimulador(f) ? SIMULADOR_APAGADO
-                        : motivoParaSoltar(f, moviles.get(clave), vale, puestos.containsKey(clave), dao.reservadosAlBot(), dao.simuladorAlBot());
+                        : motivoParaSoltar(f, moviles.get(clave), vale, puestos.containsKey(clave), dao.reservadosAlBot(),
+                        dao.simuladorAlBot(), ac == null ? null : ac.pideId());
                 if (motivo == null) {
                     retenidos.add(clave);
                     continue;
@@ -205,6 +213,14 @@ public class Reservas {
      *  se borro de la hoja (asi se cancela alli): se suelta como {@link #CANCELADA}, para que el bot la devuelva a su caja. */
     static String motivoParaSoltar(FilaPedido f, MovilNsys movil, Function<MovilNsys, LoQueVale.Valor> vale, boolean puesto,
                                    boolean alBot, boolean simuladorAlBot) {
+        return motivoParaSoltar(f, movil, vale, puesto, alBot, simuladorAlBot, null);
+    }
+
+    /** Como la de 6 argumentos; {@code pideId} (04/12): si el pedido pide grado ID, o null si no se sabe (SKU que el maestro no
+     *  conoce): entonces no se suelta por el ID. ID solo con ID: se suelta como {@link #NO_VENDIBLE} un ID reservado para un pedido
+     *  que no es de ID y el móvil de un pedido de ID que ya no es ID. */
+    static String motivoParaSoltar(FilaPedido f, MovilNsys movil, Function<MovilNsys, LoQueVale.Valor> vale, boolean puesto,
+                                   boolean alBot, boolean simuladorAlBot, Boolean pideId) {
         if (f.cerradaEn() != null && f.envioFecha() != null) return ENVIADA_SIN_IMEI;
         // Como la regla de la 0.9.47: «Cancelar móvil» antes que «ya no está»; con etiqueta impresa, el movil pudo salir.
         if (Marca.CANCELADO.name().equals(f.marca())) return f.impresaEn() != null ? CON_ETIQUETA : CANCELADA;
@@ -218,6 +234,8 @@ public class Reservas {
         // 1.1.0: F, FD o RMA no se venden; tambien «de pedido» (con al-bot, el descuento del bot no cambia el grado).
         boolean vivo = movil.estado() == EstadoMovil.STOCK || movil.estado() == EstadoMovil.DE_PEDIDO;
         if (vivo && grado != null && EstadoMovil.NO_VENDIBLES.contains(grado.strip().toUpperCase(java.util.Locale.ROOT))) return NO_VENDIBLE;
+        // 04/12: ID solo con ID.
+        if (vivo && pideId != null && GradoId.es(grado) != pideId) return NO_VENDIBLE;
         if (estado != EstadoMovil.STOCK && estado != EstadoMovil.DE_PEDIDO) return NO_DISPONIBLE;
         if (puesto) return PUESTO_EN_OTRA;
         return null;

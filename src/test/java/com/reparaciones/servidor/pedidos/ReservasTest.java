@@ -310,6 +310,48 @@ class ReservasTest {
         verify(dao).soltarReserva(eq(1), anyString(), eq(Reservas.NO_VENDIBLE), eq(AHORA));
     }
 
+    private static MovilNsys conGrado(String imei, String grado, EstadoMovil estado, String location) {
+        return new MovilNsys(imei, "BT-1", "Apple iPhone 13 128GB", grado, "Available", location, "Proveedor", null, null,
+                SKU, "13", "13", "128GB", "Azul", grado, false, null, null, estado, null, null);
+    }
+
+    @Test void unReservadoQuePasaAIdEnUnPedidoQueNoEsDeIdSeSueltaComoNoVendible() {
+        filas(reservada(1, IMEI_1));
+        reservados(conGrado(IMEI_1, "ID", EstadoMovil.STOCK, LISTOS));
+        stock();
+        reservas.pasada(AHORA);
+        verify(dao).soltarReserva(eq(1), anyString(), eq(Reservas.NO_VENDIBLE), eq(AHORA));
+    }
+
+    @Test void conAlBotUnReservadoEnPedidosRealizadosQuePasaAIdTambienSeSuelta() {
+        when(dao.reservadosAlBot()).thenReturn(true);
+        filas(reservada(1, IMEI_1));
+        reservados(conGrado(IMEI_1, "ID", EstadoMovil.DE_PEDIDO, "Pedidos realizados"));
+        stock();
+        reservas.pasada(AHORA);
+        verify(dao).soltarReserva(eq(1), anyString(), eq(Reservas.NO_VENDIBLE), eq(AHORA));
+    }
+
+    @Test void enUnPedidoDeIdElIdSigueYSiDejaDeSerIdSeSuelta() {
+        when(nsys.productosPorSkuDeCanal(any())).thenReturn(List.of(new ProductoMaestro("clave-azul-id", "13", "13", "128GB", "Azul",
+                "ID", SKU, null, "i13128Azul", false)));
+        filas(reservada(1, IMEI_1), reservada(2, IMEI_2));
+        reservados(conGrado(IMEI_1, "ID", EstadoMovil.STOCK, LISTOS), conGrado(IMEI_2, "A", EstadoMovil.STOCK, LISTOS));
+        stock();
+        reservas.pasada(AHORA);
+        verify(dao, never()).soltarReserva(eq(1), any(), any(), any());
+        verify(dao).soltarReserva(eq(2), anyString(), eq(Reservas.NO_VENDIBLE), eq(AHORA));
+    }
+
+    @Test void conUnSkuQueElMaestroNoConoceNoSeSueltaPorElId() {
+        when(nsys.productosPorSkuDeCanal(any())).thenReturn(List.of());
+        filas(reservada(1, IMEI_1));
+        reservados(conGrado(IMEI_1, "ID", EstadoMovil.STOCK, LISTOS));
+        stock();
+        reservas.pasada(AHORA);
+        verify(dao, never()).soltarReserva(eq(1), any(), any(), any());
+    }
+
     @Test void conAlBotUnReservadoEnPedidosRealizadosConGradoFSeSueltaComoNoVendible() {
         when(dao.reservadosAlBot()).thenReturn(true);
         filas(reservada(1, IMEI_1), reservada(2, IMEI_2));
