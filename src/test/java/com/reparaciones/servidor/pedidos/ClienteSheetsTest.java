@@ -107,6 +107,17 @@ class ClienteSheetsTest {
         assertTrue(rangos().get(2).endsWith("!A2:D3"));
     }
 
+    @Test void laCabeceraSeComparaConLosEspaciosYSaltosDeLineaJuntados() throws Exception {
+        doReturn(respuesta("{\"values\":[[\"Fecha\",\"Plataforma\",\"SKU\",\"IMEI\",\"Pedido \\n  Amazon\"]]}"),
+                respuesta(filasDe("P", 2)), respuesta("{\"values\":[[1,\"AMZ\",\"c\",\"x\",\"405-1\"]]}"))
+                .when(http).sendAsync(any(HttpRequest.class), any());
+
+        TablaHoja t = sheets.leerTodo("h", "P", FORMATO);
+
+        assertEquals("405-1", TablaHoja.texto(t.celda(t.filas().get(0), "Pedido Amazon")));
+        assertTrue(rangos().get(2).endsWith("!A2:E2"), "la opcional encontrada amplía el rango");
+    }
+
     @Test void unaColumnaObligatoriaQueFaltaRechazaLaHojaSinLeerNadaMas() {
         doReturn(respuesta("{\"values\":[[\"Fecha\",\"SKU\"]]}")).when(http).sendAsync(any(HttpRequest.class), any());
         FormatoHojaException e = assertThrows(FormatoHojaException.class, () -> sheets.leerTodo("h", "PEDIDOS 2026", FORMATO));
