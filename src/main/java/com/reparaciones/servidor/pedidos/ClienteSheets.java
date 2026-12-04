@@ -103,7 +103,7 @@ public class ClienteSheets {
                 String nombre = TablaHoja.texto(c.get(i));
                 // Con los espacios en blanco juntados: una cabecera con salto de línea («Rectifica a factura\n(si procede)») se
                 // encuentra por su nombre en una línea.
-                if (nombre != null) columnas.putIfAbsent(nombre.replaceAll("\\s+", " "), i);
+                if (nombre != null) columnas.putIfAbsent(nombre.replaceAll("[\\s\\u00A0]+", " "), i);
             }
         }
         for (String o : formato.obligatorias())

@@ -19,8 +19,8 @@ import java.util.Set;
  *  La columna L solo manda de tres formas: un IMEI (15 cifras) cierra la linea, una palabra de cancelacion
  *  ({@link #esCancelacion}) la marca CANCELADO y cualquier otro texto se trata exactamente como la L vacia: la linea sigue
  *  pendiente (y con su reserva) y no se marca; si traia una marca vieja de texto del Simulador, se le quita.
- *  Desde la 1.3.0, una linea con una cancelacion en la columna M («Rectifica a factura (si procede)») cuenta como si no estuviera,
- *  sea lo que sea su L; su pedido sigue presente.
+ *  Desde la 1.3.0, una linea cuya columna M («Rectifica a factura (si procede)») empieza por «cancel» (cancelado, cancelada...;
+ *  «no» o «anul...» no cuentan ahi) cuenta como si no estuviera, sea lo que sea su L; su pedido sigue presente.
  *  Una linea sin fecha cuenta como de hoy: entra como reciente, con FECHA = hoy y FECHA_COMPRA = null.
  *  Solo se tocan las marcas del Simulador (nota que empieza por {@link #PREFIJO_NOTA}); una marca puesta a mano no se toca.
  *  Sin cliente (nulo o en blanco) el plan va vacio. Solo se leen las ultimas filas del Sheet: un pedido con una linea en la
@@ -40,9 +40,9 @@ public final class SincroSimulador {
             this(fila, orderId, fecha, cliente, sku, imeiOTexto, null);
         }
 
-        /** La M dice cancelado ({@link #esCancelacion}): la linea cuenta como si ya no estuviera en el Sheet (1.3.0). */
+        /** La M empieza por «cancel» ({@link #esCancelacionEnM}): la linea cuenta como si ya no estuviera en el Sheet (1.3.0). */
         public boolean anuladaEnM() {
-            return esCancelacion(m);
+            return esCancelacionEnM(m);
         }
     }
     /** imei null = la linea ya no esta o cambio. */
@@ -71,9 +71,18 @@ public final class SincroSimulador {
      *  «anul» (anulado, anular...), o su primera palabra es exactamente «no» («no», «no se envia»; no «nota» ni «nd»). */
     public static boolean esCancelacion(String texto) {
         if (texto == null) return false;
-        String t = Normalizer.normalize(texto.strip(), Normalizer.Form.NFD).replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT);
+        String t = normalizar(texto);
         if (t.startsWith("cancel") || t.startsWith("anul")) return true;
         return t.equals("no") || (t.startsWith("no") && Character.isWhitespace(t.charAt(2)));
+    }
+
+    /** Columna M: solo cuenta un texto que empieza por «cancel», sin distinguir mayusculas ni tildes («no» o «anul...» no cuentan). */
+    public static boolean esCancelacionEnM(String texto) {
+        return texto != null && normalizar(texto).startsWith("cancel");
+    }
+
+    private static String normalizar(String texto) {
+        return Normalizer.normalize(texto.strip(), Normalizer.Form.NFD).replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT);
     }
 
     /** La L no dice nada que el ERP deba aplicar: vacia o cualquier texto que no sea IMEI ni cancelacion. */

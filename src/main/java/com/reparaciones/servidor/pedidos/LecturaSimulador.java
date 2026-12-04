@@ -48,6 +48,8 @@ public class LecturaSimulador {
     /** Ids que la pasada buena anterior queria cerrar sin IMEI o quitarles el IMEI (solo en memoria: tras reiniciar, la primera
      *  pasada no aplica ninguno). Solo la usa la vuelta de lectura, que no corre dos veces a la vez. */
     private Set<Integer> desaparecidasAntes = Set.of();
+    /** Si la ultima lectura buena traia la columna M (null: aun no hubo ninguna); solo para registrar los cambios. */
+    private Boolean columnaMVista;
 
     public LecturaSimulador(ClienteSheets sheets, FilasDAO dao,
                             @Value("${pedidos.simulador.activo:false}") boolean activo,
@@ -75,6 +77,11 @@ public class LecturaSimulador {
         LocalDate fechaMasAntigua = LocalDate.MIN;
         try {
             TablaHoja t = sheets.leerUltimas(hoja, pestana, FORMATO, filas);
+            boolean conM = t.columnas().containsKey(COLUMNA_M);
+            if (columnaMVista == null || columnaMVista != conM) {
+                columnaMVista = conM;
+                log.info("Pedidos: columna «{}» del Simulador {}", COLUMNA_M, conM ? "encontrada" : "no encontrada: solo se lee la L");
+            }
             for (TablaHoja.Fila f : t.filas()) lineas.add(linea(t, f));
             // La fila 2 es la primera de datos: si se leyo, se leyo la hoja entera y no hay ventana. Sin ninguna fila no se sabe
             // que hay en la hoja: sin fecha, no se da por desaparecido ningun pedido.

@@ -291,8 +291,7 @@ class SincroSimuladorTest {
     @Test void deDosLineasDelMismoSkuCanceladaUnaEnLaMSeCierraUnaSolaFila() {
         var p = SincroSimulador.de(List.of(anulada(10, "6388", "i13256BlancoA100", ""), linea(11, "6388", "i13256BlancoA100", "")),
                 List.of(viva(1, "6388", "i13256BlancoA100", 1), viva(2, "6388", "i13256BlancoA100", 2)), "Cli", HOY, 14);
-        assertEquals(1, p.cerrar().size());
-        assertNull(p.cerrar().get(0).imei());
+        assertEquals(List.of(new SincroSimulador.Cierre(2, null)), p.cerrar());
     }
 
     @Test void laMConOkUOtroTextoNoCambiaNada() {
@@ -308,6 +307,7 @@ class SincroSimuladorTest {
     }
 
     @Test void laMQueVuelveAVaciaTrasAplicarseEntraComoFilaNueva() {
+        // Test de caracterización: también pasa sin la 1.3.0.
         // La fila 2 ya se cerró sin IMEI por la M; ahora la M está vacía otra vez: las cerradas sin IMEI no se emparejan.
         var p = SincroSimulador.de(List.of(linea(10, "6582", "i15256AzulA", "")),
                 List.of(cerrada(2, "6582", "i15256AzulA", 1, null)), "Cli", HOY, 14);
@@ -316,11 +316,31 @@ class SincroSimuladorTest {
         assertTrue(p.cerrar().isEmpty());
     }
 
-    @Test void anuladaEnMUsaLaMismaReglaQueLaL() {
-        assertTrue(new SincroSimulador.Linea(1, "1", HOY, "Cli", "i15", "", "Cancelado").anuladaEnM());
-        assertTrue(new SincroSimulador.Linea(1, "1", HOY, "Cli", "i15", "", "no confirmado").anuladaEnM());
-        assertFalse(new SincroSimulador.Linea(1, "1", HOY, "Cli", "i15", "", "OK").anuladaEnM());
-        assertFalse(new SincroSimulador.Linea(1, "1", HOY, "Cli", "i15", "", null).anuladaEnM());
+    @Test void enLaMSoloCuentaLoQueEmpiezaPorCancel() {
+        for (String m : new String[]{"Cancelado", "CANCELADA", " cancelar "})
+            assertTrue(new SincroSimulador.Linea(1, "1", HOY, "Cli", "i15", "", m).anuladaEnM(), m);
+        for (String m : new String[]{"no confirmado", "NO", "No procede", "anulado", "OK", "", null})
+            assertFalse(new SincroSimulador.Linea(1, "1", HOY, "Cli", "i15", "", m).anuladaEnM(), String.valueOf(m));
         assertFalse(linea(1, "1", "i15", "").anuladaEnM());
+    }
+
+    @Test void unaLineaCanceladaEnLaMEnLaPrimeraFilaLeidaDejaSuPedidoCortado() {
+        var p = SincroSimulador.de(List.of(anulada(9, "6582", "i15256AzulA", ""), linea(10, "6582", "i14128NegroA", "")),
+                List.of(viva(1, "6582", "i15256AzulA", 1), viva(2, "6582", "i14128NegroA", 2)), "Cli", HOY, 14, 9, HOY);
+        assertTrue(p.cerrar().isEmpty());
+        assertTrue(p.quitarImei().isEmpty());
+        assertTrue(p.insertar().isEmpty());
+        assertTrue(p.notas().isEmpty());
+        assertTrue(p.corregir().isEmpty());
+    }
+
+    @Test void unaLineaDeOtroClienteCanceladaEnLaMNoHaceNada() {
+        var p = SincroSimulador.de(List.of(new SincroSimulador.Linea(10, "6600", HOY, "Otro", "i15256AzulA", "", "cancelado")),
+                List.of(), "Cli", HOY, 14);
+        assertTrue(p.cerrar().isEmpty());
+        assertTrue(p.quitarImei().isEmpty());
+        assertTrue(p.insertar().isEmpty());
+        assertTrue(p.notas().isEmpty());
+        assertTrue(p.corregir().isEmpty());
     }
 }

@@ -108,7 +108,7 @@ class ClienteSheetsTest {
     }
 
     @Test void laCabeceraSeComparaConLosEspaciosYSaltosDeLineaJuntados() throws Exception {
-        doReturn(respuesta("{\"values\":[[\"Fecha\",\"Plataforma\",\"SKU\",\"IMEI\",\"Pedido \\n  Amazon\"]]}"),
+        doReturn(respuesta("{\"values\":[[\"Fecha\",\"Plataforma\",\"SKU\",\"IMEI\",\"Pedido \\n  Amazon\"]]}"),
                 respuesta(filasDe("P", 2)), respuesta("{\"values\":[[1,\"AMZ\",\"c\",\"x\",\"405-1\"]]}"))
                 .when(http).sendAsync(any(HttpRequest.class), any());
 
