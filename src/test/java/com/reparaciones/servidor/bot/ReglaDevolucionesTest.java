@@ -161,6 +161,15 @@ class ReglaDevolucionesTest {
         assertEquals(Tipo.DEVOLVER, evaluar(new Datos(b.imei(), b.pasos(), b.salida(), b.puestos(), b.estadoEspejo(), b.cajaEspejo(), null, b.entradaPedidos(), b.trabajos(), b.filas(), b.vueltas())).tipo());
     }
 
+    @Test void unIdSoltadoComoNoVendibleVuelveASuCajaDeAntes() {
+        Datos b = base();
+        Salida soltada = new Salida(30001, SALIO, "el ERP", ReglaDevoluciones.SALIDA_RESERVA);
+        Veredicto v = evaluar(new Datos(b.imei(), b.pasos(), soltada, b.puestos(), b.estadoEspejo(), b.cajaEspejo(), "ID",
+                b.entradaPedidos(), b.trabajos(), b.filas(), b.vueltas()));
+        assertEquals(Tipo.DEVOLVER, v.tipo());
+        assertEquals("CAJA LISTOS", v.destino());
+    }
+
     /** Ventas anteriores enviadas (envio = cierre, etiqueta impresa, IMEI puesto la vispera). */
     private static Veredicto conFilasCerradas(List<LocalDateTime> cierres, List<LocalDateTime> vueltas) {
         List<FilaConImei> filas = cierres.stream()

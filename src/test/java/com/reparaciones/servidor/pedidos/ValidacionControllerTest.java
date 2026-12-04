@@ -47,7 +47,7 @@ class ValidacionControllerTest {
     }
 
     @Test void validarCadaMotivoDeSkuLlamaAlDaoConElImeiVistoElMotivoElUsuarioYLaHora() {
-        for (String motivo : new String[]{"MODELO", "COLOR", "GRADO_NO_VENDIBLE", "SKU_DESCONOCIDO"}) {
+        for (String motivo : new String[]{"MODELO", "COLOR", "GRADO_NO_VENDIBLE", "GRADO_ID", "SKU_DESCONOCIDO"}) {
             filaExiste();
             when(vista.fila(5)).thenReturn(Optional.of(vistaDe(IMEI, "MAL", motivo, null)));
             when(dao.ponerValidacion(5, true, IMEI, motivo, null, 7, AHORA)).thenReturn(FilasDAO.Resultado.PUESTO);

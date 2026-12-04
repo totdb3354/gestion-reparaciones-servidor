@@ -15,7 +15,7 @@ public record AvisoImei(String nivel, String motivo, String skuMovil, String caj
     public static final String MAL = "MAL";
     /** Los motivos de SKU, los unicos que una persona puede dar por buenos; NO_EN_NSYS y EN_OTRA_FILA se arreglan cambiando el IMEI. */
     public static final java.util.Set<String> MOTIVOS_SKU = java.util.Set.of("MODELO", "CAPACIDAD", "COLOR", "GRADO", "COLOR_O_GRADO",
-            "GRADO_NO_VENDIBLE", "SKU_DESCONOCIDO");
+            "GRADO_NO_VENDIBLE", "GRADO_ID", "SKU_DESCONOCIDO");
 
     public AvisoImei(String nivel, String motivo, String skuMovil, String caja) {
         this(nivel, motivo, skuMovil, caja, null);

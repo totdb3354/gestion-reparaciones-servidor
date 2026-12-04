@@ -9,8 +9,10 @@ import org.mockito.InOrder;
 import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -37,6 +39,11 @@ class LecturaSimuladorTest {
 
     private static TablaHoja hoja(TablaHoja.Fila... filas) {
         return new TablaHoja(Map.of("Order id", 0, "Fecha", 1, "Cliente", 2, "SKU", 3, "IMEI", 4), List.of(filas));
+    }
+
+    private static TablaHoja hojaConM(TablaHoja.Fila... filas) {
+        return new TablaHoja(Map.of("Order id", 0, "Fecha", 1, "Cliente", 2, "SKU", 3, "IMEI", 4, LecturaSimulador.COLUMNA_M, 5),
+                List.of(filas));
     }
 
     private static FilaPedido viva(int id, String pedido, int pos) {
@@ -293,5 +300,33 @@ class LecturaSimuladorTest {
         assertEquals(LecturaSimulador.AVISO_ALTA, aviso);
         verify(dao, times(2)).insertar(any());
         verify(dao).notaSimulador(eq(21), eq("CANCELADO"), startsWith("Simulador: "), eq(AHORA));
+    }
+
+    @Test void laColumnaMEsOpcional() {
+        assertEquals(List.of("Order id", "Fecha", "Cliente", "SKU", "IMEI"), LecturaSimulador.FORMATO.obligatorias());
+        assertEquals(List.of("Rectifica a factura (si procede)"), LecturaSimulador.FORMATO.opcionales());
+    }
+
+    @Test void unaLineaCanceladaEnLaMSeCierraEnLaSegundaLecturaYSuPedidoSePide() throws Exception {
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hojaConM(
+                fila(2, "6572", "", "Cli", "i13128AzulA", "", "OK"),
+                fila(3, "6582", "", "Cli", "i13128AzulA", "", "cancelado")));
+        when(dao.deSimulador(any())).thenReturn(List.of(viva(4, "6572", 1), viva(5, "6582", 1)));
+        LecturaSimulador l = activa();
+        assertNull(l.pasada(AHORA));
+        verify(dao, never()).cerrarSimulador(anyInt(), isNull(), any());
+        assertNull(l.pasada(AHORA));
+        verify(dao).cerrarSimulador(5, null, AHORA);
+        verify(dao, never()).cerrarSimulador(eq(4), any(), any());
+        verify(dao, atLeastOnce()).deSimulador(argThat(c -> new HashSet<>(c).equals(Set.of("6572", "6582"))));
+    }
+
+    @Test void sinLaColumnaMSeLeeComoAntes() throws Exception {
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(fila(2, "6582", "", "Cli", "i13128AzulA", "")));
+        when(dao.deSimulador(any())).thenReturn(List.of(viva(5, "6582", 1)));
+        LecturaSimulador l = activa();
+        assertNull(l.pasada(AHORA));
+        assertNull(l.pasada(AHORA));
+        verify(dao, never()).cerrarSimulador(anyInt(), any(), any());
     }
 }

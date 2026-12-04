@@ -99,8 +99,8 @@ class RecomendadorTest {
         MovilNsys rma = movil("350000000000003", "RMA", D1);
         MovilNsys id = movil("350000000000004", "ID", D1);
         assertEquals(List.of(), de(AMAZON_A, Canal.AMAZON, List.of(f, fd, rma, id), SIN_TRABAJOS, NADIE));
-        // fuera de Amazon un ID entra (hay que transformarlo), pero F, FD y RMA no
-        assertEquals(List.of("350000000000004"), imeis(de(WEB_A, Canal.DISTRIBUIDORES, List.of(f, fd, rma, id), SIN_TRABAJOS, NADIE)));
+        // desde el 04/12 un ID tampoco entra en un pedido web sin ID (ID solo con ID); F, FD y RMA nunca
+        assertEquals(List.of(), imeis(de(WEB_A, Canal.DISTRIBUIDORES, List.of(f, fd, rma, id), SIN_TRABAJOS, NADIE)));
     }
 
     @Test void losNivelesSegunElEstadoDeLaUnidad() {
@@ -214,5 +214,14 @@ class RecomendadorTest {
         MovilNsys vendido = movil("350000000000055", "A", D1, EstadoMovil.VENDIDO);
         assertEquals(List.of(), Recomendador.de(AMAZON_A, Canal.AMAZON, List.of(vendido), RecomendadorTest::vale, SIN_TRABAJOS, NADIE,
                 NsysDAO.claveCruce("350000000000055")));
+    }
+
+    @Test void unPedidoDeIdSoloProponeIdYUnoSinIdNuncaUnId() {
+        Aceptacion webId = new AceptaSku(List.of(AceptaSkuTest.producto("Azul", "ID", "i13128AzulID", null, null, null)))
+                .para(Canal.DISTRIBUIDORES, "i13128AzulID");
+        List<MovilNsys> stock = List.of(movil("350000000000061", "ID", D1), movil("350000000000062", "A", D1),
+                movil("350000000000063", "n/a", D1));
+        assertEquals(List.of("350000000000061"), imeis(de(webId, Canal.DISTRIBUIDORES, stock, SIN_TRABAJOS, NADIE)));
+        assertFalse(imeis(de(WEB_A, Canal.DISTRIBUIDORES, stock, SIN_TRABAJOS, NADIE)).contains("350000000000061"));
     }
 }
