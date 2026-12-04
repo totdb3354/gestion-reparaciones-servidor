@@ -321,6 +321,17 @@ class RepartoTest {
                 imeis(de(amazonN(3, AMZ_AZUL_A), List.of(idDevolucion, idSinCaja, idRojoDevolucion))));
     }
 
+    // ── 04/12: pedido de ID con un trabajo del taller abierto y con eSIM ──
+    @Test
+    void pedidoDeIdConTrabajoAbiertoYEsim() {
+        MovilNsys id = movil("001", "Azul", "ID", D1);
+        assertEquals(1, Reparto.puestoWeb(fila(1, Canal.DISTRIBUIDORES, "ES", HOY, ac(false, "Azul", "ID")), id, vale(id), true),
+                "ID exacto con trabajo abierto: puesto 1");
+        MovilNsys idEsim = movil("002", true, "Azul", "ID", LISTOS, D1);
+        assertEquals(1, Reparto.puestoWeb(fila(1, Canal.DISTRIBUIDORES, "ES", HOY, ac(true, "Azul", "ID")), idEsim, vale(idEsim), false),
+                "ID eSIM para un pedido eSIM de ID: puesto 1");
+    }
+
     // ── 04/12: a un pedido de ID, solo un ID exacto; si no, en blanco ──
 
     @Test void pedidoDeIdSoloConUnIdExacto() {

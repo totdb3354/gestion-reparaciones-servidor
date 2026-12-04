@@ -47,7 +47,7 @@ public final class Reparto {
 
         /** ID en cualquier caja (también en Devolución o sin caja, donde cuenta como N/A). */
         boolean id() {
-            return letra.equals("ID");
+            return GradoId.es(letra);
         }
     }
 
