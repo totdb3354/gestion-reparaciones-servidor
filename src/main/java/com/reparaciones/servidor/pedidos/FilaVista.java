@@ -17,7 +17,7 @@ import java.time.LocalDateTime;
  *  de Amazon sin asociar, aunque pedido venga: lo necesita el estado). asociadaOrigen: LIBRO (libro de ventas) o HISTORICO (carga del
  *  historico de la hoja); nulo sin asociar. En las webs y el historico los dos son nulos y no significan nada.
  *  validadaEn, validadaPor y motivoValidado: solo si una persona dio por bueno el aviso de SKU de este IMEI y el aviso sigue siendo de SKU
- *  (entonces nivel va OK, motivo nulo y motivoValidado es el motivo que tenia: MODELO, CAPACIDAD, COLOR, GRADO, COLOR_O_GRADO, GRADO_NO_VENDIBLE o SKU_DESCONOCIDO);
+ *  (entonces nivel va OK, motivo nulo y motivoValidado es el motivo que tenia: MODELO, CAPACIDAD, COLOR, GRADO, COLOR_O_GRADO, GRADO_NO_VENDIBLE, GRADO_ID o SKU_DESCONOCIDO);
  *  nulos si no hay validacion o dejo de valer (otro IMEI, o el aviso ya es otro).
  *  fechaSalida: ultimo dia para enviar (Amazon: Latest ship de ShippyPro; webs: el laborable siguiente al primer laborable desde la
  *  entrada; historico: nulo).

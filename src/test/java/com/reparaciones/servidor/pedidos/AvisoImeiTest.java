@@ -131,7 +131,7 @@ class AvisoImeiTest {
     }
 
     @Test void losMotivosDeSkuNuevosSeValidan() {
-        for (String m : List.of("MODELO", "CAPACIDAD", "COLOR", "GRADO", "COLOR_O_GRADO", "GRADO_NO_VENDIBLE", "SKU_DESCONOCIDO"))
+        for (String m : List.of("MODELO", "CAPACIDAD", "COLOR", "GRADO", "COLOR_O_GRADO", "GRADO_NO_VENDIBLE", "GRADO_ID", "SKU_DESCONOCIDO"))
             assertTrue(new AvisoImei("MAL", m, null, null).esDeSku(), m);
         assertFalse(new AvisoImei("AVISO", "B_POR_A", null, null).esDeSku());
     }

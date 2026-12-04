@@ -49,6 +49,9 @@ public final class EstadoUnidad {
         String grado = original.toUpperCase(Locale.ROOT);
         if (EstadoMovil.NO_VENDIBLES.contains(grado) || (canal.esAmazon() && grado.equals("ID")))
             return new Resultado("NO_CUADRA", "GRADO_NO_VENDIBLE", sim, false, false, original);
+        // 04/12: ID solo con ID. A un pedido de ID solo un ID, y un ID solo a un pedido de ID (en Amazon ya es GRADO_NO_VENDIBLE).
+        if (GradoId.es(original) != ac.pideId())
+            return new Resultado("NO_CUADRA", "GRADO_ID", sim, false, false, SkuNa.esNa(v.grade()) ? "n/a" : original);
         boolean ms = grado.startsWith("MS");
         if (cSinReparar(v)) return new Resultado("NECESITA_TALLER", "GRADO", sim, false, ms, "C");
         if (SkuNa.esNa(v.grade())) {
