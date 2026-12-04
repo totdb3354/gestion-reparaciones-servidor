@@ -19,6 +19,8 @@ import java.util.Set;
  *  La columna L solo manda de tres formas: un IMEI (15 cifras) cierra la linea, una palabra de cancelacion
  *  ({@link #esCancelacion}) la marca CANCELADO y cualquier otro texto se trata exactamente como la L vacia: la linea sigue
  *  pendiente (y con su reserva) y no se marca; si traia una marca vieja de texto del Simulador, se le quita.
+ *  Desde la 1.3.0, una linea con una cancelacion en la columna M («Rectifica a factura (si procede)») cuenta como si no estuviera,
+ *  sea lo que sea su L; su pedido sigue presente.
  *  Una linea sin fecha cuenta como de hoy: entra como reciente, con FECHA = hoy y FECHA_COMPRA = null.
  *  Solo se tocan las marcas del Simulador (nota que empieza por {@link #PREFIJO_NOTA}); una marca puesta a mano no se toca.
  *  Sin cliente (nulo o en blanco) el plan va vacio. Solo se leen las ultimas filas del Sheet: un pedido con una linea en la
@@ -31,8 +33,18 @@ public final class SincroSimulador {
 
     private SincroSimulador() {}
 
-    /** Una linea del Registro actividad, ya leida (fila real del Sheet solo para los mensajes). */
-    public record Linea(int fila, String orderId, LocalDate fecha, String cliente, String sku, String imeiOTexto) {}
+    /** Una linea del Registro actividad, ya leida (fila real del Sheet solo para los mensajes). {@code m}: el texto de la columna
+     *  «Rectifica a factura (si procede)» (null si esta vacia o la hoja no la tiene). */
+    public record Linea(int fila, String orderId, LocalDate fecha, String cliente, String sku, String imeiOTexto, String m) {
+        public Linea(int fila, String orderId, LocalDate fecha, String cliente, String sku, String imeiOTexto) {
+            this(fila, orderId, fecha, cliente, sku, imeiOTexto, null);
+        }
+
+        /** La M dice cancelado ({@link #esCancelacion}): la linea cuenta como si ya no estuviera en el Sheet (1.3.0). */
+        public boolean anuladaEnM() {
+            return esCancelacion(m);
+        }
+    }
     /** imei null = la linea ya no esta o cambio. */
     public record Cierre(int idFila, String imei) {}
     /** Marca CANCELADO (la planifica este plan) o EN_REVISION (solo la pone LecturaSimulador por un IMEI repetido); marca y nota
@@ -98,8 +110,11 @@ public final class SincroSimulador {
             if (l.cliente() == null || !l.cliente().strip().equalsIgnoreCase(cli)) continue;
             if (!esMovil(l.sku())) continue;
             if (l.orderId() == null || l.orderId().isBlank()) continue;
-            porPedido.computeIfAbsent(l.orderId().strip(), k -> new LinkedHashMap<>())
-                    .computeIfAbsent(claveSku(l.sku()), k -> new ArrayList<>()).add(l);
+            Map<String, List<Linea>> porSku = porPedido.computeIfAbsent(l.orderId().strip(), k -> new LinkedHashMap<>());
+            // Anulada en la M (1.3.0): como si no estuviera, pero su pedido sigue presente (sus filas se miran en el paso 3,
+            // no en el 4, que no las tocaria fuera de la ventana de fechas).
+            if (l.anuladaEnM()) continue;
+            porSku.computeIfAbsent(claveSku(l.sku()), k -> new ArrayList<>()).add(l);
         }
 
         // Pedidos cortados por la ventana: los de la primera fila leida (de cualquier cliente o SKU, que el pedido es el mismo).
