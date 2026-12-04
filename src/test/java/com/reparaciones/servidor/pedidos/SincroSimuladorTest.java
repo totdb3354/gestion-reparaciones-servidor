@@ -15,6 +15,10 @@ class SincroSimuladorTest {
         return new SincroSimulador.Linea(fila, oid, HOY, "Cli", sku, imei);
     }
 
+    static SincroSimulador.Linea anulada(int fila, String oid, String sku, String imei) {
+        return new SincroSimulador.Linea(fila, oid, HOY, "Cli", sku, imei, "cancelado");
+    }
+
     static FilaPedido viva(int id, String oid, String sku, int pos) {
         return new FilaPedido(id, HOY, "Cli", sku, null, oid, HOY, SincroSimulador.ORIGEN, Canal.SIMULADOR, pos, null, null, null, null);
     }
@@ -249,5 +253,94 @@ class SincroSimuladorTest {
                 List.of(viva(1, "6572", "i15256AzulA", 1), cerrada(2, "6572", "i15256AzulA", 2, "356001112223380")), "Cli", HOY, 14);
         assertEquals(List.of(new SincroSimulador.Correccion(2, "356001112223398")), p.corregir());
         assertEquals(List.of(new SincroSimulador.Cierre(1, "356001112223399")), p.cerrar());
+    }
+
+    @Test void laMCanceladaCierraLaVivaComoSiLaLineaNoEstuviera() {
+        var p = SincroSimulador.de(List.of(linea(10, "6582", "i15256AzulA", ""), anulada(11, "6582", "i14128NegroA", "")),
+                List.of(viva(1, "6582", "i15256AzulA", 1), viva(2, "6582", "i14128NegroA", 2)), "Cli", HOY, 14);
+        assertEquals(List.of(new SincroSimulador.Cierre(2, null)), p.cerrar());
+        assertTrue(p.notas().isEmpty());
+        assertTrue(p.insertar().isEmpty());
+    }
+
+    @Test void laMCanceladaQuitaElImeiDeLaCerradaAunqueLaLLoTenga() {
+        var p = SincroSimulador.de(List.of(anulada(10, "6582", "i15256AzulA", "356001112223331")),
+                List.of(cerrada(1, "6582", "i15256AzulA", 1, "356001112223331")), "Cli", HOY, 14);
+        assertEquals(List.of(1), p.quitarImei());
+        assertTrue(p.corregir().isEmpty());
+        assertTrue(p.insertar().isEmpty());
+    }
+
+    @Test void unPedidoConTodasSusLineasCanceladasEnLaMSigueContandoComoPresente() {
+        // Ventana: primera fila 9 (pedido 6500 cortado) y fecha más antigua HOY. Si 6582 se diera por ausente, sus filas (de HOY,
+        // no posteriores) no se tocarían; como sigue presente, se miran.
+        var p = SincroSimulador.de(
+                List.of(linea(9, "6500", "i13128AzulA", ""), anulada(10, "6582", "i15256AzulA", "356001112223331"),
+                        anulada(11, "6582", "i15256AzulA", "")),
+                List.of(viva(5, "6500", "i13128AzulA", 1), cerrada(1, "6582", "i15256AzulA", 1, "356001112223331"),
+                        viva(2, "6582", "i15256AzulA", 2)),
+                "Cli", HOY, 14, 9, HOY);
+        assertEquals(List.of(new SincroSimulador.Cierre(2, null)), p.cerrar());
+        assertEquals(List.of(1), p.quitarImei());
+    }
+
+    @Test void unPedidoNuevoConTodasSusLineasCanceladasEnLaMNoEntra() {
+        assertTrue(SincroSimulador.de(List.of(anulada(10, "6590", "i15256AzulA", "")), List.of(), "Cli", HOY, 14).insertar().isEmpty());
+    }
+
+    @Test void deDosLineasDelMismoSkuCanceladaUnaEnLaMSeCierraUnaSolaFila() {
+        var p = SincroSimulador.de(List.of(anulada(10, "6388", "i13256BlancoA100", ""), linea(11, "6388", "i13256BlancoA100", "")),
+                List.of(viva(1, "6388", "i13256BlancoA100", 1), viva(2, "6388", "i13256BlancoA100", 2)), "Cli", HOY, 14);
+        assertEquals(List.of(new SincroSimulador.Cierre(2, null)), p.cerrar());
+    }
+
+    @Test void laMConOkUOtroTextoNoCambiaNada() {
+        var p = SincroSimulador.de(
+                List.of(new SincroSimulador.Linea(10, "6582", HOY, "Cli", "i15256AzulA", "356001112223331", "OK"),
+                        new SincroSimulador.Linea(11, "6582", HOY, "Cli", "i14128NegroA", "", "rectificar")),
+                List.of(cerrada(1, "6582", "i15256AzulA", 1, "356001112223331"), viva(2, "6582", "i14128NegroA", 2)), "Cli", HOY, 14);
+        assertTrue(p.cerrar().isEmpty());
+        assertTrue(p.quitarImei().isEmpty());
+        assertTrue(p.corregir().isEmpty());
+        assertTrue(p.insertar().isEmpty());
+        assertTrue(p.notas().isEmpty());
+    }
+
+    @Test void laMQueVuelveAVaciaTrasAplicarseEntraComoFilaNueva() {
+        // Test de caracterización: también pasa sin la 1.3.0.
+        // La fila 2 ya se cerró sin IMEI por la M; ahora la M está vacía otra vez: las cerradas sin IMEI no se emparejan.
+        var p = SincroSimulador.de(List.of(linea(10, "6582", "i15256AzulA", "")),
+                List.of(cerrada(2, "6582", "i15256AzulA", 1, null)), "Cli", HOY, 14);
+        assertEquals(1, p.insertar().size());
+        assertEquals(2, p.insertar().get(0).posicion());
+        assertTrue(p.cerrar().isEmpty());
+    }
+
+    @Test void enLaMSoloCuentaLoQueEmpiezaPorCancel() {
+        for (String m : new String[]{"Cancelado", "CANCELADA", " cancelar "})
+            assertTrue(new SincroSimulador.Linea(1, "1", HOY, "Cli", "i15", "", m).anuladaEnM(), m);
+        for (String m : new String[]{"no confirmado", "NO", "No procede", "anulado", "OK", "", null})
+            assertFalse(new SincroSimulador.Linea(1, "1", HOY, "Cli", "i15", "", m).anuladaEnM(), String.valueOf(m));
+        assertFalse(linea(1, "1", "i15", "").anuladaEnM());
+    }
+
+    @Test void unaLineaCanceladaEnLaMEnLaPrimeraFilaLeidaDejaSuPedidoCortado() {
+        var p = SincroSimulador.de(List.of(anulada(9, "6582", "i15256AzulA", ""), linea(10, "6582", "i14128NegroA", "")),
+                List.of(viva(1, "6582", "i15256AzulA", 1), viva(2, "6582", "i14128NegroA", 2)), "Cli", HOY, 14, 9, HOY);
+        assertTrue(p.cerrar().isEmpty());
+        assertTrue(p.quitarImei().isEmpty());
+        assertTrue(p.insertar().isEmpty());
+        assertTrue(p.notas().isEmpty());
+        assertTrue(p.corregir().isEmpty());
+    }
+
+    @Test void unaLineaDeOtroClienteCanceladaEnLaMNoHaceNada() {
+        var p = SincroSimulador.de(List.of(new SincroSimulador.Linea(10, "6600", HOY, "Otro", "i15256AzulA", "", "cancelado")),
+                List.of(), "Cli", HOY, 14);
+        assertTrue(p.cerrar().isEmpty());
+        assertTrue(p.quitarImei().isEmpty());
+        assertTrue(p.insertar().isEmpty());
+        assertTrue(p.notas().isEmpty());
+        assertTrue(p.corregir().isEmpty());
     }
 }

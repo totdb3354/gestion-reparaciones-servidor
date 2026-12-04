@@ -32,7 +32,10 @@ public class LecturaSimulador {
     static final String AVISO_ALTA = "No se pudo dar de alta un pedido del Simulador";
     static final String NOTA_IMEI_REPETIDO = SincroSimulador.PREFIJO_NOTA + "IMEI repetido";
     static final String AVISO_IMEI_REPETIDO = "IMEI repetido en el Simulador";
-    static final FormatoHoja FORMATO = new FormatoHoja(List.of("Order id", "Fecha", "Cliente", "SKU", "IMEI"), List.of());
+    /** Columna M de «Registro actividad», donde se pone OK al enviar; una cancelacion ahi (el script de B2B escribe «cancelado»
+     *  cuando el cliente quita el movil) cuenta como si la linea no estuviera (1.3.0). Opcional. */
+    static final String COLUMNA_M = "Rectifica a factura (si procede)";
+    static final FormatoHoja FORMATO = new FormatoHoja(List.of("Order id", "Fecha", "Cliente", "SKU", "IMEI"), List.of(COLUMNA_M));
 
     private final ClienteSheets sheets;
     private final FilasDAO dao;
@@ -45,6 +48,8 @@ public class LecturaSimulador {
     /** Ids que la pasada buena anterior queria cerrar sin IMEI o quitarles el IMEI (solo en memoria: tras reiniciar, la primera
      *  pasada no aplica ninguno). Solo la usa la vuelta de lectura, que no corre dos veces a la vez. */
     private Set<Integer> desaparecidasAntes = Set.of();
+    /** Si la ultima lectura buena traia la columna M (null: aun no hubo ninguna); solo para registrar los cambios. */
+    private Boolean columnaMVista;
 
     public LecturaSimulador(ClienteSheets sheets, FilasDAO dao,
                             @Value("${pedidos.simulador.activo:false}") boolean activo,
@@ -72,6 +77,11 @@ public class LecturaSimulador {
         LocalDate fechaMasAntigua = LocalDate.MIN;
         try {
             TablaHoja t = sheets.leerUltimas(hoja, pestana, FORMATO, filas);
+            boolean conM = t.columnas().containsKey(COLUMNA_M);
+            if (columnaMVista == null || columnaMVista != conM) {
+                columnaMVista = conM;
+                log.info("Pedidos: columna «{}» del Simulador {}", COLUMNA_M, conM ? "encontrada" : "no encontrada: solo se lee la L");
+            }
             for (TablaHoja.Fila f : t.filas()) lineas.add(linea(t, f));
             // La fila 2 es la primera de datos: si se leyo, se leyo la hoja entera y no hay ventana. Sin ninguna fila no se sabe
             // que hay en la hoja: sin fecha, no se da por desaparecido ningun pedido.
@@ -105,7 +115,7 @@ public class LecturaSimulador {
         LocalDateTime fecha = TablaHoja.fecha(t.celda(f, "Fecha"));
         return new SincroSimulador.Linea(f.numero(), TablaHoja.texto(t.celda(f, "Order id")),
                 fecha == null ? null : fecha.toLocalDate(), TablaHoja.texto(t.celda(f, "Cliente")),
-                TablaHoja.texto(t.celda(f, "SKU")), imeiTexto);
+                TablaHoja.texto(t.celda(f, "SKU")), imeiTexto, TablaHoja.texto(t.celda(f, COLUMNA_M)));
     }
 
     private String aplicar(List<SincroSimulador.Linea> lineas, int primeraFila, LocalDate fechaMasAntigua, LocalDateTime ahora) {

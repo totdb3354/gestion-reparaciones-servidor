@@ -101,7 +101,9 @@ public class ClienteSheets {
             JsonNode c = cabecera.get(0);
             for (int i = 0; i < c.size(); i++) {
                 String nombre = TablaHoja.texto(c.get(i));
-                if (nombre != null) columnas.putIfAbsent(nombre, i);
+                // Con los espacios en blanco juntados: una cabecera con salto de línea («Rectifica a factura\n(si procede)») se
+                // encuentra por su nombre en una línea.
+                if (nombre != null) columnas.putIfAbsent(nombre.replaceAll("[\\s\\u00A0]+", " "), i);
             }
         }
         for (String o : formato.obligatorias())
