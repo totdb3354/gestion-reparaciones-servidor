@@ -101,6 +101,14 @@ class UsuariosControllerTest {
         verify(dao, never()).alta(any(), any(), any(), any());
     }
 
+    @Test void altaConAdminEs422() {
+        ResponseStatusException ex = rechazo(() -> ctl.alta(
+                new UsuariosController.AltaUsuarioRequest("Uno", "uno", List.of("ADMIN")), admin, null));
+        assertEquals(422, ex.getStatusCode().value());
+        assertEquals(ReglasRoles.MSG_ADMIN_FUERA, ex.getReason());
+        verify(dao, never()).alta(any(), any(), any(), any());
+    }
+
     @Test void altaConUsuarioRepetidoEs409() {
         when(usuarioDao.existeNombreUsuario("uno")).thenReturn(true);
         ResponseEntity<?> r = ctl.alta(new UsuariosController.AltaUsuarioRequest("Uno", "uno", List.of("TECNICO")), admin, null);
@@ -131,20 +139,25 @@ class UsuariosControllerTest {
         verifyNoInteractions(logDao);
     }
 
-    @Test void quitarseAdminAUnoMismoEs409() {
-        existe(1, Set.of(ADMIN), true, null);
-        when(dao.adminsActivosSalvo(1)).thenReturn(2);
-        ResponseStatusException ex = rechazo(() -> ctl.cambiarRoles(1,
-                new UsuariosController.CambiarRolesRequest(List.of("LOGISTICA")), admin));
-        assertEquals(ReglasRoles.MSG_QUITARSE_ADMIN, ex.getReason());
+    @Test void niSeDaNiSeQuitaAdminEs409() {
+        existe(5, Set.of(LOGISTICA), true, null);
+        assertEquals(ReglasRoles.MSG_ADMIN_FUERA, rechazo(() -> ctl.cambiarRoles(5,
+                new UsuariosController.CambiarRolesRequest(List.of("LOGISTICA", "ADMIN")), admin)).getReason());
+        existe(6, Set.of(ADMIN), true, null);
+        assertEquals(ReglasRoles.MSG_ADMIN_FUERA, rechazo(() -> ctl.cambiarRoles(6,
+                new UsuariosController.CambiarRolesRequest(List.of("LOGISTICA")), admin)).getReason());
+        verify(dao, never()).cambiarRoles(anyInt(), any());
     }
 
-    @Test void quitarAdminAlUltimoAdminActivoEs409() {
-        existe(5, Set.of(ADMIN), true, null);
-        when(dao.adminsActivosSalvo(5)).thenReturn(0);
-        ResponseStatusException ex = rechazo(() -> ctl.cambiarRoles(5,
-                new UsuariosController.CambiarRolesRequest(List.of("LOGISTICA")), admin));
-        assertEquals(ReglasRoles.MSG_ULTIMO_ADMIN, ex.getReason());
+    @Test void aUnAdminSeLePuedeAnadirTecnico() {
+        existe(6, Set.of(ADMIN), true, null);
+        ctl.cambiarRoles(6, new UsuariosController.CambiarRolesRequest(List.of("ADMIN", "TECNICO")), admin);
+        verify(dao).cambiarRoles(6, EnumSet.of(TECNICO, ADMIN));
+    }
+
+    @Test void cambiarASinRolesEs422() {
+        assertEquals(422, rechazo(() -> ctl.cambiarRoles(5,
+                new UsuariosController.CambiarRolesRequest(List.of()), admin)).getStatusCode().value());
     }
 
     @Test void cambiarRolesDeQuienNoExisteEs404() {
@@ -155,9 +168,11 @@ class UsuariosControllerTest {
 
     // ── activar, desactivar y eliminar ──────────────────────────────────────────
 
-    @Test void desactivarseAUnoMismoEs409YDesactivarAOtroLoHace() {
-        existe(1, Set.of(ADMIN), true, null);
-        assertEquals(ReglasRoles.MSG_DESACTIVARSE, rechazo(() -> ctl.desactivar(1, admin)).getReason());
+    @Test void aUnAdminNoSeLeDesactivaNiSeLeEliminaYAOtroSi() {
+        existe(6, Set.of(ADMIN), true, null);
+        assertEquals(ReglasRoles.MSG_ADMIN_FIJO, rechazo(() -> ctl.desactivar(6, admin)).getReason());
+        assertEquals(ReglasRoles.MSG_ADMIN_FIJO, rechazo(() -> ctl.eliminar(6, admin)).getReason());
+        verify(dao, never()).eliminar(anyInt(), any());
         existe(5, Set.of(LOGISTICA), true, null);
         ctl.desactivar(5, admin);
         verify(dao).activar(5, false);

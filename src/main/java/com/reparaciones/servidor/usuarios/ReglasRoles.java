@@ -6,51 +6,43 @@ import java.util.Set;
 
 /**
  * Reglas de la gestión de usuarios con roles que se suman (spec 2026-12-03 §5.5). Puras: cada una devuelve el mensaje
- * del rechazo (409, o 422 en {@link #validar}) o null si se puede. Quien llama sabe el estado de la base.
+ * del rechazo o null si se puede.
+ *
+ * El rol ADMIN no se gestiona desde la aplicación (decisión del 04/12/2026, como hasta ahora, que no se creaba desde
+ * ella): ni se da ni se quita, y a un admin no se le desactiva ni se le elimina. Se hace a mano, con el procedimiento
+ * documentado. A un admin sí se le puede añadir o quitar TECNICO.
  */
 public final class ReglasRoles {
 
-    public static final String MSG_SIN_ROLES      = "Elige al menos un rol.";
-    public static final String MSG_QUITARSE_ADMIN = "No puedes quitarte el rol de administrador a ti mismo.";
-    public static final String MSG_ULTIMO_ADMIN   = "Tiene que quedar al menos un administrador activo.";
-    public static final String MSG_DESACTIVARSE   = "No puedes desactivar tu propia cuenta.";
-    public static final String MSG_ELIMINARSE     = "No puedes eliminar tu propia cuenta.";
+    public static final String MSG_SIN_ROLES   = "Elige al menos un rol.";
+    public static final String MSG_ADMIN_FUERA = "El rol de administrador no se da ni se quita desde la aplicación.";
+    public static final String MSG_ADMIN_FIJO  = "Un administrador no se desactiva ni se elimina desde la aplicación.";
 
     private ReglasRoles() {}
 
-    public static String validar(Set<Rol> roles) {
-        return roles.isEmpty() ? MSG_SIN_ROLES : null;
+    /** Alta: al menos un rol, y ninguno ADMIN. */
+    public static String validarAlta(Set<Rol> roles) {
+        if (roles.isEmpty()) return MSG_SIN_ROLES;
+        if (roles.contains(Rol.ADMIN)) return MSG_ADMIN_FUERA;
+        return null;
     }
 
     /**
-     * @param objetivo            usuario al que se le cambian los roles
-     * @param quien               usuario que los cambia
-     * @param pendientes          trabajos sin terminar en su ficha de técnico (reparaciones, glass y pulidos)
-     * @param otrosAdminsActivos  administradores activos distintos del objetivo
-     * @param objetivoActivo      si el objetivo está activo
+     * @param pendientes trabajos sin terminar en su ficha de técnico (reparaciones, glass y pulidos)
      */
-    public static String comprobarCambio(int objetivo, int quien, Set<Rol> antes, Set<Rol> despues, int pendientes,
-                                         int otrosAdminsActivos, boolean objetivoActivo) {
+    public static String comprobarCambio(Set<Rol> antes, Set<Rol> despues, int pendientes) {
+        if (despues.isEmpty()) return MSG_SIN_ROLES;
+        if (antes.contains(Rol.ADMIN) != despues.contains(Rol.ADMIN)) return MSG_ADMIN_FUERA;
         if (antes.contains(Rol.TECNICO) && !despues.contains(Rol.TECNICO) && pendientes > 0) {
             return pendientes == 1
                     ? "Tiene 1 trabajo sin terminar: reasígnalo antes de quitarle Técnico."
                     : "Tiene " + pendientes + " trabajos sin terminar: reasígnalos antes de quitarle Técnico.";
         }
-        boolean quitaAdmin = antes.contains(Rol.ADMIN) && !despues.contains(Rol.ADMIN);
-        if (quitaAdmin && objetivo == quien) return MSG_QUITARSE_ADMIN;
-        if (quitaAdmin && objetivoActivo && otrosAdminsActivos == 0) return MSG_ULTIMO_ADMIN;
         return null;
     }
 
-    public static String comprobarDesactivar(int objetivo, int quien, boolean objetivoEsAdmin, int otrosAdminsActivos) {
-        if (objetivo == quien) return MSG_DESACTIVARSE;
-        if (objetivoEsAdmin && otrosAdminsActivos == 0) return MSG_ULTIMO_ADMIN;
-        return null;
-    }
-
-    public static String comprobarEliminar(int objetivo, int quien, boolean objetivoEsAdminActivo, int otrosAdminsActivos) {
-        if (objetivo == quien) return MSG_ELIMINARSE;
-        if (objetivoEsAdminActivo && otrosAdminsActivos == 0) return MSG_ULTIMO_ADMIN;
-        return null;
+    /** Desactivar o eliminar: nunca a un admin (tampoco a uno mismo, que siempre es admin: solo ellos gestionan). */
+    public static String comprobarDesactivarOEliminar(Set<Rol> marcados) {
+        return marcados.contains(Rol.ADMIN) ? MSG_ADMIN_FIJO : null;
     }
 }

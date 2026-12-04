@@ -116,16 +116,6 @@ public class UsuariosDAO {
         }
     }
 
-    /** Administradores activos distintos de {@code idUsu}. */
-    public int adminsActivosSalvo(int idUsu) {
-        Integer n = jdbc.queryForObject("""
-                SELECT COUNT(*) FROM Usuario u
-                WHERE u.ACTIVO = 1 AND u.ID_USU <> ?
-                  AND EXISTS (SELECT 1 FROM Usuario_Rol r WHERE r.ID_USU = u.ID_USU AND r.ROL = 'ADMIN')
-                """, Integer.class, idUsu);
-        return n == null ? 0 : n;
-    }
-
     public boolean existeNombre(String nombre) {
         Integer n = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM Usuario WHERE LOWER(TRIM(NOMBRE)) = LOWER(TRIM(?))", Integer.class, nombre);

@@ -40,7 +40,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Gestión › Usuarios con roles que se suman (spec 2026-12-03 §5.5). Solo ADMIN. Cada escritura retira el estado
+ * Gestión › Usuarios con roles que se suman (spec 2026-12-03 §5.5). Solo ADMIN. El rol ADMIN no se da ni se quita
+ * desde aquí, y a un admin no se le desactiva ni se le elimina ({@link ReglasRoles}). Cada escritura retira el estado
  * cacheado de la persona (EstadoUsuarioService) y queda en el registro de actividad. Sustituirá a las rutas de
  * {@code /api/usuarios/tecnicos/**} cuando la web cambie de pantalla.
  */
@@ -96,6 +97,8 @@ public class UsuariosController {
         String nombreUsuario = recortar(req.nombreUsuario());
         ValidacionUsuarios.validarNombres(nombre, nombreUsuario);
         Set<Rol> roles = rolesDe(req.roles());
+        String invalido = ReglasRoles.validarAlta(roles);
+        if (invalido != null) throw ValidacionUsuarios.regla(invalido);
         var peticion = new AltaUsuarioRequest(nombre, nombreUsuario, roles.stream().map(Enum::name).toList());
         try {
             return idempotencia.ejecutar(principal.getIdUsu(), OP_ALTA, claveIdempotencia, peticion,
@@ -133,9 +136,9 @@ public class UsuariosController {
     public void cambiarRoles(@PathVariable int idUsu, @RequestBody CambiarRolesRequest req,
                              @AuthenticationPrincipal UsuarioPrincipal principal) {
         Set<Rol> nuevos = rolesDe(req.roles());
+        if (nuevos.isEmpty()) throw ValidacionUsuarios.regla(ReglasRoles.MSG_SIN_ROLES);
         UsuariosDAO.Estado e = exigir(idUsu);
-        conflictoSi(ReglasRoles.comprobarCambio(idUsu, principal.getIdUsu(), e.marcados(), nuevos,
-                pendientes(e.idTec()), dao.adminsActivosSalvo(idUsu), e.activo()));
+        conflictoSi(ReglasRoles.comprobarCambio(e.marcados(), nuevos, pendientes(e.idTec())));
         dao.cambiarRoles(idUsu, nuevos);
         estadoUsuario.invalidar(idUsu);
         logDao.insertar(principal.getIdUsu(), "CAMBIAR_ROLES", "ID_USU: " + idUsu + ", NOMBRE: " + e.nombre()
@@ -164,8 +167,7 @@ public class UsuariosController {
     })
     public void desactivar(@PathVariable int idUsu, @AuthenticationPrincipal UsuarioPrincipal principal) {
         UsuariosDAO.Estado e = exigir(idUsu);
-        conflictoSi(ReglasRoles.comprobarDesactivar(idUsu, principal.getIdUsu(),
-                e.activo() && e.marcados().contains(Rol.ADMIN), dao.adminsActivosSalvo(idUsu)));
+        conflictoSi(ReglasRoles.comprobarDesactivarOEliminar(e.marcados()));
         dao.activar(idUsu, false);
         estadoUsuario.invalidar(idUsu);
         logDao.insertar(principal.getIdUsu(), "DESACTIVAR_USUARIO", "ID_USU: " + idUsu + ", NOMBRE: " + e.nombre());
@@ -181,8 +183,7 @@ public class UsuariosController {
     })
     public void eliminar(@PathVariable int idUsu, @AuthenticationPrincipal UsuarioPrincipal principal) {
         UsuariosDAO.Estado e = exigir(idUsu);
-        conflictoSi(ReglasRoles.comprobarEliminar(idUsu, principal.getIdUsu(),
-                e.activo() && e.marcados().contains(Rol.ADMIN), dao.adminsActivosSalvo(idUsu)));
+        conflictoSi(ReglasRoles.comprobarDesactivarOEliminar(e.marcados()));
         boolean historial = e.idTec() != null ? usuarioDao.tieneReferencias(e.idTec())
                                               : usuarioDao.tieneReferenciasDeUsuario(idUsu);
         if (historial) {
@@ -203,17 +204,13 @@ public class UsuariosController {
         return c.reparaciones() + c.glass() + c.pulidos();
     }
 
-    /** 422 si falta la lista, está vacía o trae un rol que no existe (también SUPERTECNICO, que es un atajo de la web). */
+    /** 422 si trae un rol que no existe (también SUPERTECNICO, que ya no es un rol). Lista ausente = vacía. */
     private static Set<Rol> rolesDe(List<String> textos) {
-        Set<Rol> roles;
         try {
-            roles = RolesEfectivos.desdeTextos(textos == null ? List.of() : textos);
+            return RolesEfectivos.desdeTextos(textos == null ? List.of() : textos);
         } catch (IllegalArgumentException e) {
             throw ValidacionUsuarios.regla(ValidacionUsuarios.MSG_ROL);
         }
-        String error = ReglasRoles.validar(roles);
-        if (error != null) throw ValidacionUsuarios.regla(error);
-        return roles;
     }
 
     private static void conflictoSi(String mensaje) {
