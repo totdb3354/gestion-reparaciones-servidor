@@ -64,6 +64,37 @@ class JwtAuthFilterEstadoTest {
            .andExpect(status().isUnauthorized());
     }
 
+    /** 1.3.0: si le han cambiado los roles (la versión de la base no es la del token), 401 con su texto, que la web
+     *  reconoce para decir «Tus permisos han cambiado; vuelve a entrar.» (spec 2026-12-03 §5.4). */
+    @Test void conLosRolesCambiadosEs401ConSuTexto() throws Exception {
+        when(estado.estaOperativo(anyInt())).thenReturn(true);
+        when(estado.versionRoles(anyInt())).thenReturn(1);   // el token lleva vr = 0
+        var r = mvc.perform(get("/api/reparaciones/historial").header("Authorization", token()))
+                .andExpect(status().isUnauthorized()).andReturn();
+        assertEquals(JwtAuthFilter.MSG_ROLES_CAMBIADOS, r.getResponse().getErrorMessage());
+        assertEquals("Tus permisos han cambiado; vuelve a entrar.", JwtAuthFilter.MSG_ROLES_CAMBIADOS);
+    }
+
+    /** Con la misma versión, o si no se pudo consultar (-1), pasa. */
+    @Test void conLaMismaVersionOSinPoderConsultarPasa() throws Exception {
+        when(estado.estaOperativo(anyInt())).thenReturn(true);
+        for (int v : new int[] { 0, -1 }) {
+            when(estado.versionRoles(anyInt())).thenReturn(v);
+            mvc.perform(get("/api/reparaciones/historial").header("Authorization", token())).andExpect(status().isOk());
+        }
+    }
+
+    /** Un token de la 1.2.1 (solo «rol», sin «roles» ni «vr») sigue valiendo: nadie vuelve a entrar al desplegar. */
+    @Test void unTokenDeLaVersionAnteriorSigueValiendo() throws Exception {
+        when(estado.estaOperativo(anyInt())).thenReturn(true);
+        String antiguo = io.jsonwebtoken.Jwts.builder().subject("tecnico_n").claim("idUsu", 8).claim("rol", "TECNICO").claim("idTec", 4)
+                .issuedAt(new java.util.Date()).expiration(new java.util.Date(System.currentTimeMillis() + 60_000))
+                .signWith(io.jsonwebtoken.security.Keys.hmacShaKeyFor(
+                        "secreto-solo-para-tests-de-32-caracteres-o-mas".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                .compact();
+        mvc.perform(get("/api/reparaciones/historial").header("Authorization", "Bearer " + antiguo)).andExpect(status().isOk());
+    }
+
     /** El inicio de sesión no pasa por el filtro: aunque el usuario diera negativo en la comprobación,
      *  la petición llega al controlador sin bloquearse, y es el propio login el que decide su 401. */
     @Test void elLoginNoPasaPorLaComprobacion() throws Exception {
