@@ -67,7 +67,7 @@ Al iniciar sesión (`POST /api/auth/login`, la única ruta pública) el servidor
 |---|---|
 | **1.3.0: nada cambia para los usuarios de la 1.2.1** salvo lo que gana el ADMIN (instantánea `src/test/resources/autorizacion-1.2.1.txt` de todas las `@PreAuthorize`, evaluada antes y después), y ninguna comprobación nombra a SUPERTECNICO | `security/EquivalenciaAutorizacionTest` |
 | Roles efectivos (ADMIN ⊇ LOGISTICA), traducción del rol de la 1.2.1, token, versión de los roles | `security/RolesEfectivosTest`, `security/JwtAuthFilterEstadoTest`, `security/EstadoUsuarioServiceTest` |
-| Gestión › Usuarios (solo ADMIN; reglas: Técnico con trabajo pendiente, administradores fuera de la aplicación) | `usuarios/RolesUsuariosTest`, `usuarios/UsuariosControllerTest`, `usuarios/ReglasRolesTest` |
+| Gestión › Usuarios (solo ADMIN; reglas: Técnico con trabajo pendiente, administradores fuera de la aplicación) | `administracion/RolesUsuariosTest`, `administracion/UsuariosControllerTest`, `administracion/ReglasRolesTest` |
 | Regla del `?tecnico=` | `security/FiltroTecnicoTest`, `controller/FiltroTecnicoControllersTest`, `controller/ReparacionControllerContadoresTest` |
 | Regla de propiedad de la asignación | `security/PropiedadAsignacionTest`, `controller/PropiedadAsignacionControllersTest` |
 | Roles de la edición y del borrador (cadena de seguridad real, MockMvc) | `controller/RolesReparacionFormularioTest` |
