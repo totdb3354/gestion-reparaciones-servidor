@@ -32,7 +32,10 @@ public class LecturaSimulador {
     static final String AVISO_ALTA = "No se pudo dar de alta un pedido del Simulador";
     static final String NOTA_IMEI_REPETIDO = SincroSimulador.PREFIJO_NOTA + "IMEI repetido";
     static final String AVISO_IMEI_REPETIDO = "IMEI repetido en el Simulador";
-    static final FormatoHoja FORMATO = new FormatoHoja(List.of("Order id", "Fecha", "Cliente", "SKU", "IMEI"), List.of());
+    /** Columna M de «Registro actividad», donde se pone OK al enviar; una cancelacion ahi (el script de B2B escribe «cancelado»
+     *  cuando el cliente quita el movil) cuenta como si la linea no estuviera (1.3.0). Opcional. */
+    static final String COLUMNA_M = "Rectifica a factura (si procede)";
+    static final FormatoHoja FORMATO = new FormatoHoja(List.of("Order id", "Fecha", "Cliente", "SKU", "IMEI"), List.of(COLUMNA_M));
 
     private final ClienteSheets sheets;
     private final FilasDAO dao;
@@ -105,7 +108,7 @@ public class LecturaSimulador {
         LocalDateTime fecha = TablaHoja.fecha(t.celda(f, "Fecha"));
         return new SincroSimulador.Linea(f.numero(), TablaHoja.texto(t.celda(f, "Order id")),
                 fecha == null ? null : fecha.toLocalDate(), TablaHoja.texto(t.celda(f, "Cliente")),
-                TablaHoja.texto(t.celda(f, "SKU")), imeiTexto);
+                TablaHoja.texto(t.celda(f, "SKU")), imeiTexto, TablaHoja.texto(t.celda(f, COLUMNA_M)));
     }
 
     private String aplicar(List<SincroSimulador.Linea> lineas, int primeraFila, LocalDate fechaMasAntigua, LocalDateTime ahora) {
