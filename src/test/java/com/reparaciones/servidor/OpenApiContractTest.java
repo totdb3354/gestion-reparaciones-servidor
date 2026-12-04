@@ -583,6 +583,7 @@ class OpenApiContractTest {
         assertCodigos(paths, "/api/usuarios/{idUsu}/activar", "patch", "204", "404", "409");
         assertCodigos(paths, "/api/usuarios/{idUsu}/desactivar", "patch", "204", "404", "409");
         assertCodigos(paths, "/api/usuarios/{idUsu}", "delete", "204", "404", "409");
+        assertCodigos(paths, "/api/usuarios/{idUsu}/tiene-historial", "get", "200", "404");
         assertCodigos(paths, "/api/auth/cambiar-password", "patch", "204", "422", "429");
     }
 

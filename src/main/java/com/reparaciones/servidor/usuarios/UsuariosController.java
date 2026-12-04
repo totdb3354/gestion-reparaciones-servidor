@@ -175,6 +175,24 @@ public class UsuariosController {
         logDao.insertar(principal.getIdUsu(), "DESACTIVAR_USUARIO", "ID_USU: " + idUsu + ", NOMBRE: " + e.nombre());
     }
 
+    /** ¿Tiene historial? La papelera lo pregunta antes de confirmar el borrado, como hacía la pantalla de Técnicos: con
+     *  historial solo informa (se puede desactivar). Lo mismo que comprueba el DELETE. */
+    @GetMapping("/{idUsu}/tiene-historial")
+    @ApiResponses({
+        @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = ValorBooleano.class))),
+        @ApiResponse(responseCode = "404", content = @Content)
+    })
+    public ValorBooleano tieneHistorial(@PathVariable int idUsu) {
+        return new ValorBooleano(tieneHistorial(exigir(idUsu)));
+    }
+
+    /** Respuesta de {@link #tieneHistorial(int)}. */
+    public record ValorBooleano(boolean value) {}
+
+    private boolean tieneHistorial(UsuariosDAO.Estado e) {
+        return e.idTec() != null ? usuarioDao.tieneReferencias(e.idTec()) : usuarioDao.tieneReferenciasDeUsuario(e.idUsu());
+    }
+
     /** Solo si no tiene historial (lo mismo que el borrado de Técnicos: reparaciones, revisiones, envíos…). */
     @DeleteMapping("/{idUsu}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -186,9 +204,7 @@ public class UsuariosController {
     public void eliminar(@PathVariable int idUsu, @AuthenticationPrincipal UsuarioPrincipal principal) {
         UsuariosDAO.Estado e = exigir(idUsu);
         conflictoSi(ReglasRoles.comprobarQueNoEsAdmin(e.marcados()));
-        boolean historial = e.idTec() != null ? usuarioDao.tieneReferencias(e.idTec())
-                                              : usuarioDao.tieneReferenciasDeUsuario(idUsu);
-        if (historial) {
+        if (tieneHistorial(e)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, ValidacionUsuarios.msgTieneReferencias(e.nombre()));
         }
         dao.eliminar(idUsu, e.idTec());

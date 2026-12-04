@@ -192,4 +192,15 @@ class UsuariosControllerTest {
         verify(dao).eliminar(5, 3);
         verify(logDao).insertar(1, "ELIMINAR_USUARIO", "ID_USU: 5, NOMBRE: Persona 5");
     }
+
+    @Test void tieneHistorialMiraLaFichaOLaPersona() {
+        existe(5, Set.of(TECNICO), true, 3);
+        when(usuarioDao.tieneReferencias(3)).thenReturn(true);
+        assertTrue(ctl.tieneHistorial(5).value());
+        existe(7, Set.of(LOGISTICA), true, null);
+        assertEquals(false, ctl.tieneHistorial(7).value());
+        verify(usuarioDao).tieneReferenciasDeUsuario(7);
+        when(dao.estado(9)).thenReturn(Optional.empty());
+        assertEquals(404, rechazo(() -> ctl.tieneHistorial(9)).getStatusCode().value());
+    }
 }
