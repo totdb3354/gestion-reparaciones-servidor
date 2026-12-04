@@ -11,11 +11,11 @@ import java.time.LocalDateTime;
  *  IMEI con otra fila), VALIDADA (una persona dio por bueno el aviso de SKU del IMEI) o VALIDACION_QUITADA (se quito esa validacion, o
  *  la quito el ERP al cambiar el IMEI); nunca nulo. En IMEI: imeiAnterior nulo = antes no habia; imeiNuevo nulo = se quito. En los demas tipos los dos IMEI
  *  son nulos. detalle: nulo salvo en MARCA ("<MARCA>" o "<MARCA> — <nota>"), MARCA_QUITADA (la marca que tenia, y "<MARCA> — al poner el
- *  IMEI" si la quito el ERP), ASOCIADA ("LIBRO" o "HISTORICO"), IMEI_INTERCAMBIADO ("con la fila <id>"), YA_ENVIADO (nulo, o "al cancelar"), VALIDADA (el motivo del aviso: MODELO, CAPACIDAD, COLOR, GRADO, COLOR_O_GRADO, GRADO_NO_VENDIBLE o SKU_DESCONOCIDO) y
+ *  IMEI" si la quito el ERP), ASOCIADA ("LIBRO" o "HISTORICO"), IMEI_INTERCAMBIADO ("con la fila <id>"), YA_ENVIADO (nulo, o "al cancelar"), VALIDADA (el motivo del aviso: MODELO, CAPACIDAD, COLOR, GRADO, COLOR_O_GRADO, GRADO_NO_VENDIBLE, GRADO_ID o SKU_DESCONOCIDO) y
  *  VALIDACION_QUITADA (nulo; "al cambiar el IMEI" si la quito el ERP).
  *  Reserva de IMEI (imeiAnterior/imeiNuevo son el IMEI reservado, segun el caso): RESERVADO (el ERP aparto un IMEI para la fila: imeiNuevo),
  *  RESERVA_CONFIRMADA (una persona o el bot puso ese mismo IMEI y la reserva paso a ser el IMEI de la fila), RESERVA_SUSTITUIDA (se puso
- *  otro IMEI distinto y la reserva se solto: imeiAnterior), RESERVA_QUITADA (la reserva se solto sin poner IMEI: imeiAnterior; detalle = el motivo: CANCELADA («Cancelar móvil»), MARCADA (otra marca), NO_VENDIBLE (1.1.0: grado F, FD o RMA), YA_NO_ESTA (cerrada sin envio), CON_ETIQUETA (marca con la etiqueta impresa), ENVIADA_SIN_IMEI
+ *  otro IMEI distinto y la reserva se solto: imeiAnterior), RESERVA_QUITADA (la reserva se solto sin poner IMEI: imeiAnterior; detalle = el motivo: CANCELADA («Cancelar móvil»), MARCADA (otra marca), NO_VENDIBLE (1.1.0: grado F, FD o RMA, o un ID que no va con su pedido: ID solo con ID), YA_NO_ESTA (cerrada sin envio), CON_ETIQUETA (marca con la etiqueta impresa), ENVIADA_SIN_IMEI
  *  (la fila se envio sin IMEI: el movil seguramente salio sin teclearlo y no se devuelve a stock), NO_ENCONTRADO, PUESTO_EN_OTRA o NO_DISPONIBLE) y SIN_STOCK
  *  (no habia IMEI libre que reservar; una vez hasta que reserve; sin IMEI).
  *  Devoluciones del bot de NSYS: DEVUELTO, NO_DEVUELTO y SIN_DESTINO (spec 2026-11-24-bot-devoluciones §4.2: imeiAnterior = el IMEI

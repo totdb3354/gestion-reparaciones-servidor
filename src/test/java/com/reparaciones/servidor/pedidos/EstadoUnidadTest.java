@@ -21,6 +21,25 @@ class EstadoUnidadTest {
     private static final Aceptacion AMAZON_A = ACEPTA.para(Canal.AMAZON, "i13128AzulA");
     private static final Aceptacion WEB_A = ACEPTA.para(Canal.DISTRIBUIDORES, "i13128AzulA");
     private static final List<TrabajoAbierto> NINGUNO = List.of();
+    private static final Aceptacion WEB_ID = new AceptaSku(List.of(
+            AceptaSkuTest.producto("Azul", "ID", "i13128AzulID", null, null, null))).para(Canal.DISTRIBUIDORES, "i13128AzulID");
+
+    @Test void idSoloConId() {
+        assertEquals(new EstadoUnidad.Resultado("CUADRA", null),
+                de(WEB_ID, movil("13", "ID"), vale("Azul", "ID", "i13128AzulID", null), NINGUNO, Canal.DISTRIBUIDORES));
+        for (String g : List.of("A", "A100", "B", "C", "MsA"))
+            assertEquals(r("NO_CUADRA", "GRADO_ID", null, false, false, g),
+                    de(WEB_ID, movil("13", g), vale("Azul", g, null, null), NINGUNO, Canal.DISTRIBUIDORES), g);
+        assertEquals(r("NO_CUADRA", "GRADO_ID", null, false, false, "n/a"),
+                de(WEB_ID, movil("13", "n/a"), vale("Azul", "n/a", null, null), NINGUNO, Canal.DISTRIBUIDORES),
+                "un n/a en un pedido de ID es rojo, no el aviso de n/a");
+        assertEquals(r("NO_CUADRA", "GRADO_NO_VENDIBLE", null, false, false, "ID"),
+                de(AMAZON_A, movil("13", "ID"), vale("Azul", "ID", null, null), NINGUNO, Canal.AMAZON), "Amazon, como siempre");
+        TrabajoAbierto glass = new TrabajoAbierto("GLASS", "Técnico 1", LocalDateTime.of(2026, 11, 1, 9, 0), null);
+        assertEquals(r("NO_CUADRA", "GRADO_ID", null, false, false, "A"),
+                de(WEB_ID, movil("13", "A"), vale("Azul", "A", null, null), List.of(glass), Canal.DISTRIBUIDORES),
+                "con un técnico también");
+    }
 
     private static MovilNsys movil(String modeloMaestro, String grade) {
         return new MovilNsys("350000000000001", "BT-9001", "Apple iPhone 13 128GB Blue", grade, "Available", "CAJA LISTOS",
@@ -53,9 +72,9 @@ class EstadoUnidadTest {
         assertEquals(new EstadoUnidad.Resultado("NO_CUADRA", "MODELO", null, false, false, "13 mini"), de(AMAZON_A, movil("13 mini", "A"), vale("Azul", "A", "x", null), NINGUNO, Canal.AMAZON));
         assertEquals(new EstadoUnidad.Resultado("NO_CUADRA", "GRADO_NO_VENDIBLE", null, false, false, "Fd"), de(AMAZON_A, movil("13", "Fd"), vale("Azul", "Fd", null, null), NINGUNO, Canal.AMAZON));
         assertEquals(new EstadoUnidad.Resultado("NO_CUADRA", "GRADO_NO_VENDIBLE", null, false, false, "ID"), de(AMAZON_A, movil("13", "ID"), vale("Azul", "ID", null, null), NINGUNO, Canal.AMAZON));
-        assertEquals(new EstadoUnidad.Resultado("NECESITA_TALLER", "GRADO", null, false, false, "ID"),
+        assertEquals(new EstadoUnidad.Resultado("NO_CUADRA", "GRADO_ID", null, false, false, "ID"),
                 de(WEB_A, movil("13", "ID"), vale("Azul", "ID", null, null), NINGUNO, Canal.DISTRIBUIDORES),
-                "un ID no está prohibido fuera de Amazon: no cuadra por grado");
+                "un ID solo va a un pedido de ID (04/12)");
         TrabajoAbierto glass = new TrabajoAbierto("GLASS", "Técnico 1", LocalDateTime.of(2026, 11, 1, 9, 0), null);
         assertEquals(new EstadoUnidad.Resultado("NECESITA_TALLER", "GRADO", null, false, false, "C"),
                 de(AMAZON_A, movil("13", "C"), vale("Azul", "C", "i13128AzulA", null), List.of(glass), Canal.AMAZON),

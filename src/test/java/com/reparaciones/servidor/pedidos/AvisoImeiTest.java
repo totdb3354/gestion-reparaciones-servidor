@@ -20,6 +20,8 @@ class AvisoImeiTest {
             AceptaSkuTest.producto("Azul", "B", "i13128AzulB", "i13128AzulB", null, null)));
     private static final Aceptacion AMAZON_A = ACEPTA.para(Canal.AMAZON, "i13128AzulA");
     private static final Aceptacion WEB_A = ACEPTA.para(Canal.DISTRIBUIDORES, "i13128AzulA");
+    private static final Aceptacion WEB_ID = new AceptaSku(List.of(
+            AceptaSkuTest.producto("Azul", "ID", "i13128AzulID", null, null, null))).para(Canal.DISTRIBUIDORES, "i13128AzulID");
     private static final List<TrabajoAbierto> NINGUNO = List.of();
 
     private static MovilNsys movil(String modeloMaestro, String grade, EstadoMovil estado) {
@@ -65,6 +67,10 @@ class AvisoImeiTest {
 
     @Test void gradoNoVendibleEsMal() {
         esperado("MAL", "GRADO_NO_VENDIBLE", AvisoImei.de(AMAZON_A, Canal.AMAZON, movil("13", "Fd"), vale("Azul", "Fd", null, null), NINGUNO, false));
+    }
+
+    @Test void pedidoWebDeIdConMovilQueNoEsIdEsMalGradoId() {
+        esperado("MAL", "GRADO_ID", AvisoImei.de(WEB_ID, Canal.DISTRIBUIDORES, movil("13", "A"), vale("Azul", "A", null, null), NINGUNO, false));
     }
 
     @Test void skuDesconocidoEsMal() {
@@ -131,7 +137,7 @@ class AvisoImeiTest {
     }
 
     @Test void losMotivosDeSkuNuevosSeValidan() {
-        for (String m : List.of("MODELO", "CAPACIDAD", "COLOR", "GRADO", "COLOR_O_GRADO", "GRADO_NO_VENDIBLE", "SKU_DESCONOCIDO"))
+        for (String m : List.of("MODELO", "CAPACIDAD", "COLOR", "GRADO", "COLOR_O_GRADO", "GRADO_NO_VENDIBLE", "GRADO_ID", "SKU_DESCONOCIDO"))
             assertTrue(new AvisoImei("MAL", m, null, null).esDeSku(), m);
         assertFalse(new AvisoImei("AVISO", "B_POR_A", null, null).esDeSku());
     }
