@@ -8,7 +8,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -121,12 +120,13 @@ public class ImportadorIncidencias {
             dao.terminar(id, OK, total, json(espejo.porEstado()), json(espejo.noTraducido()), espejo.modoPrueba(), null, ahora());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (IOException | SQLException | DataAccessException e) {
+            if (id >= 0) terminarEnError(id, "Importación interrumpida");
+        } catch (IOException | SQLException | RuntimeException e) {
             log.warn("Incidencias: la importación falló", e);
             if (id >= 0) {
                 String motivo = e.toString();
                 if (motivo.length() > 500) motivo = motivo.substring(0, 500);
-                dao.terminar(id, ERROR, null, null, null, false, motivo, ahora());
+                terminarEnError(id, motivo);
             }
         } finally {
             if (temp != null) {
@@ -136,6 +136,15 @@ public class ImportadorIncidencias {
                     log.warn("Incidencias: no se pudo borrar el temporal {}", temp);
                 }
             }
+        }
+    }
+
+    /** Cierra la importación como ERROR sin dejar que un fallo al registrarlo escape de la pasada. */
+    private void terminarEnError(int id, String motivo) {
+        try {
+            dao.terminar(id, ERROR, null, null, null, false, motivo, ahora());
+        } catch (RuntimeException e) {
+            log.warn("Incidencias: no se pudo registrar el error de la importación {} ({})", id, motivo, e);
         }
     }
 

@@ -117,7 +117,7 @@ class ImportadorIncidenciasTest {
         descargaDe(copia(0));
         importador("c1").pasada();
         verify(dao, never()).reemplazar(any());
-        verify(dao).terminar(eq(7), eq("RECHAZADO"), any(), isNull(), isNull(), eq(false),
+        verify(dao).terminar(eq(7), eq("RECHAZADO"), eq(0), isNull(), isNull(), eq(false),
                 eq("La copia no trae incidencias"), any());
     }
 
@@ -166,6 +166,40 @@ class ImportadorIncidenciasTest {
                 .when(drive).descargarA(anyString(), any(Path.class));
         importador("c1").pasada();
         assertFalse(Files.exists(vistos.get(0)));
+    }
+
+    @Test void unaExcepcionInesperadaTambienTerminaEnErrorYBorraElTemporal() throws Exception {
+        unaCopiaEnDrive();
+        List<Path> vistos = new ArrayList<>();
+        Path origen = copia(1);
+        doAnswer(i -> { Path p = i.getArgument(1); vistos.add(p); Files.copy(origen, p, StandardCopyOption.REPLACE_EXISTING); return null; })
+                .when(drive).descargarA(anyString(), any(Path.class));
+        when(dao.emparejador(any())).thenThrow(new IllegalStateException("fallo raro"));
+        importador("c1").pasada();
+        verify(dao).terminar(eq(7), eq("ERROR"), isNull(), isNull(), isNull(), eq(false), contains("fallo raro"), any());
+        verify(dao, never()).reemplazar(any());
+        assertFalse(Files.exists(vistos.get(0)));
+    }
+
+    @Test void unaInterrupcionDespuesDeEmpezarRestauraLaSenalYTerminaEnError() throws Exception {
+        unaCopiaEnDrive();
+        doThrow(new InterruptedException("parar")).when(drive).descargarA(anyString(), any(Path.class));
+        try {
+            importador("c1").pasada();
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+        verify(dao).terminar(eq(7), eq("ERROR"), isNull(), isNull(), isNull(), eq(false), eq("Importación interrumpida"), any());
+    }
+
+    @Test void siTerminarFallaAlRegistrarElErrorPasadaNoLanza() throws Exception {
+        unaCopiaEnDrive();
+        doThrow(new IOException("Drive respondió 500")).when(drive).descargarA(anyString(), any(Path.class));
+        doThrow(new IllegalStateException("BD caída")).when(dao)
+                .terminar(eq(7), eq("ERROR"), any(), any(), any(), anyBoolean(), any(), any());
+        assertDoesNotThrow(() -> importador("c1").pasada());
+        verify(dao).terminar(eq(7), eq("ERROR"), any(), any(), any(), anyBoolean(), any(), any());
     }
 
     @Test void fechaDelNombre() {
