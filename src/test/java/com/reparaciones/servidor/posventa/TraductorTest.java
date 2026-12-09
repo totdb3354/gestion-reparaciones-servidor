@@ -64,6 +64,20 @@ class TraductorTest {
         assertEquals(7781, i.webCasoId()); assertEquals(55, i.webClienteId());
         assertEquals("Técnico Ana, Otro", i.excelTecnicos()); assertEquals("31/10/2026", i.excelRecepcion());
         assertEquals(7, i.version());
+        assertEquals("C0045", i.caja()); assertEquals("web", i.aviso()); assertEquals("Cliente Prueba Uno", i.cliente());
+        assertEquals("Web 88123", i.pedido()); assertEquals("i13128NegroA", i.sku()); assertEquals("iPhone 13 128 GB Negro", i.modelo());
+        assertEquals("350000000012345", i.imei()); assertEquals("Se apaga solo.", i.motivoTexto());
+        assertEquals("devolver", i.estado()); assertEquals(LocalDateTime.of(2026, 12, 9, 12, 40), i.estadoDesde());
+        assertEquals("recogida_pedida", i.comoLlega()); assertEquals("R-55", i.recogidaNum()); assertEquals("S-1", i.seguimientoLlegada());
+        assertEquals(LocalDateTime.of(2026, 11, 24, 9, 5), i.llegada()); assertEquals("Pablo", i.llegadaQuien());
+        assertEquals("reemplazado", i.solucion()); assertNull(i.solucionMotivo());
+        assertEquals("GLS", i.vueltaTransportista()); assertEquals("613", i.vueltaSeguimiento());
+        assertNull(i.cierreMotivo()); assertEquals("NIF", i.docTipo()); assertEquals("B00000000", i.docNum());
+        assertEquals("600000001", i.telefono()); assertEquals("a@ejemplo.test", i.email()); assertEquals("Calle Prueba 1", i.direccion());
+        assertEquals("E9921", i.webEnvio()); assertEquals("w@ejemplo.test", i.webEmail()); assertEquals("600", i.webTelefono());
+        assertEquals("lunes", i.webRecogida()); assertEquals("T1", i.webSeguimiento());
+        assertEquals("reparando", i.excelEstado()); assertEquals("OK", i.excelCheckImei());
+        assertFalse(i.atascada()); assertFalse(i.archivo());
         assertEquals(List.of(new Espejo.Motivo(2051, "CLIENTE", "bat", 1), new Espejo.Motivo(2051, "CLIENTE", "reinicia", 2),
                 new Espejo.Motivo(2051, "ENCONTRADO", "placa", 1)), e.motivos());
         assertEquals(List.of(new Espejo.Tecnico(2051, 1, 3, null, "Técnico Ana")), e.tecnicos());
@@ -113,7 +127,7 @@ class TraductorTest {
     }
 
     @Test void unTallerExternoSeEmpareja() throws Exception {
-        Espejo.Completo e = traducir(copia().inc(1, "R1", "{\"reparador\":\"Taller Uno\",\"tecnicos\":[\"Taller Uno\"]}"));
+        Espejo.Completo e = traducir(copia().inc(1, "R1", "{\"estado\":\"abierta\",\"reparador\":\"Taller Uno\",\"tecnicos\":[\"Taller Uno\"]}"));
         Espejo.Incidencia i = e.incidencias().get(0);
         assertNull(i.reparadorIdTec()); assertEquals(1, i.reparadorIdExt());
         assertEquals(List.of(new Espejo.Tecnico(1, 1, null, 1, "Taller Uno")), e.tecnicos());
@@ -122,7 +136,7 @@ class TraductorTest {
 
     @Test void unaPersonaSinEmparejarSeApuntaYLasFirmasNo() throws Exception {
         Espejo.Completo e = traducir(copia()
-                .inc(1, "R1", "{\"llegada_quien\":\"Becario\",\"notas\":[{\"t\":\"2026-11-25T11:02\",\"quien\":\"Web\",\"texto\":\"a\"},"
+                .inc(1, "R1", "{\"estado\":\"abierta\",\"llegada_quien\":\"Becario\",\"notas\":[{\"t\":\"2026-11-25T11:02\",\"quien\":\"Web\",\"texto\":\"a\"},"
                         + "{\"t\":\"2026-11-25T11:03\",\"quien\":\"Becario\",\"texto\":\"b\"}]}")
                 .hist(1, "2026-11-25T11:04", "Bot", "estado", "\"abierta\"", "\"llegada\"")
                 .hist(1, "2026-11-25T11:05", "Becario", "estado", "\"llegada\"", "\"reparacion\""));
@@ -190,5 +204,101 @@ class TraductorTest {
         assertTrue(traducir(copia().modoPrueba(true).inc(1, "R1", "{}")).modoPrueba());
         Espejo.Completo e = traducir(new CopiaDePrueba(dir.resolve("d.db")).inc(1, "R1", "{}"));
         assertFalse(e.modoPrueba());
+    }
+
+    private int contador;
+    private Espejo.Incidencia unica(String json) throws Exception {
+        return traducir(new CopiaDePrueba(dir.resolve("u" + (++contador) + ".db")).inc(1, "R1", json)).incidencias().get(0);
+    }
+
+    @Test void noTraducidoSeOrdenaPorTipoYPorCuantasDescendente() throws Exception {
+        Espejo.Completo e = traducir(copia()
+                .inc(1, "R1", "{\"estado\":\"abierta\",\"motivo_cat\":[\"zeta\",\"alfa\"],\"imei\":\"12A\"}")
+                .inc(2, "R2", "{\"estado\":\"abierta\",\"motivo_cat\":[\"alfa\"],\"imei\":\"12A\"}")
+                .inc(3, "R3", "{\"estado\":\"abierta\",\"motivo_cat\":[\"alfa\"]}"));
+        assertEquals(List.of(2, 3, 1), e.noTraducido().stream().map(Espejo.NoTraducido::cuantas).toList());
+        assertEquals(List.of("imei", "motivo", "motivo"), e.noTraducido().stream().map(Espejo.NoTraducido::tipo).toList());
+        assertEquals(List.of("alfa", "zeta"), e.noTraducido().stream().filter(n -> n.tipo().equals("motivo")).map(Espejo.NoTraducido::valor).toList());
+    }
+
+    @Test void llegaConComplementosYMayusculasYTexto() throws Exception {
+        Espejo.Incidencia a = unica("{\"estado\":\"abierta\",\"llega_con\":[\"Complementos\"]}");
+        assertTrue(a.llegaComplementos()); assertFalse(a.llegaCaja());
+        Espejo.Incidencia b = unica("{\"estado\":\"abierta\",\"llega_con\":[\"CAJA\",\"complemento\"]}");
+        assertTrue(b.llegaCaja()); assertTrue(b.llegaComplementos());
+        Espejo.Incidencia c = unica("{\"estado\":\"abierta\",\"llega_con\":\"Caja original\"}");
+        assertTrue(c.llegaCaja()); assertFalse(c.llegaComplementos());
+    }
+
+    @Test void aceptaFalsoYAusente() throws Exception {
+        assertEquals(Boolean.FALSE, unica("{\"estado\":\"abierta\",\"acepta\":false}").acepta());
+        Espejo.Completo e = traducir(new CopiaDePrueba(dir.resolve("a.db")).inc(1, "R1", "{\"estado\":\"abierta\"}"));
+        assertNull(e.incidencias().get(0).acepta());
+        assertTrue(e.noTraducido().isEmpty());
+    }
+
+    @Test void excelTecnicosEnTextoPlano() throws Exception {
+        assertEquals("Técnico Ana", unica("{\"estado\":\"abierta\",\"excel\":{\"tecnicos\":\"Técnico Ana\"}}").excelTecnicos());
+    }
+
+    @Test void elPresupuestoEnTextoConComaSeLee() throws Exception {
+        assertEquals(new BigDecimal("45.5"), unica("{\"estado\":\"abierta\",\"presupuesto\":\"45,5\"}").presupuesto());
+    }
+
+    @Test void unaFechaRotaEnNotaEHistorialQuedaNulaYSeApunta() throws Exception {
+        Espejo.Completo e = traducir(copia()
+                .inc(1, "R1", "{\"estado\":\"abierta\",\"notas\":[{\"t\":\"mañana\",\"quien\":\"Pablo\",\"texto\":\"x\"}]}")
+                .hist(1, "otro día", "Pablo", "estado", "null", "\"x\""));
+        assertNull(e.notas().get(0).fecha()); assertNull(e.historial().get(0).fecha());
+        assertEquals(1, buscar(e, "fecha", "mañana").cuantas());
+        assertEquals(1, buscar(e, "fecha", "otro día").cuantas());
+    }
+
+    @Test void unaNotaSinTextoOQueNoEsObjetoSeSaltaYSeApunta() throws Exception {
+        Espejo.Completo e = traducir(copia().inc(1, "R1", "{\"estado\":\"abierta\",\"notas\":[{\"quien\":\"Pablo\"},"
+                + "{\"quien\":\"Pablo\",\"texto\":\"   \"},{\"quien\":\"Pablo\",\"texto\":null},\"suelta\",7,"
+                + "{\"quien\":\"Pablo\",\"texto\":\" vale \"}]}"));
+        assertEquals(1, e.notas().size());
+        assertEquals("vale", e.notas().get(0).texto());
+        assertEquals(new Espejo.NoTraducido("dato", "nota sin texto", 5, "R1"), buscar(e, "dato", "nota sin texto"));
+    }
+
+    @Test void unHistorialSinCampoEntraComoSinCampoYElQuienSeRecorta() throws Exception {
+        Espejo.Completo e = traducir(copia().inc(1, "R1", "{\"estado\":\"abierta\"}")
+                .hist(1, "2026-11-25T11:04", "  Pablo ", null, "null", "\"x\"")
+                .hist(1, "2026-11-25T11:05", "   ", "   ", "null", "\"y\""));
+        assertEquals(2, e.historial().size());
+        assertEquals("(sin campo)", e.historial().get(0).campo()); assertEquals("(sin campo)", e.historial().get(1).campo());
+        assertEquals("Pablo", e.historial().get(0).quien()); assertEquals(10, e.historial().get(0).idUsu());
+        assertNull(e.historial().get(1).quien()); assertNull(e.historial().get(1).idUsu());
+    }
+
+    @Test void sinEstadoEntraAbiertaYSeApuntaVacio() throws Exception {
+        Espejo.Completo e = traducir(copia().inc(1, "R1", "{}").inc(2, "R2", "{\"estado\":\"  \"}"));
+        assertEquals("abierta", e.incidencias().get(0).estado()); assertEquals("abierta", e.incidencias().get(1).estado());
+        assertEquals(new Espejo.NoTraducido("estado", "(vacío)", 2, "R1"), buscar(e, "estado", "(vacío)"));
+    }
+
+    @Test void losValoresDeTipoRaroSeApuntanYLaColumnaQuedaNula() throws Exception {
+        Espejo.Completo e = traducir(copia().inc(1, "R1", "{\"estado\":\"abierta\",\"presupuesto\":\"mucho\",\"acepta\":\"si\","
+                + "\"web\":{\"caso_id\":\"abc\",\"cliente_id\":12.5}}"));
+        Espejo.Incidencia i = e.incidencias().get(0);
+        assertNull(i.presupuesto()); assertNull(i.acepta()); assertNull(i.webCasoId()); assertNull(i.webClienteId());
+        assertEquals(new Espejo.NoTraducido("dato", "presupuesto: mucho", 1, "R1"), buscar(e, "dato", "presupuesto: mucho"));
+        assertNotNull(buscar(e, "dato", "acepta: si"));
+        assertNotNull(buscar(e, "dato", "web.caso_id: abc"));
+        assertNotNull(buscar(e, "dato", "web.cliente_id: 12.5"));
+    }
+
+    @Test void losEnterosAceptanNumeroTextoYDecimalIntegral() throws Exception {
+        Espejo.Completo e = traducir(copia().inc(1, "R1", "{\"estado\":\"abierta\",\"web\":{\"caso_id\":\"7781\",\"cliente_id\":7781.0}}"));
+        assertEquals(7781, e.incidencias().get(0).webCasoId()); assertEquals(7781, e.incidencias().get(0).webClienteId());
+        assertTrue(e.noTraducido().isEmpty());
+    }
+
+    @Test void losMotivosRepetidosEnLaMismaIncidenciaYTipoSeQuedanConElPrimero() throws Exception {
+        Espejo.Completo e = traducir(copia().inc(1, "R1", "{\"estado\":\"abierta\",\"motivo_cat\":[\"bat\",\"bat\",\"lcd\",\"bat\"],\"diagnostico_cat\":[\"bat\",\"bat\"]}"));
+        assertEquals(List.of(new Espejo.Motivo(1, "CLIENTE", "bat", 1), new Espejo.Motivo(1, "CLIENTE", "lcd", 2),
+                new Espejo.Motivo(1, "ENCONTRADO", "bat", 1)), e.motivos());
     }
 }

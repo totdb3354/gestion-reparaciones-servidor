@@ -74,9 +74,11 @@ public final class Traductor {
                 continue;
             }
             String ejemplo = h.incId() == 0 ? null : numeroPorId.get(h.incId());
-            Integer idUsu = persona(h.quien(), ejemplo);
-            historial.add(new Espejo.Historial(h.incId() == 0 ? null : h.incId(), fechaHora(h.t(), ejemplo), blancoANulo(h.quien()),
-                    idUsu, h.campo(), valorHist(h.antes()), valorHist(h.despues())));
+            String quien = h.quien() == null || h.quien().isBlank() ? null : h.quien().trim();
+            Integer idUsu = persona(quien, ejemplo);
+            String campo = h.campo() == null || h.campo().isBlank() ? "(sin campo)" : h.campo();
+            historial.add(new Espejo.Historial(h.incId() == 0 ? null : h.incId(), fechaHora(h.t(), ejemplo), quien,
+                    idUsu, campo, valorHist(h.antes()), valorHist(h.despues())));
         }
 
         List<Espejo.NoTraducido> fuera = pendientes.values().stream()
@@ -103,7 +105,7 @@ public final class Traductor {
         Set<String> nombresDeEstaInc = new HashSet<>();
 
         String estado = texto(d, "estado");
-        if (estado == null) estado = "abierta";
+        if (estado == null) { estado = "abierta"; apuntar("estado", "(vacío)", num); }
         else if (!ReglasIncidencia.ESTADOS.contains(estado)) apuntar("estado", estado, num);
 
         String imei = texto(d, "imei"), imeiNuevo = texto(d, "imei_nuevo");
@@ -126,14 +128,21 @@ public final class Traductor {
         String llegadaQuien = texto(d, "llegada_quien");
         Integer llegadaIdUsu = persona(llegadaQuien, num);
         for (JsonNode n : iterable(d.get("notas"))) {
+            String textoNota = n != null && n.isObject() ? texto(n, "texto") : null;
+            if (textoNota == null) { apuntar("dato", "nota sin texto", num); continue; }
             String quien = texto(n, "quien");
             Integer idUsu = persona(quien, num);
-            notas.add(new Espejo.Nota(f.id(), fechaHora(texto(n, "t"), num), quien, idUsu, texto(n, "texto")));
+            notas.add(new Espejo.Nota(f.id(), fechaHora(texto(n, "t"), num), quien, idUsu, textoNota));
         }
         for (String a : lista(d, "fotos")) fotos.add(new Espejo.Foto(f.id(), a, false));
         for (String a : lista(d, "fotos_pendientes")) fotos.add(new Espejo.Foto(f.id(), a, true));
 
-        List<String> llegaCon = lista(d, "llega_con");
+        boolean llegaCaja = false, llegaComplementos = false;
+        for (String e : lista(d, "llega_con")) {
+            String m = e.toLowerCase();
+            if (m.contains("caja")) llegaCaja = true;
+            if (m.contains("complement")) llegaComplementos = true;
+        }
         JsonNode v = d.path("vuelta"), w = d.path("web"), x = d.path("excel");
         String excelTecnicos = x.has("tecnicos") && x.get("tecnicos").isArray() ? String.join(", ", lista(x, "tecnicos")) : texto(x, "tecnicos");
         if (excelTecnicos != null && excelTecnicos.isEmpty()) excelTecnicos = null;
@@ -142,20 +151,22 @@ public final class Traductor {
                 texto(d, "aviso"), texto(d, "cliente"), texto(d, "pedido"), fecha(texto(d, "compra"), num), texto(d, "sku"),
                 texto(d, "modelo"), imei, imeiNuevo, texto(d, "motivo"), estado, fechaHora(texto(d, "estado_desde"), num),
                 bool(d, "atascada"), bool(d, "archivo"), texto(d, "como_llega"), texto(d, "recogida_num"), texto(d, "seguimiento"),
-                fechaHora(texto(d, "llegada"), num), llegadaQuien, llegadaIdUsu, llegaCon.contains("caja"),
-                llegaCon.contains("complementos"), rep == null ? null : rep.idTec(), rep == null ? null : rep.idExt(),
-                rep == null ? null : rep.texto(), texto(d, "solucion"), texto(d, "solucion_motivo"), presupuesto(d.get("presupuesto")),
-                d.has("acepta") && d.get("acepta").isBoolean() ? d.get("acepta").asBoolean() : null, texto(d, "diagnostico"),
+                fechaHora(texto(d, "llegada"), num), llegadaQuien, llegadaIdUsu, llegaCaja,
+                llegaComplementos, rep == null ? null : rep.idTec(), rep == null ? null : rep.idExt(),
+                rep == null ? null : rep.texto(), texto(d, "solucion"), texto(d, "solucion_motivo"), presupuesto(d.get("presupuesto"), num),
+                acepta(d.get("acepta"), num), texto(d, "diagnostico"),
                 texto(v, "transportista"), texto(v, "seguimiento"), fecha(texto(v, "fecha"), num), texto(v, "junto"),
                 texto(d, "cierre_motivo"), texto(d, "doc_tipo"), texto(d, "doc_num"), texto(d, "telefono"), texto(d, "email"),
-                texto(d, "direccion"), entero(w, "caso_id"), texto(w, "envio"), entero(w, "cliente_id"), texto(w, "email"),
+                texto(d, "direccion"), entero(w, "caso_id", "web.caso_id", num), texto(w, "envio"), entero(w, "cliente_id", "web.cliente_id", num), texto(w, "email"),
                 texto(w, "telefono"), texto(w, "recogida"), texto(w, "seguimiento"), texto(x, "k"), excelTecnicos,
                 texto(x, "check_imei"), texto(x, "fecha_recepcion"), d.path("version").asInt(0));
     }
 
     private void motivosDe(int idInc, String tipo, List<String> claves, String numero) {
         int orden = 0;
+        Set<String> vistas = new HashSet<>();
         for (String c : claves) {
+            if (!vistas.add(c)) continue;
             motivos.add(new Espejo.Motivo(idInc, tipo, c, ++orden));
             if (!motivosConocidos.contains(c) && !anadidos.contains(c)) apuntar("motivo", c, numero);
         }
@@ -182,21 +193,39 @@ public final class Traductor {
         return s.isEmpty() ? null : s;
     }
 
-    private static String blancoANulo(String s) { return s == null || s.isBlank() ? null : s; }
-
     private static boolean bool(JsonNode n, String clave) { return n.path(clave).asBoolean(false); }
 
-    private static Integer entero(JsonNode n, String clave) {
+    private static String tal(JsonNode v) { return v.isValueNode() ? v.asText() : v.toString(); }
+
+    private Integer entero(JsonNode n, String clave, String campo, String numero) {
         JsonNode v = n.get(clave);
         if (v == null || v.isNull()) return null;
-        if (v.isNumber()) return v.intValue();
-        try { return Integer.valueOf(v.asText().trim()); } catch (NumberFormatException e) { return null; }
+        try {
+            if (v.isContainerNode()) throw new NumberFormatException();
+            BigDecimal bd = v.isNumber() ? v.decimalValue() : new BigDecimal(v.asText().trim());
+            return bd.stripTrailingZeros().intValueExact();
+        } catch (NumberFormatException | ArithmeticException e) {
+            apuntar("dato", campo + ": " + tal(v), numero);
+            return null;
+        }
     }
 
-    private static BigDecimal presupuesto(JsonNode v) {
+    private BigDecimal presupuesto(JsonNode v, String numero) {
         if (v == null || v.isNull()) return null;
-        if (v.isNumber()) return v.decimalValue();
-        try { return new BigDecimal(v.asText().trim().replace(',', '.')); } catch (NumberFormatException e) { return null; }
+        try {
+            if (v.isContainerNode()) throw new NumberFormatException();
+            return v.isNumber() ? v.decimalValue() : new BigDecimal(v.asText().trim().replace(',', '.'));
+        } catch (NumberFormatException e) {
+            apuntar("dato", "presupuesto: " + tal(v), numero);
+            return null;
+        }
+    }
+
+    private Boolean acepta(JsonNode v, String numero) {
+        if (v == null || v.isNull()) return null;
+        if (v.isBoolean()) return v.asBoolean();
+        apuntar("dato", "acepta: " + tal(v), numero);
+        return null;
     }
 
     private static Iterable<JsonNode> iterable(JsonNode n) {
