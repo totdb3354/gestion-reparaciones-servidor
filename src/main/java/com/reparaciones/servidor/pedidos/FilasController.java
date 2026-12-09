@@ -30,7 +30,7 @@ import java.util.List;
 /** «Pedidos» como la hoja (spec «Pedidos como la hoja» §7): SUPERTECNICO y ADMIN (no hay jerarquia de roles: van los dos nombrados). */
 @RestController
 @RequestMapping("/api/pedidos")
-@PreAuthorize("hasAnyRole('SUPERTECNICO', 'ADMIN')")
+@PreAuthorize("hasRole('LOGISTICA')")
 public class FilasController {
 
     static final int MIN_BUSCAR = 2;

@@ -26,7 +26,7 @@ import java.util.List;
  *  que buscar; AMZ y FNSK en dos tablas (para hoy y pueden esperar), las webs en un bloque por web y cliente. SUPERTECNICO y ADMIN. */
 @RestController
 @RequestMapping("/api/pedidos")
-@PreAuthorize("hasAnyRole('SUPERTECNICO', 'ADMIN')")
+@PreAuthorize("hasRole('LOGISTICA')")
 public class BuscarController {
 
     static final String XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";

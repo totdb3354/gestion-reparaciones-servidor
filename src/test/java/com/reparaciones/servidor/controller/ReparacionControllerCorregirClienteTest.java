@@ -62,11 +62,12 @@ class ReparacionControllerCorregirClienteTest {
         verifyNoInteractions(logDao);
     }
 
-    @Test void soloSupertecnicoYAdmin() throws Exception {
+    /** 1.4.0: LOGISTICA (el supertécnico la tiene y el ADMIN la incluye). */
+    @Test void soloLogistica() throws Exception {
         for (String metodo : List.of("getCerradosPorImei", "corregirCliente")) {
             PreAuthorize p = java.util.Arrays.stream(ReparacionController.class.getMethods())
                     .filter(m -> m.getName().equals(metodo)).findFirst().orElseThrow().getAnnotation(PreAuthorize.class);
-            assertEquals("hasAnyRole('SUPERTECNICO','ADMIN')", p.value(), metodo);
+            assertEquals("hasRole('LOGISTICA')", p.value(), metodo);
         }
     }
 }

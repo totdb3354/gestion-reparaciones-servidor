@@ -9,7 +9,9 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import java.util.Map;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -29,10 +31,17 @@ class UsuarioDAORegistrarTecnicoTest {
             return 1;
         });
 
-        dao.registrarTecnico("tecnico-a", "usuario-a", "secreta1", "TECNICO");
+        dao.registrarTecnico("tecnico-a", "usuario-a", "secreta1", "SUPERTECNICO");
 
-        verify(jdbc).update(
-                "INSERT INTO Usuario (NOMBRE_USUARIO, PASSWORD, ROL, ID_TEC, PASSWORD_TEMPORAL) VALUES (?, ?, ?, ?, 1)",
-                "usuario-a", "hash-secreta1", "TECNICO", 4);
+        // Dos inserciones con clave generada (la ficha de técnico y la persona) y, desde la 1.4.0, sus roles:
+        // supertécnico = TECNICO + LOGISTICA. La persona se inserta con PASSWORD_TEMPORAL = 1 en el propio SQL.
+        verify(jdbc, times(2)).update(any(PreparedStatementCreator.class), any(KeyHolder.class));
+        verify(jdbc).update("INSERT INTO Usuario_Rol (ID_USU, ROL) VALUES (?, ?)", 4, "TECNICO");
+        verify(jdbc).update("INSERT INTO Usuario_Rol (ID_USU, ROL) VALUES (?, ?)", 4, "LOGISTICA");
+    }
+
+    @Test void elAltaAntiguaNoCreaAdmins() {
+        assertThrows(IllegalArgumentException.class,
+                () -> dao.registrarTecnico("tecnico-a", "usuario-a", "secreta1", "ADMIN"));
     }
 }

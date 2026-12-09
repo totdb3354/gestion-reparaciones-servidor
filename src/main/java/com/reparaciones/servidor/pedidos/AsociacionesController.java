@@ -68,7 +68,7 @@ public class AsociacionesController {
 
     /** La ultima pasada de cada canal que ha tenido alguna, con su lista «para revisar». */
     @GetMapping
-    @PreAuthorize("hasAnyRole('SUPERTECNICO', 'ADMIN')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     public EstadoAsociaciones estado() {
         return asociacion.estado();
     }

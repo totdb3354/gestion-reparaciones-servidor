@@ -46,7 +46,7 @@ public class ClienteController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     public void insertar(@RequestBody NombreRequest req,
                          @AuthenticationPrincipal UsuarioPrincipal principal,
                          @RequestHeader(value = RegistroIdempotencia.CABECERA, required = false) String claveIdempotencia) {
@@ -61,7 +61,7 @@ public class ClienteController {
 
     @PutMapping("/{idCli}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     public void editar(@PathVariable int idCli, @RequestBody EditarRequest req,
                        @AuthenticationPrincipal UsuarioPrincipal principal) {
         String anterior = dao.getNombreById(idCli);
@@ -72,7 +72,7 @@ public class ClienteController {
 
     @PatchMapping("/{idCli}/activo")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     public void setActivo(@PathVariable int idCli, @RequestBody ActivoRequest req,
                           @AuthenticationPrincipal UsuarioPrincipal principal) {
         dao.setActivo(idCli, req.activo(), req.updatedAt());
@@ -82,7 +82,7 @@ public class ClienteController {
 
     @DeleteMapping("/{idCli}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     public void borrar(@PathVariable int idCli,
                        @AuthenticationPrincipal UsuarioPrincipal principal) {
         if (dao.tieneTelefonos(idCli)) {

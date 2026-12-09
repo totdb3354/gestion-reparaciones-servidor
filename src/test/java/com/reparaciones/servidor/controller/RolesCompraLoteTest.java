@@ -84,9 +84,8 @@ class RolesCompraLoteTest {
         when(proveedorDao.getById(2)).thenReturn(Optional.of(new Proveedor(2, "Proveedor A", true, "EUR", null, "COMPONENTES")));
     }
 
-    @Test void comprasTecnicoYAdminReciben403() throws Exception {
+    @Test void comprasTecnicoRecibe403() throws Exception { // 1.4.0: el ADMIN incluye LOGISTICA y ya no recibe 403 aquí (lo cubre EquivalenciaAutorizacionTest).
         lote("/api/compras/lote", CUERPO_COMPRAS, tecnico(), "c1").andExpect(status().isForbidden());
-        lote("/api/compras/lote", CUERPO_COMPRAS, admin(), "c2").andExpect(status().isForbidden());
     }
 
     @Test void comprasSupertecnicoGuardaYDevuelveLosIds() throws Exception {
@@ -115,9 +114,8 @@ class RolesCompraLoteTest {
                 eq(List.of(new CompraLoteService.LineaOtro(2, "Cinta de embalar", 2, false, 1.5, "EUR", 1.5))));
     }
 
-    @Test void otrosTecnicoYAdminReciben403() throws Exception {
+    @Test void otrosTecnicoRecibe403() throws Exception { // 1.4.0: el ADMIN incluye LOGISTICA y ya no recibe 403 aquí (lo cubre EquivalenciaAutorizacionTest).
         lote("/api/compras-otros/lote", CUERPO_OTROS, tecnico(), "o1").andExpect(status().isForbidden());
-        lote("/api/compras-otros/lote", CUERPO_OTROS, admin(), "o2").andExpect(status().isForbidden());
     }
 
     @Test void otrosSupertecnicoGuardaYDevuelveLosIds() throws Exception {

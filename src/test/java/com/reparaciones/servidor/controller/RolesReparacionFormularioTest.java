@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
@@ -117,9 +118,9 @@ class RolesReparacionFormularioTest {
         verifyNoInteractions(dao);
     }
 
-    @Test void editarSiendoAdminEs403() throws Exception {
-        assertEquals(403, editarComo(admin()));
-        verifyNoInteractions(dao);
+    /** 1.4.0: editar una reparación ya hecha es de LOGISTICA y el ADMIN la incluye: ya no es 403. */
+    @Test void editarSiendoAdminYaNoEs403() throws Exception {
+        assertNotEquals(403, editarComo(admin()));
     }
 
     @Test void editarSiendoSupertecnicoLlegaAlDao() throws Exception {

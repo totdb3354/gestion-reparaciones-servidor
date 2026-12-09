@@ -47,7 +47,7 @@ public class AsignacionController {
         this.idempotencia = idempotencia;
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PostMapping("/lote")
     public Respuesta guardarLote(@RequestBody Peticion req,
                                  @AuthenticationPrincipal UsuarioPrincipal principal,

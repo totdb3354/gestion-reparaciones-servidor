@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
-@PreAuthorize("hasRole('SUPERTECNICO')")
+@PreAuthorize("hasRole('LOGISTICA')")
 @RestController
 @RequestMapping("/api/solicitudes")
 public class SolicitudController {

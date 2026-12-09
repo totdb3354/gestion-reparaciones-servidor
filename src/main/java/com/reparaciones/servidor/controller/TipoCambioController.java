@@ -16,7 +16,7 @@ public class TipoCambioController {
         this.dao = dao;
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @GetMapping("/{divisa}")
     public Map<String, Double> getTasa(@PathVariable String divisa) {
         return Map.of("value", dao.getTasa(divisa));

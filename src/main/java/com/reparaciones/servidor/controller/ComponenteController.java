@@ -1,5 +1,6 @@
 package com.reparaciones.servidor.controller;
 
+import com.reparaciones.servidor.security.Rol;
 import com.reparaciones.servidor.dao.ComponenteDAO;
 import com.reparaciones.servidor.dao.LogDAO;
 import com.reparaciones.servidor.service.ProveedorPiezasService;
@@ -39,12 +40,12 @@ public class ComponenteController {
     }
 
     /** Listado de Stock. La previsión de pedidos, la marca del pedido automático, lo pendiente y los proveedores de cada
-     *  pieza son información de compras: solo para SUPERTECNICO y ADMIN; a un TECNICO le llegan nulos
+     *  pieza son información de compras: solo con LOGISTICA (también el ADMIN, que la incluye); a un TECNICO le llegan nulos
      *  (spec 0.9.5 §3.3, spec 0.9.6 §4.2, spec 2026-10-11 §4, spec 2026-10-12 §4.2). */
     @GetMapping("/gestionados")
     public List<Componente> getAllGestionados(@AuthenticationPrincipal UsuarioPrincipal principal) {
         List<Componente> lista = dao.getAllGestionados();
-        if (principal != null && ("SUPERTECNICO".equals(principal.getRol()) || "ADMIN".equals(principal.getRol()))) {
+        if (principal != null && principal.tiene(Rol.LOGISTICA)) {
             prevision.rellenar(lista, LocalDate.now(MADRID));
             Map<Integer, List<Integer>> porMaster = catalogo.proveedoresPorMaster(lista);
             lista.forEach(c -> c.setProveedores(porMaster.getOrDefault(
@@ -64,7 +65,7 @@ public class ComponenteController {
     static final String MSG_MINIMO   = "Valor no válido (debe ser ≥ 0).";
 
     /** "Editar stock" (SUPERTECNICO) no cambia el mínimo: el campo stockMinimo del cuerpo se acepta, para no romper clientes, y se ignora. El mínimo solo lo cambia el ADMIN con PATCH /stock-minimo (spec 0.9.5 §4.2). */
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PutMapping("/{idCom}")
     public void actualizar(@PathVariable int idCom, @RequestBody ActualizarRequest req,
                            @AuthenticationPrincipal UsuarioPrincipal principal) {
@@ -87,7 +88,7 @@ public class ComponenteController {
     }
 
     /** Marca del pedido automático (spec 0.9.6 §4.2): se guarda en el master del grupo y se apunta con su id. */
-    @PreAuthorize("hasAnyRole('SUPERTECNICO', 'ADMIN')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PatchMapping("/{idCom}/auto-pedido")
     public void setAutoPedido(@PathVariable int idCom, @RequestBody AutoPedidoRequest req,
                               @AuthenticationPrincipal UsuarioPrincipal principal) {
@@ -106,7 +107,7 @@ public class ComponenteController {
         if (valor < 0) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, mensaje);
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PatchMapping("/{idCom}/activo")
     public void setActivo(@PathVariable int idCom, @RequestBody ActivoRequest req,
                           @AuthenticationPrincipal UsuarioPrincipal principal) {

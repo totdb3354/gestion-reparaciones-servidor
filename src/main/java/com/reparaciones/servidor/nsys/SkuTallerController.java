@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.RestController;
  *  guardas (Ajuste 7). Es una lectura: sin registro de actividad ni clave de idempotencia. */
 @RestController
 @RequestMapping("/api/reparaciones/sku-taller")
-@PreAuthorize("hasAnyRole('TECNICO', 'SUPERTECNICO', 'ADMIN')")
+@PreAuthorize("hasAnyRole('TECNICO','LOGISTICA')")
 public class SkuTallerController {
 
     private final TallerReparaciones taller;

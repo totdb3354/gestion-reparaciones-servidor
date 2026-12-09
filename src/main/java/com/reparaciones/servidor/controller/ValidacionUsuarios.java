@@ -3,28 +3,25 @@ package com.reparaciones.servidor.controller;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.util.Set;
 
 /** Reglas del alta de usuarios y técnicos y del cambio de contraseña que hasta el sub-proyecto 6 solo aplicaba el
  *  cliente JavaFX (spec 6 §4.1, §4.2 y §4.4). Mismos textos que el cliente cuando existen. Un 422 se lanza siempre
  *  antes de escribir y de registrar log. La usan UsuarioController y AuthController. */
-final class ValidacionUsuarios {
+public final class ValidacionUsuarios {
 
     private ValidacionUsuarios() {}
 
-    /** Los dos roles del combo del alta (RegisterController :53); ADMIN no se crea desde la aplicación. */
-    static final Set<String> ROLES = Set.of("TECNICO", "SUPERTECNICO");
-
-    static final String MSG_CAMPOS         = "Todos los campos son obligatorios.";
-    static final String MSG_USUARIO_LARGO  = "El nombre de usuario no puede superar 50 caracteres.";
-    static final String MSG_TECNICO_LARGO  = "El nombre del técnico no puede superar 100 caracteres.";
-    static final String MSG_ROL            = "Rol no permitido.";
+    public static final String MSG_CAMPOS         = "Todos los campos son obligatorios.";
+    public static final String MSG_USUARIO_LARGO  = "El nombre de usuario no puede superar 50 caracteres.";
+    public static final String MSG_TECNICO_LARGO  = "El nombre del técnico no puede superar 100 caracteres.";
+    public static final String MSG_NOMBRE_LARGO   = "El nombre no puede superar 100 caracteres.";
+    public static final String MSG_ROL            = "Rol no permitido.";
 
     static final String MSG_NO_ENCONTRADO  = "Técnico no encontrado.";
     static final String MSG_RELLENA        = "Rellena todos los campos.";
 
     /** 409 del borrado con datos asociados: el mismo texto que la cabecera del aviso del cliente (RegisterController :224). */
-    static String msgTieneReferencias(String nombreTecnico) {
+    public static String msgTieneReferencias(String nombreTecnico) {
         return "\"" + nombreTecnico + "\" tiene reparaciones asociadas.";
     }
 
@@ -34,7 +31,25 @@ final class ValidacionUsuarios {
         if (vacio(nombreTecnico) || vacio(nombreUsuario)) throw regla(MSG_CAMPOS);
         if (nombreUsuario.length() > 50) throw regla(MSG_USUARIO_LARGO);
         if (nombreTecnico.length() > 100) throw regla(MSG_TECNICO_LARGO);
-        if (rol != null && !ROLES.contains(rol)) throw regla(MSG_ROL);
+        if (rol != null && !esRolDeAltaAntigua(rol)) throw regla(MSG_ROL);
+    }
+
+    /** Alta de la pantalla de Técnicos (hasta la 1.4.0): los dos roles del combo, técnico o supertécnico (nombres de la
+     *  1.3.1); ADMIN no se crea desde ahí. */
+    static boolean esRolDeAltaAntigua(String rol) {
+        try {
+            return !com.reparaciones.servidor.security.RolesEfectivos.desdeAntiguo(rol)
+                    .contains(com.reparaciones.servidor.security.Rol.ADMIN);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    /** Alta de Gestión › Usuarios (1.4.0): campos → 50 → 100. Los nombres llegan ya recortados. */
+    public static void validarNombres(String nombre, String nombreUsuario) {
+        if (vacio(nombre) || vacio(nombreUsuario)) throw regla(MSG_CAMPOS);
+        if (nombreUsuario.length() > 50) throw regla(MSG_USUARIO_LARGO);
+        if (nombre.length() > 100) throw regla(MSG_NOMBRE_LARGO);
     }
 
     /** Cambiar contraseña: alguna vacía o ausente → "Rellena todos los campos.". El resto de reglas de la nueva las
@@ -47,7 +62,7 @@ final class ValidacionUsuarios {
         return s == null || s.isEmpty();
     }
 
-    static ResponseStatusException regla(String mensaje) {
+    public static ResponseStatusException regla(String mensaje) {
         return new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, mensaje);
     }
 }

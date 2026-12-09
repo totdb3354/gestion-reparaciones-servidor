@@ -21,11 +21,15 @@ public class JwtUtil {
         this.expiration = expiration;
     }
 
+    /** Claims de la 1.4.0: {@code roles} (efectivos), {@code vr} (versión de los roles, para cerrar la sesión si
+     *  cambian) y {@code rol} (equivalente de la 1.3.1, para que el token valga si hay que volver a ella). */
     public String generateToken(UsuarioPrincipal principal) {
         var builder = Jwts.builder()
                 .subject(principal.getUsername())
                 .claim("idUsu", principal.getIdUsu())
-                .claim("rol",   principal.getRol())
+                .claim("roles", principal.getRoles().stream().map(Enum::name).toList())
+                .claim("vr",    principal.getVersionRoles())
+                .claim("rol",   principal.getRolAntiguo())
                 .issuedAt(new Date())
                 .expiration(new Date(System.currentTimeMillis() + expiration))
                 .signWith(key);

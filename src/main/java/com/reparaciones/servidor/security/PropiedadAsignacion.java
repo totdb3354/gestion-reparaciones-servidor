@@ -12,7 +12,7 @@ import org.springframework.web.server.ResponseStatusException;
 public final class PropiedadAsignacion {
 
     public static final String MSG_NO_ES_TUYA        = "Solo puedes trabajar sobre tus propias asignaciones";
-    public static final String MSG_SOLO_SUPERTECNICO = "Solo el supertécnico puede corregir una reparación ya hecha";
+    public static final String MSG_SOLO_LOGISTICA = "Solo logística puede corregir una reparación ya hecha";
 
     private PropiedadAsignacion() {}
 
@@ -25,16 +25,26 @@ public final class PropiedadAsignacion {
      */
     public static int tecnicoEfectivo(UsuarioPrincipal principal, Integer idTecDueno) {
         Integer propio = principal.getIdTec();
-        if (propio == null || (idTecDueno != null && !idTecDueno.equals(propio))) {
+        // 1.4.0: el trabajo propio es del rol TECNICO; una ficha de técnico sin el rol (un admin migrado) no basta.
+        if (propio == null || !principal.tiene(Rol.TECNICO) || (idTecDueno != null && !idTecDueno.equals(propio))) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, MSG_NO_ES_TUYA);
         }
         return propio;
     }
 
-    /** @throws ResponseStatusException 403 (MSG_SOLO_SUPERTECNICO) si el rol no es SUPERTECNICO. */
-    public static void exigirSupertecnico(UsuarioPrincipal principal) {
-        if (!"SUPERTECNICO".equals(principal.getRol())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, MSG_SOLO_SUPERTECNICO);
+    /** @throws ResponseStatusException 403 (MSG_NO_ES_TUYA) sin el rol TECNICO o sin ficha de técnico: no tiene trabajo
+     *  propio. Para comprobarlo antes de leer la asignación (1.4.0). */
+    public static void exigirTrabajoPropio(UsuarioPrincipal principal) {
+        if (principal.getIdTec() == null || !principal.tiene(Rol.TECNICO)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, MSG_NO_ES_TUYA);
+        }
+    }
+
+    /** @throws ResponseStatusException 403 (MSG_SOLO_LOGISTICA) sin LOGISTICA (antes: si no era SUPERTECNICO; desde la
+     *  1.4.0 también puede el ADMIN, que la incluye). */
+    public static void exigirLogistica(UsuarioPrincipal principal) {
+        if (!principal.tiene(Rol.LOGISTICA)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, MSG_SOLO_LOGISTICA);
         }
     }
 }

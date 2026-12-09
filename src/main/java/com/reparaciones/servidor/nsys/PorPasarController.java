@@ -25,7 +25,7 @@ import java.util.List;
  *  (GET /api/stock-telefonos/por-pasar) sigue allí para la web anterior. */
 @RestController
 @RequestMapping("/api/stock-telefonos/por-pasar")
-@PreAuthorize("hasAnyRole('SUPERTECNICO', 'ADMIN')")
+@PreAuthorize("hasRole('LOGISTICA')")
 public class PorPasarController {
 
     static final String XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";

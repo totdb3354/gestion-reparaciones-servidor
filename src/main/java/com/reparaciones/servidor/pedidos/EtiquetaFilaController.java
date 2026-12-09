@@ -21,7 +21,7 @@ import org.springframework.web.server.ResponseStatusException;
 /** La etiqueta de envio ya generada por ShippyPro, para verla en un dialogo (solo lectura, no se guarda). SUPERTECNICO y ADMIN. */
 @RestController
 @RequestMapping("/api/pedidos")
-@PreAuthorize("hasAnyRole('SUPERTECNICO', 'ADMIN')")
+@PreAuthorize("hasRole('LOGISTICA')")
 public class EtiquetaFilaController {
 
     static final String MSG_SIN_ETIQUETA = "Este pedido no tiene etiqueta generada";

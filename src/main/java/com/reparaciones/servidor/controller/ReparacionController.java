@@ -85,14 +85,14 @@ public class ReparacionController {
     // ── historial ─────────────────────────────────────────────────────────────
 
     /** Trabajos cerrados de un IMEI para el modal «Corregir cliente» (spec 0.9.8 añadido §3.1). */
-    @PreAuthorize("hasAnyRole('SUPERTECNICO','ADMIN')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @GetMapping("/imei/{imei}/cerrados")
     public List<TrabajoCerrado> getCerradosPorImei(@PathVariable String imei) {
         return dao.getCerradosPorImei(imei);
     }
 
     /** Corrige el cliente guardado de unos trabajos cerrados de un IMEI (spec 0.9.8 añadido §3.2). */
-    @PreAuthorize("hasAnyRole('SUPERTECNICO','ADMIN')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PatchMapping("/cliente")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void corregirCliente(@RequestBody CorregirClienteRequest req,
@@ -137,7 +137,7 @@ public class ReparacionController {
      * El día se resuelve en Europe/Madrid (nunca la zona del proceso): a medianoche en el
      * servidor puede seguir siendo el día anterior en UTC, y viceversa.
      */
-    @PreAuthorize("hasAnyRole('SUPERTECNICO','ADMIN')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @GetMapping("/carga-tecnicos")
     public CargaTecnicosRespuesta getCargaTecnicos() {
         CargaAsignacionesService.Estado estado = cargaAsignaciones.cargar();
@@ -197,7 +197,7 @@ public class ReparacionController {
      * Asignaciones completadas hoy (corte = inicio de hoy en Madrid) — "hecho hoy" de la carga v2.
      * El ADMIN reutiliza la vista de asignaciones en solo lectura y también la lee (spec sp7b §4.3).
      */
-    @PreAuthorize("hasAnyRole('SUPERTECNICO','ADMIN')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @GetMapping("/asignaciones/completadas-hoy")
     public List<ReparacionResumen> getAsignacionesCompletadasHoy() {
         return dao.getAsignacionesCompletadasHoy(cutoffInicioDeHoyMadrid());
@@ -217,13 +217,13 @@ public class ReparacionController {
 
     // ── auxiliares ────────────────────────────────────────────────────────────
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @GetMapping("/{idRep}/detalle-edicion")
     public ReparacionDAO.DetalleEdicion getDetalleEdicion(@PathVariable String idRep) {
         return dao.getDetalleEdicion(idRep);
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @GetMapping("/{idRep}/referenciadora")
     public ValorTexto getReferenciadora(@PathVariable String idRep) {
         return new ValorTexto(dao.getReferenciadora(idRep));
@@ -253,7 +253,7 @@ public class ReparacionController {
         return new ValorTexto(dao.getIncidenciaActivaPorImei(imei, tipo));
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @GetMapping("/imei/{imei}/tiene-asignacion")
     public Map<String, Object> existeAsignacionParaTecnico(
             @PathVariable String imei, @RequestParam int tecnico,
@@ -276,7 +276,7 @@ public class ReparacionController {
 
     // ── escritura ─────────────────────────────────────────────────────────────
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PostMapping("/asignaciones")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> insertarAsignacion(@RequestBody AsignacionRequest req,
@@ -295,10 +295,11 @@ public class ReparacionController {
     /**
      * Con {@code idAsignacion} (flujo nuevo y Glass): el técnico es el del token y la asignación debe ser
      * suya; el {@code idTec} del cuerpo se ignora. Sin {@code idAsignacion} (filas y acciones añadidas al
-     * editar una reparación ya hecha): exige SUPERTECNICO y conserva el {@code idTec} del cuerpo, que es el
+     * editar una reparación ya hecha): exige LOGISTICA y conserva el {@code idTec} del cuerpo, que es el
      * técnico original del trabajo (spec web-formulario §5.1).
      */
-    @PreAuthorize("hasAnyRole('SUPERTECNICO','TECNICO')")
+    // 1.4.0: con idAsignacion es trabajo propio (TECNICO); sin ella, una corrección de gestión (exigirLogistica).
+    @PreAuthorize("hasAnyRole('TECNICO','LOGISTICA')")
     @PostMapping("/completa")
     @ResponseStatus(HttpStatus.CREATED)
     public void insertarCompleta(@RequestBody InsertarCompletaRequest req,
@@ -306,9 +307,10 @@ public class ReparacionController {
                                  @RequestHeader(value = RegistroIdempotencia.CABECERA, required = false) String claveIdempotencia) {
         int idTec;
         if (req.idAsignacion() != null) {
+            PropiedadAsignacion.exigirTrabajoPropio(principal);   // antes de leer: sin TECNICO no hay trabajo propio
             idTec = PropiedadAsignacion.tecnicoEfectivo(principal, dao.getIdTecDeAsignacion(req.idAsignacion()));
         } else {
-            PropiedadAsignacion.exigirSupertecnico(principal);
+            PropiedadAsignacion.exigirLogistica(principal);
             idTec = req.idTec();
         }
         var peticion = new PeticionCompleta(req.filas(), req.imei(), idTec,
@@ -331,7 +333,7 @@ public class ReparacionController {
                 });
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PatchMapping("/asignaciones/{idRep}/urgente")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void actualizarUrgente(@PathVariable String idRep, @RequestBody UrgenteRequest req,
@@ -342,7 +344,7 @@ public class ReparacionController {
                 "ID_REP: " + idRep + (imei != null ? ", IMEI: " + imei : "") + ", URGENTE: " + req.urgente());
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PatchMapping("/asignaciones/{idRep}/chasis")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void actualizarChasis(@PathVariable String idRep, @RequestBody ChasisRequest req,
@@ -506,7 +508,7 @@ public class ReparacionController {
         return ", ABRIR: " + (r.abrir() == EstadoAbrir.CREADO ? r.idRepAbrir() : r.abrir().name());
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PatchMapping("/asignaciones/{idRep}")
     public void actualizarAsignacion(@PathVariable String idRep,
                                       @RequestBody ActualizarAsignacionRequest req,
@@ -534,7 +536,7 @@ public class ReparacionController {
                 String.join(", ", cambios));
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PutMapping("/{idRep}")
     public void editarReparacion(@PathVariable String idRep, @RequestBody EditarRequest req,
                                  @AuthenticationPrincipal UsuarioPrincipal principal,
@@ -573,7 +575,7 @@ public class ReparacionController {
                 });
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PostMapping("/{idRep}/incidencia")
     @ResponseStatus(HttpStatus.CREATED)
     public void marcarIncidenciaYAsignar(@PathVariable String idRep,
@@ -599,7 +601,7 @@ public class ReparacionController {
                 });
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @DeleteMapping("/imei/{imei}/incidencia-activa")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void borrarIncidenciaPorImei(@PathVariable String imei,
@@ -609,7 +611,7 @@ public class ReparacionController {
         logDao.insertar(principal.getIdUsu(), "BORRAR_INCIDENCIA_ACTIVA", "IMEI: " + imei + ", TIPO: " + tipo);
     }
 
-    @PreAuthorize("hasAnyRole('SUPERTECNICO','TECNICO')")
+    @PreAuthorize("hasRole('TECNICO')")
     @PostMapping("/{idAsignacion}/agotar-componente")
     @ResponseStatus(HttpStatus.CREATED)
     public void agotarComponente(@PathVariable String idAsignacion,
@@ -631,7 +633,7 @@ public class ReparacionController {
                 });
     }
 
-    @PreAuthorize("hasAnyRole('SUPERTECNICO','TECNICO')")
+    @PreAuthorize("hasRole('TECNICO')")
     @PostMapping("/{idAsignacion}/filas")
     @ResponseStatus(HttpStatus.CREATED)
     public ValorTexto guardarFilaIndividual(@PathVariable String idAsignacion,
@@ -652,7 +654,7 @@ public class ReparacionController {
                 });
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @DeleteMapping("/asignaciones/{idAsig}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void eliminarAsignacion(@PathVariable String idAsig,
@@ -673,7 +675,7 @@ public class ReparacionController {
                 req != null ? req.motivo() : null);
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @DeleteMapping("/{idRep}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void eliminar(@PathVariable String idRep,
@@ -698,7 +700,7 @@ public class ReparacionController {
     // La variable de ruta se llama idRep en el contrato, pero es el id de la asignación: el borrador
     // solo se lee, guarda y borra sobre una asignación propia (PropiedadAsignacion).
 
-    @PreAuthorize("hasAnyRole('SUPERTECNICO','TECNICO')")
+    @PreAuthorize("hasRole('TECNICO')")
     @GetMapping("/{idRep}/borrador")
     public ContenidoBorrador getBorrador(@PathVariable String idRep,
                                          @AuthenticationPrincipal UsuarioPrincipal principal) {
@@ -706,7 +708,7 @@ public class ReparacionController {
         return new ContenidoBorrador(borradorDao.get(idRep));
     }
 
-    @PreAuthorize("hasAnyRole('SUPERTECNICO','TECNICO')")
+    @PreAuthorize("hasRole('TECNICO')")
     @PutMapping("/{idRep}/borrador")
     public void guardarBorrador(@PathVariable String idRep, @RequestBody BorradorRequest req,
                                 @AuthenticationPrincipal UsuarioPrincipal principal) {
@@ -714,7 +716,7 @@ public class ReparacionController {
         borradorDao.guardar(idRep, req.contenido());
     }
 
-    @PreAuthorize("hasAnyRole('SUPERTECNICO','TECNICO')")
+    @PreAuthorize("hasRole('TECNICO')")
     @DeleteMapping("/{idRep}/borrador")
     public void eliminarBorrador(@PathVariable String idRep,
                                  @AuthenticationPrincipal UsuarioPrincipal principal) {

@@ -6,6 +6,8 @@ import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.stereotype.Service;
 
+import java.util.Arrays;
+
 @Service
 public class UserDetailsServiceImpl implements UserDetailsService {
 
@@ -15,26 +17,30 @@ public class UserDetailsServiceImpl implements UserDetailsService {
         this.jdbc = jdbc;
     }
 
+    /** Desde la 1.4.0 (spec 2026-12-03 §5.3): puede entrar quien tiene {@code Usuario.ACTIVO = 1} (antes, su ficha de
+     *  técnico activa) y sus roles son los marcados en {@code Usuario_Rol}. Sin ningún rol no entra. */
     @Override
     public UserDetails loadUserByUsername(String username) throws UsernameNotFoundException {
-        // ACTIVO está en Tecnico, no en Usuario. Los admins (ID_TEC IS NULL) siempre pueden entrar.
         String sql = """
-                SELECT u.ID_USU, u.NOMBRE_USUARIO, u.PASSWORD, u.ROL, u.ID_TEC
+                SELECT u.ID_USU, u.NOMBRE_USUARIO, u.PASSWORD, u.ID_TEC, u.VERSION_ROLES,
+                       (SELECT GROUP_CONCAT(r.ROL) FROM Usuario_Rol r WHERE r.ID_USU = u.ID_USU) AS ROLES
                 FROM Usuario u
-                LEFT JOIN Tecnico t ON u.ID_TEC = t.ID_TEC
                 WHERE u.NOMBRE_USUARIO = ?
-                  AND (u.ID_TEC IS NULL OR t.ACTIVO = 1)
+                  AND u.ACTIVO = 1
                 """;
 
         return jdbc.query(sql, rs -> {
             if (!rs.next()) throw new UsernameNotFoundException("Usuario no encontrado: " + username);
+            String roles = rs.getString("ROLES");
+            if (roles == null || roles.isBlank()) throw new UsernameNotFoundException("Usuario sin roles: " + username);
             int     idUsu         = rs.getInt("ID_USU");
             String  nombreUsuario = rs.getString("NOMBRE_USUARIO");
             String  password      = rs.getString("PASSWORD");
-            String  rol           = rs.getString("ROL");
             int     idTecRaw      = rs.getInt("ID_TEC");
             Integer idTec         = rs.wasNull() ? null : idTecRaw;
-            return new UsuarioPrincipal(idUsu, nombreUsuario, password, rol, idTec);
+            int     versionRoles  = rs.getInt("VERSION_ROLES");
+            return new UsuarioPrincipal(idUsu, nombreUsuario, password,
+                    RolesEfectivos.desdeTextos(Arrays.asList(roles.split(","))), idTec, versionRoles);
         }, username);
     }
 }

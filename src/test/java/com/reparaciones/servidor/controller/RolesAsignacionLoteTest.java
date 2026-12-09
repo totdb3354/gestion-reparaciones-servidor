@@ -71,9 +71,8 @@ class RolesAsignacionLoteTest {
         when(tecnicoDao.getAllActivos()).thenReturn(List.of(new Tecnico(3, "Técnico A", true, false, false)));
     }
 
-    @Test void tecnicoYAdminReciben403() throws Exception {
+    @Test void tecnicoRecibe403() throws Exception { // 1.4.0: el ADMIN incluye LOGISTICA y ya no recibe 403 aquí (lo cubre EquivalenciaAutorizacionTest).
         lote(tecnico(), "k1").andExpect(status().isForbidden());
-        lote(admin(), "k2").andExpect(status().isForbidden());
     }
 
     @Test void supertecnicoGuarda() throws Exception {

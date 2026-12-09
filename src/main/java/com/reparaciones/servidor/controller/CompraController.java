@@ -46,19 +46,19 @@ public class CompraController {
         this.registroBloques = registroBloques;
     }
 
-    @PreAuthorize("hasAnyRole('SUPERTECNICO', 'ADMIN')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @GetMapping
     public List<CompraComponente> getAll() {
         return dao.getAll();
     }
 
-    @PreAuthorize("hasAnyRole('SUPERTECNICO', 'ADMIN')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @GetMapping("/cantidad-en-camino/{idCom}")
     public ValorEntero getCantidadEnCamino(@PathVariable int idCom) {
         return new ValorEntero(dao.getCantidadEnCaminoPorComponente(idCom));
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public void insertar(@RequestBody InsertarRequest req,
@@ -80,7 +80,7 @@ public class CompraController {
                 "COMPONENTE: " + tipo + ", PROVEEDOR: " + proveedor + ", CANT: " + req.cantidad());
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PutMapping("/{idCompra}")
     public void editar(@PathVariable int idCompra, @RequestBody EditarRequest req,
                        @AuthenticationPrincipal UsuarioPrincipal principal) {
@@ -104,7 +104,7 @@ public class CompraController {
         logDao.insertar(principal.getIdUsu(), "EDITAR_PEDIDO", "ID_COMPRA: " + idCompra);
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PatchMapping("/{idCompra}/confirmar-recibido")
     public void confirmarRecibido(@PathVariable int idCompra, @RequestBody UpdatedAtRequest req,
                                   @AuthenticationPrincipal UsuarioPrincipal principal) {
@@ -117,7 +117,7 @@ public class CompraController {
         logDao.insertar(principal.getIdUsu(), "RECIBIR_PEDIDO", detalle);
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PatchMapping("/{idCompra}/confirmar-parcial")
     public void confirmarParcial(@PathVariable int idCompra, @RequestBody ConfirmarParcialRequest req,
                                  @AuthenticationPrincipal UsuarioPrincipal principal) {
@@ -128,7 +128,7 @@ public class CompraController {
                 "ID_COMPRA: " + idCompra + ", CANT_RECIBIDA: " + req.cantidadRecibida());
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PatchMapping("/{idCompra}/recibir-resto")
     public void recibirResto(@PathVariable int idCompra, @RequestBody RecibirRestoRequest req,
                              @AuthenticationPrincipal UsuarioPrincipal principal) {
@@ -138,7 +138,7 @@ public class CompraController {
         logDao.insertar(principal.getIdUsu(), "RECIBIR_RESTO", "ID_COMPRA: " + idCompra);
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PatchMapping("/{idCompra}/confirmar-alterado")
     public void confirmarAlterado(@PathVariable int idCompra, @RequestBody UpdatedAtRequest req,
                                   @AuthenticationPrincipal UsuarioPrincipal principal) {
@@ -147,7 +147,7 @@ public class CompraController {
         logDao.insertar(principal.getIdUsu(), "CONFIRMAR_ALTERADO", "ID_COMPRA: " + idCompra);
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PatchMapping("/{idCompra}/cancelar")
     public void cancelar(@PathVariable int idCompra, @RequestBody UpdatedAtRequest req,
                          @AuthenticationPrincipal UsuarioPrincipal principal) {
@@ -155,7 +155,7 @@ public class CompraController {
         logDao.insertar(principal.getIdUsu(), "CANCELAR_PEDIDO", "ID_COMPRA: " + idCompra);
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PatchMapping("/{idCompra}/confirmar")
     public void confirmar(@PathVariable int idCompra, @RequestBody UpdatedAtRequest req,
                           @AuthenticationPrincipal UsuarioPrincipal principal) {
@@ -163,7 +163,7 @@ public class CompraController {
         logDao.insertar(principal.getIdUsu(), "CONFIRMAR_PEDIDO", "ID_COMPRA: " + idCompra);
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @DeleteMapping("/{idCompra}")
     public void borrar(@PathVariable int idCompra,
                        @AuthenticationPrincipal UsuarioPrincipal principal) {
@@ -172,7 +172,7 @@ public class CompraController {
         vaciado.ifPresent(idBloque -> registroBloques.vaciado(principal.getIdUsu(), idBloque));
     }
 
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @PatchMapping("/{idCompra}/desrecibir")
     public void desrecibir(@PathVariable int idCompra, @RequestBody UpdatedAtRequest req,
                            @AuthenticationPrincipal UsuarioPrincipal principal) {

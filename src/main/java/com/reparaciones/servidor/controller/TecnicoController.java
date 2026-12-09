@@ -37,7 +37,7 @@ public class TecnicoController {
     /** Habilita/deshabilita al técnico para la glass automática del modal de asignación
      *  (spec 2026-09-05-glass-prediccion, §3.2). Solo SuperTécnico: Admin ve el diálogo pero no edita (403 aquí). */
     @PatchMapping("/{idTec}/glass")
-    @PreAuthorize("hasRole('SUPERTECNICO')")
+    @PreAuthorize("hasRole('LOGISTICA')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void setGlass(@PathVariable int idTec, @RequestBody GlassRequest req,
                          @AuthenticationPrincipal UsuarioPrincipal principal) {
