@@ -19,6 +19,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -63,6 +64,23 @@ public class IncidenciasService {
         return LocalDateTime.now(clock.withZone(ZONA));
     }
 
+    /** Las horas del espejo están en hora de Madrid; la API las manda en UTC, como el resto del ERP (la web las pasa a Madrid). */
+    static LocalDateTime aUtc(LocalDateTime t) {
+        return t == null ? null : t.atZone(ZONA).withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime();
+    }
+
+    private static Mini aUtc(Mini m) {
+        return new Mini(m.id(), m.numero(), m.modelo(), m.estado(), aUtc(m.creada()), m.motivoTexto(), m.solucion(), m.archivo());
+    }
+
+    private static List<Mini> aUtcMinis(List<Mini> l) {
+        return l.stream().map(IncidenciasService::aUtc).toList();
+    }
+
+    private static Importacion aUtc(Importacion i) {
+        return new Importacion(i.id(), i.fichero(), i.fechaCopia(), aUtc(i.inicio()), aUtc(i.fin()), i.resultado(), i.total(), i.motivo());
+    }
+
     public Lista lista() {
         LocalDateTime ahora = ahora();
         Map<Integer, List<String>> motivos = dao.motivosCliente();
@@ -77,11 +95,12 @@ public class IncidenciasService {
         if (f.creada() != null)
             dias = ReglasIncidencia.dias(f.creada(), FINALES.contains(f.estado()) && f.estadoDesde() != null ? f.estadoDesde() : ahora);
         int pedidosCliente = f.cliente() == null ? 0 : pedidos.getOrDefault(Nombres.normalizar(f.cliente()), 0);
-        return new Resumen(f.id(), f.numero(), f.caja(), f.creada(), f.aviso(), f.cliente(), pedidosCliente, f.pedido(), f.compra(),
-                f.sku(), f.modelo(), f.imei(), f.imeiNuevo(), motivos, f.motivoTexto(), f.estado(), f.estadoDesde(), f.comoLlega(),
+        long diasEnPaso = f.estadoDesde() == null ? 0 : ReglasIncidencia.dias(f.estadoDesde(), ahora);
+        return new Resumen(f.id(), f.numero(), f.caja(), aUtc(f.creada()), f.aviso(), f.cliente(), pedidosCliente, f.pedido(), f.compra(),
+                f.sku(), f.modelo(), f.imei(), f.imeiNuevo(), motivos, f.motivoTexto(), f.estado(), aUtc(f.estadoDesde()), f.comoLlega(),
                 f.atascada(), f.llegada() != null, f.solucion(), aviso,
                 ReglasIncidencia.quienToca(f.estado(), f.comoLlega(), f.atascada()),
-                ReglasIncidencia.fueraDeGarantia(f.compra(), f.creada()), dias);
+                ReglasIncidencia.fueraDeGarantia(f.compra(), f.creada()), dias, diasEnPaso);
     }
 
     public EstadoEspejo estadoEspejo() {
@@ -94,9 +113,9 @@ public class IncidenciasService {
         LocalDate hoy = ahora.toLocalDate();
         boolean hayDeHoy = ultimas.stream().anyMatch(i -> hoy.equals(i.fechaCopia()));
         boolean falta = activo && ahora.getHour() >= 9 && !hayDeHoy;
-        return new EstadoEspejo(activo, fechaDatos, ultima == null ? null : ultima.fichero(),
+        return new EstadoEspejo(activo, aUtc(fechaDatos), ultima == null ? null : ultima.fichero(),
                 ultima == null ? null : ultima.resultado(), ultima == null ? null : ultima.motivo(),
-                ultima == null ? null : ultima.fin(), falta, ok.map(IncidenciasDAO.UltimaOk::modoPrueba).orElse(false));
+                ultima == null ? null : aUtc(ultima.fin()), falta, ok.map(IncidenciasDAO.UltimaOk::modoPrueba).orElse(false));
     }
 
     public Optional<Ficha> ficha(int id) {
@@ -120,12 +139,15 @@ public class IncidenciasService {
         Persona llegadaQuien = f.llegadaQuien() == null && f.llegadaIdUsu() == null ? null
                 : new Persona(f.llegadaQuien(), f.llegadaIdUsu());
 
-        return Optional.of(new Ficha(resumen, f.fechaAprox(), f.recogidaNum(), f.seguimientoLlegada(), r.llegada(), llegadaQuien,
+        return Optional.of(new Ficha(resumen, f.fechaAprox(), f.recogidaNum(), f.seguimientoLlegada(), aUtc(r.llegada()), llegadaQuien,
                 f.llegaCaja(), f.llegaComplementos(), reparador, tecnicos, f.solucionMotivo(), f.presupuesto(), f.acepta(),
                 f.diagnosticoTexto(), motivos.getOrDefault("ENCONTRADO", List.of()), f.vueltaTransportista(), f.vueltaSeguimiento(),
                 f.vueltaFecha(), f.vueltaJunto(), f.cierreMotivo(), f.docTipo(), f.docNum(), f.telefono(), f.email(), f.direccion(),
                 f.webCasoId(), f.webEnvio(), f.excelEstado(), f.excelTecnicos(), f.excelCheckImei(), f.excelRecepcion(),
-                dao.fotos(id), dao.notas(id), dao.historial(id), mismaCaja, otrasAbiertas, yaVino, origen(id, r.imei()), erp(r)));
+                dao.fotos(id),
+                dao.notas(id).stream().map(n -> new NotaVista(aUtc(n.fecha()), n.quien(), n.texto())).toList(),
+                dao.historial(id).stream().map(c -> new CambioVista(aUtc(c.fecha()), c.quien(), c.campo(), c.antes(), c.despues())).toList(),
+                aUtcMinis(mismaCaja), aUtcMinis(otrasAbiertas), aUtcMinis(yaVino), aUtcMinis(origen(id, r.imei())), erp(r)));
     }
 
     private static ReparadorVista reparador(FilaTecnico t) {
@@ -192,7 +214,7 @@ public class IncidenciasService {
             noTraducido = leerParte(idImp, "NO_TRADUCIDO", ok.get().noTraducido(),
                     new TypeReference<List<NoTraducidoVista>>() {}, List.of());
         }
-        return new Importaciones(ultimas, porEstado, noTraducido);
+        return new Importaciones(ultimas.stream().map(IncidenciasService::aUtc).toList(), porEstado, noTraducido);
     }
 
     private <T> T leerParte(int idImp, String columna, String texto, TypeReference<T> tipo, T vacio) {

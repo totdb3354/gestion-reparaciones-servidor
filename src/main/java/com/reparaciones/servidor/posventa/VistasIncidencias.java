@@ -25,7 +25,7 @@ public final class VistasIncidencias {
             List<String> motivos, @Schema(nullable = true) String motivoTexto, String estado,
             @Schema(nullable = true) LocalDateTime estadoDesde, @Schema(nullable = true) String comoLlega, boolean atascada,
             boolean llegada, @Schema(nullable = true) String solucion, @Schema(nullable = true) String avisoTarde,
-            @Schema(nullable = true) String quienToca, @Schema(nullable = true) Boolean fueraDeGarantia, long dias) {}
+            @Schema(nullable = true) String quienToca, @Schema(nullable = true) Boolean fueraDeGarantia, long dias, long diasEnPaso) {}
 
     public record Lista(EstadoEspejo espejo, Map<String, String> motivos, List<Resumen> incidencias) {}
 

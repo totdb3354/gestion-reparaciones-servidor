@@ -77,7 +77,7 @@ class IncidenciasServiceTest {
         assertFalse(en(dao, true, "2026-12-10T07:59:00Z").estadoEspejo().faltaCopiaDeHoy());   // 8:59
         assertTrue(en(dao, true, "2026-12-10T08:00:00Z").estadoEspejo().faltaCopiaDeHoy());    // 9:00
         EstadoEspejo e = s.estadoEspejo();
-        assertEquals(LocalDate.of(2026, 12, 9).atStartOfDay(), e.fechaDatos());
+        assertEquals(LocalDateTime.of(2026, 12, 8, 23, 0), e.fechaDatos()); // 00:00 de Madrid en UTC
         assertTrue(e.modoPrueba());
         importaciones("RECHAZADO", LocalDate.of(2026, 12, 10));
         EstadoEspejo r = s.estadoEspejo();
@@ -209,7 +209,8 @@ class IncidenciasServiceTest {
         when(dao.ultimaOk()).thenReturn(Optional.of(new UltimaOk(7, LocalDate.of(2026, 12, 10), null,false, "{\"abierta\":3,\"cerrada\":9}",
                 "[{\"tipo\":\"ESTADO\",\"valor\":\"roto\"")));
         Importaciones i = s.importaciones();
-        assertEquals(List.of(ultima), i.ultimas());
+        assertEquals(List.of(new Importacion(7, "f.xlsx", LocalDate.of(2026, 12, 10), null, LocalDateTime.of(2026, 12, 10, 2, 0), "OK", 10, null)),
+                i.ultimas());
         assertEquals(Map.of("abierta", 3, "cerrada", 9), i.porEstado());
         assertEquals(List.of(), i.noTraducido());
     }
@@ -228,5 +229,55 @@ class IncidenciasServiceTest {
         when(dao.ultimaOk()).thenReturn(Optional.of(new UltimaOk(7, LocalDate.of(2026, 12, 10), null,false, null,
                 "[{\"tipo\":\"ESTADO\",\"valor\":\"raro\",\"cuantas\":2,\"ejemplo\":\"INC-5\",\"nuevo\":\"futuro\"}]")));
         assertEquals(List.of(new NoTraducidoVista("ESTADO", "raro", 2, "INC-5")), s.importaciones().noTraducido());
+    }
+
+    private Resumen unResumen(LocalDateTime creada, LocalDateTime desde) {
+        when(dao.resumenes()).thenReturn(List.of(fila(1, "llegada", creada, desde)));
+        when(dao.motivosCliente()).thenReturn(Map.of());
+        when(dao.pedidosPorCliente()).thenReturn(Map.of());
+        when(dao.catalogoMotivos()).thenReturn(Map.of());
+        when(dao.importaciones(10)).thenReturn(List.of());
+        when(dao.ultimaOk()).thenReturn(Optional.empty());
+        return s.lista().incidencias().get(0);
+    }
+
+    @Test void lasHorasSalenEnUtcEnInviernoYEnVerano() {
+        Resumen inv = unResumen(LocalDateTime.of(2026, 12, 10, 2, 0), LocalDateTime.of(2026, 12, 9, 11, 0));
+        assertEquals(LocalDateTime.of(2026, 12, 10, 1, 0), inv.creada());
+        assertEquals(LocalDateTime.of(2026, 12, 9, 10, 0), inv.estadoDesde());
+        Resumen ver = unResumen(LocalDateTime.of(2026, 7, 10, 2, 0), null);
+        assertEquals(LocalDateTime.of(2026, 7, 10, 0, 0), ver.creada());
+        assertNull(ver.estadoDesde());
+    }
+
+    @Test void elEstadoDelEspejoSacaLasHorasEnUtc() {
+        when(dao.importaciones(10)).thenReturn(List.of(new Importacion(1, "f.xlsx", LocalDate.of(2026, 12, 10), null,
+                LocalDateTime.of(2026, 12, 10, 3, 0), "OK", 10, null)));
+        when(dao.ultimaOk()).thenReturn(Optional.of(new UltimaOk(1, LocalDate.of(2026, 12, 10),
+                LocalDateTime.of(2026, 12, 10, 2, 30), false, null, null)));
+        EstadoEspejo e = s.estadoEspejo();
+        assertEquals(LocalDateTime.of(2026, 12, 10, 1, 30), e.fechaDatos());
+        assertEquals(LocalDateTime.of(2026, 12, 10, 2, 0), e.ultimoFin());
+    }
+
+    @Test void laFichaConvierteSusHorasPeroNoLasDelTallerDelErp() {
+        FilaResumen r = fila(30, "llegada", LocalDateTime.of(2026, 12, 1, 9, 0), LocalDateTime.of(2026, 12, 9, 9, 0));
+        fichaBase(r);
+        LocalDateTime erpAsig = LocalDateTime.of(2026, 12, 2, 8, 0), erpFin = LocalDateTime.of(2026, 12, 3, 8, 0);
+        when(dao.taller(any())).thenReturn(List.of(new TallerVista("R1", erpAsig, erpFin, "Ana")));
+        when(dao.notas(30)).thenReturn(List.of(new NotaVista(LocalDateTime.of(2026, 12, 5, 10, 0), new Persona("Ana", null), "hola")));
+        when(dao.historial(30)).thenReturn(List.of(new CambioVista(LocalDateTime.of(2026, 7, 5, 10, 0), new Persona("Ana", null), "estado", "a", "b")));
+        Ficha f = s.ficha(30).orElseThrow();
+        assertEquals(LocalDateTime.of(2026, 12, 9, 8, 0), f.llegada());
+        assertEquals(LocalDateTime.of(2026, 12, 5, 9, 0), f.notas().get(0).fecha());
+        assertEquals(LocalDateTime.of(2026, 7, 5, 8, 0), f.historial().get(0).fecha());
+        assertEquals(erpAsig, f.erp().taller().get(0).fechaAsig());
+        assertEquals(erpFin, f.erp().taller().get(0).fechaFin());
+    }
+
+    @Test void diasEnPasoSonDiasNaturalesCompletosDesdeElCambioDeEstado() {
+        // ahora = 10/12 09:30 Madrid; 5/12 10:30 -> 4 días y 23 h
+        assertEquals(4, unResumen(LocalDateTime.of(2026, 11, 1, 9, 0), LocalDateTime.of(2026, 12, 5, 10, 30)).diasEnPaso());
+        assertEquals(0, unResumen(LocalDateTime.of(2026, 11, 1, 9, 0), null).diasEnPaso());
     }
 }
