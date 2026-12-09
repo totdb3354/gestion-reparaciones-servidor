@@ -28,7 +28,7 @@ import static org.junit.jupiter.api.Assertions.fail;
  * la de su clase), una línea por método público de controlador: {@code firma<TAB>expresión}. Cada expresión antigua
  * se evalúa con el rol único de entonces y la actual con los roles efectivos equivalentes.
  */
-class EquivalenciaAutorizacionTest {
+public class EquivalenciaAutorizacionTest {
 
     private static final Path INSTANTANEA = Path.of("src/test/resources/autorizacion-1.3.1.txt");
     private static final List<String> ROLES_ANTIGUOS = List.of("TECNICO", "SUPERTECNICO", "ADMIN");
@@ -36,7 +36,7 @@ class EquivalenciaAutorizacionTest {
     /** Raíz de la expresión: solo lo que usan las {@code @PreAuthorize} del servidor. */
     public static final class Raiz {
         private final Set<String> roles;
-        Raiz(Set<String> roles) { this.roles = roles; }
+        public Raiz(Set<String> roles) { this.roles = roles; }
         public boolean hasRole(String r) { return roles.contains(r); }
         public boolean hasAnyRole(String... rs) { return Arrays.stream(rs).anyMatch(roles::contains); }
         public boolean isAuthenticated() { return true; }

@@ -924,4 +924,22 @@ class OpenApiContractTest {
         objeto.fieldNames().forEachRemaining(lista::add);
         return lista;
     }
+
+    /** 1.6.0 (Posventa › Incidencias): rutas de solo lectura y sus esquemas. */
+    @Test void elContratoPublicaLasIncidencias() throws Exception {
+        String token = jwtUtil.generateToken(new UsuarioPrincipal(1, "admin", "", "ADMIN", null));
+        var res = mvc.perform(get("/v3/api-docs").header("Authorization", "Bearer " + token)).andReturn().getResponse();
+        assertEquals(200, res.getStatus());
+        JsonNode doc = JSON.readTree(res.getContentAsString());
+        JsonNode paths = doc.get("paths");
+        for (String ruta : List.of("/api/incidencias", "/api/incidencias/{id}", "/api/incidencias/contador",
+                "/api/incidencias/importaciones", "/api/incidencias/imeis-abiertos")) {
+            assertTrue(paths.path(ruta).has("get"), () -> "falta GET " + ruta);
+            assertEquals(1, paths.path(ruta).size(), () -> ruta + " solo debe tener GET");
+        }
+        assertTrue(refDeLaRespuesta(paths, "/api/incidencias", "get", "200").contains("Lista"));
+        assertTrue(refDeLaRespuesta(paths, "/api/incidencias/{id}", "get", "200").contains("Ficha"));
+        assertTrue(refDeLaRespuesta(paths, "/api/incidencias/importaciones", "get", "200").contains("Importaciones"));
+        assertTrue(refDeLaRespuesta(paths, "/api/incidencias/contador", "get", "200").contains("Contador"));
+    }
 }
