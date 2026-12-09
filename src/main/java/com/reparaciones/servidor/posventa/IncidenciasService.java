@@ -1,6 +1,8 @@
 package com.reparaciones.servidor.posventa;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.reparaciones.servidor.posventa.IncidenciasDAO.FilaFicha;
 import com.reparaciones.servidor.posventa.IncidenciasDAO.FilaResumen;
@@ -9,6 +11,8 @@ import com.reparaciones.servidor.posventa.IncidenciasDAO.Origen;
 import com.reparaciones.servidor.posventa.VistasIncidencias.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
@@ -33,11 +37,13 @@ public class IncidenciasService {
 
     private static final long SEGUNDOS_CONTADOR = 60;
     private static final int SALTOS_ORIGEN = 6;
+    private static final Logger log = LoggerFactory.getLogger(IncidenciasService.class);
 
     private final IncidenciasDAO dao;
     private final boolean activo;
     private final Clock clock;
-    private final ObjectMapper json = new ObjectMapper();
+    /** Tolerante: un campo nuevo en el JSON guardado no rompe la lectura. */
+    private final ObjectMapper json = new ObjectMapper().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
     private Contador contadorGuardado;
     private LocalDateTime contadorCalculado;
@@ -173,21 +179,29 @@ public class IncidenciasService {
         return r;
     }
 
+    /** Diagnóstico de la última importación aplicada. Un JSON guardado que no se lee no tumba el panel: esa parte sale vacía. */
     public Importaciones importaciones() {
         List<Importacion> ultimas = dao.importaciones(10);
         Map<String, Integer> porEstado = new LinkedHashMap<>();
         List<NoTraducidoVista> noTraducido = List.of();
         Optional<IncidenciasDAO.UltimaOk> ok = dao.ultimaOk();
         if (ok.isPresent()) {
-            try {
-                if (ok.get().porEstado() != null)
-                    porEstado = json.readValue(ok.get().porEstado(), new TypeReference<LinkedHashMap<String, Integer>>() {});
-                if (ok.get().noTraducido() != null)
-                    noTraducido = json.readValue(ok.get().noTraducido(), new TypeReference<List<NoTraducidoVista>>() {});
-            } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
-                throw new IllegalStateException("JSON de la importación ilegible", e);
-            }
+            int idImp = ok.get().id();
+            porEstado = leerParte(idImp, "POR_ESTADO", ok.get().porEstado(),
+                    new TypeReference<LinkedHashMap<String, Integer>>() {}, new LinkedHashMap<>());
+            noTraducido = leerParte(idImp, "NO_TRADUCIDO", ok.get().noTraducido(),
+                    new TypeReference<List<NoTraducidoVista>>() {}, List.of());
         }
         return new Importaciones(ultimas, porEstado, noTraducido);
+    }
+
+    private <T> T leerParte(int idImp, String columna, String texto, TypeReference<T> tipo, T vacio) {
+        if (texto == null) return vacio;
+        try {
+            return json.readValue(texto, tipo);
+        } catch (JsonProcessingException e) {
+            log.warn("Importación {}: {} no se puede leer, se muestra vacío", idImp, columna, e);
+            return vacio;
+        }
     }
 }

@@ -73,7 +73,7 @@ class IncidenciasServiceTest {
 
     @Test void faltaLaCopiaDeHoyDesdeLasNueve() {
         when(dao.importaciones(10)).thenReturn(List.of(new Importacion(1, "f.xlsx", LocalDate.of(2026, 12, 9), null, null, "OK", 10, null)));
-        when(dao.ultimaOk()).thenReturn(Optional.of(new UltimaOk(LocalDate.of(2026, 12, 9), null, true, null, null)));
+        when(dao.ultimaOk()).thenReturn(Optional.of(new UltimaOk(7, LocalDate.of(2026, 12, 9), null, true, null, null)));
         assertFalse(en(dao, true, "2026-12-10T07:59:00Z").estadoEspejo().faltaCopiaDeHoy());   // 8:59
         assertTrue(en(dao, true, "2026-12-10T08:00:00Z").estadoEspejo().faltaCopiaDeHoy());    // 9:00
         EstadoEspejo e = s.estadoEspejo();
@@ -193,7 +193,7 @@ class IncidenciasServiceTest {
 
     @Test void importacionesLeeElJsonDeLaUltimaAplicada() {
         when(dao.importaciones(10)).thenReturn(List.of());
-        when(dao.ultimaOk()).thenReturn(Optional.of(new UltimaOk(LocalDate.of(2026, 12, 10), null, false, "{\"abierta\":3,\"cerrada\":9}",
+        when(dao.ultimaOk()).thenReturn(Optional.of(new UltimaOk(7, LocalDate.of(2026, 12, 10), null,false, "{\"abierta\":3,\"cerrada\":9}",
                 "[{\"tipo\":\"ESTADO\",\"valor\":\"raro\",\"cuantas\":2,\"ejemplo\":\"INC-5\"}]")));
         Importaciones i = s.importaciones();
         assertEquals(Map.of("abierta", 3, "cerrada", 9), i.porEstado());
@@ -201,5 +201,32 @@ class IncidenciasServiceTest {
         when(dao.ultimaOk()).thenReturn(Optional.empty());
         assertTrue(s.importaciones().porEstado().isEmpty());
         assertTrue(s.importaciones().noTraducido().isEmpty());
+    }
+
+    @Test void unJsonIlegibleNoTumbaLasImportaciones() {
+        Importacion ultima = new Importacion(7, "f.xlsx", LocalDate.of(2026, 12, 10), null, LocalDateTime.of(2026, 12, 10, 3, 0), "OK", 10, null);
+        when(dao.importaciones(10)).thenReturn(List.of(ultima));
+        when(dao.ultimaOk()).thenReturn(Optional.of(new UltimaOk(7, LocalDate.of(2026, 12, 10), null,false, "{\"abierta\":3,\"cerrada\":9}",
+                "[{\"tipo\":\"ESTADO\",\"valor\":\"roto\"")));
+        Importaciones i = s.importaciones();
+        assertEquals(List.of(ultima), i.ultimas());
+        assertEquals(Map.of("abierta", 3, "cerrada", 9), i.porEstado());
+        assertEquals(List.of(), i.noTraducido());
+    }
+
+    @Test void unPorEstadoIlegibleNoTumbaLasImportaciones() {
+        when(dao.importaciones(10)).thenReturn(List.of());
+        when(dao.ultimaOk()).thenReturn(Optional.of(new UltimaOk(7, LocalDate.of(2026, 12, 10), null,false, "no es json",
+                "[{\"tipo\":\"ESTADO\",\"valor\":\"raro\",\"cuantas\":2,\"ejemplo\":\"INC-5\"}]")));
+        Importaciones i = s.importaciones();
+        assertTrue(i.porEstado().isEmpty());
+        assertEquals(List.of(new NoTraducidoVista("ESTADO", "raro", 2, "INC-5")), i.noTraducido());
+    }
+
+    @Test void unCampoDesconocidoEnElJsonNoImpideLeerlo() {
+        when(dao.importaciones(10)).thenReturn(List.of());
+        when(dao.ultimaOk()).thenReturn(Optional.of(new UltimaOk(7, LocalDate.of(2026, 12, 10), null,false, null,
+                "[{\"tipo\":\"ESTADO\",\"valor\":\"raro\",\"cuantas\":2,\"ejemplo\":\"INC-5\",\"nuevo\":\"futuro\"}]")));
+        assertEquals(List.of(new NoTraducidoVista("ESTADO", "raro", 2, "INC-5")), s.importaciones().noTraducido());
     }
 }

@@ -45,7 +45,7 @@ public class IncidenciasDAO {
             + " WHERE ARCHIVO = 0 AND ESTADO NOT IN ('enviada','cerrada')";
     static final String SQL_IMPORTACIONES = "SELECT ID_IMP, FICHERO, FECHA_COPIA, INICIO, FIN, RESULTADO, TOTAL, MOTIVO"
             + " FROM Incidencia_importacion ORDER BY ID_IMP DESC LIMIT ?";
-    static final String SQL_ULTIMA_OK = "SELECT FECHA_COPIA, FECHA_DATOS, MODO_PRUEBA, POR_ESTADO, NO_TRADUCIDO"
+    static final String SQL_ULTIMA_OK = "SELECT ID_IMP, FECHA_COPIA, FECHA_DATOS, MODO_PRUEBA, POR_ESTADO, NO_TRADUCIDO"
             + " FROM Incidencia_importacion WHERE RESULTADO = 'OK' ORDER BY ID_IMP DESC LIMIT 1";
 
     static final String SQL_FILA = "SELECT " + COLS_RESUMEN + ", FECHA_APROX, RECOGIDA_NUM, SEGUIMIENTO_LLEGADA, LLEGADA_QUIEN,"
@@ -85,7 +85,7 @@ public class IncidenciasDAO {
 
     public record FilaImei(int idInc, String numero, String estado, String imei, String imeiNuevo) {}
 
-    public record UltimaOk(LocalDate fechaCopia, LocalDateTime fechaDatos, boolean modoPrueba, String porEstado, String noTraducido) {}
+    public record UltimaOk(int id, LocalDate fechaCopia,LocalDateTime fechaDatos, boolean modoPrueba, String porEstado, String noTraducido) {}
 
     private final JdbcTemplate jdbc;
 
@@ -201,7 +201,7 @@ public class IncidenciasDAO {
     }
 
     public Optional<UltimaOk> ultimaOk() {
-        return jdbc.query(SQL_ULTIMA_OK, (rs, n) -> new UltimaOk(fecha(rs, "FECHA_COPIA"), fechaHora(rs, "FECHA_DATOS"),
+        return jdbc.query(SQL_ULTIMA_OK, (rs, n) -> new UltimaOk(rs.getInt("ID_IMP"), fecha(rs, "FECHA_COPIA"), fechaHora(rs, "FECHA_DATOS"),
                 rs.getBoolean("MODO_PRUEBA"), rs.getString("POR_ESTADO"), rs.getString("NO_TRADUCIDO"))).stream().findFirst();
     }
 
