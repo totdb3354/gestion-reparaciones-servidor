@@ -92,7 +92,13 @@ public class ClienteDrive {
 
     /** Los ficheros «Items_*.xlsx» de la carpeta, recorriendo todas las páginas. */
     public List<FicheroDrive> listarItems(String carpeta) throws IOException, InterruptedException {
-        String consulta = "'" + carpeta + "' in parents and name contains 'Items_' and trashed = false";
+        return listar(carpeta, "Items_");
+    }
+
+    /** Los ficheros de la carpeta cuyo nombre contiene {@code contiene}, recorriendo todas las páginas. {@code contiene} lo
+     *  pone siempre el código, nunca el usuario. */
+    public List<FicheroDrive> listar(String carpeta, String contiene) throws IOException, InterruptedException {
+        String consulta = "'" + carpeta + "' in parents and name contains '" + contiene + "' and trashed = false";
         List<FicheroDrive> ficheros = new ArrayList<>();
         String pagina = null;
         do {

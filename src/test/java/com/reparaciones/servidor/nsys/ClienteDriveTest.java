@@ -58,6 +58,17 @@ class ClienteDriveTest {
         assertEquals("Bearer tok-1", pedidas.get(0).headers().firstValue("Authorization").orElseThrow());
     }
 
+    @Test void listarFiltraPorElTextoDelNombre() throws Exception {
+        doReturn(respuesta(200, "{\"files\":[{\"id\":\"i1\",\"name\":\"incidencias-2026-12-10.db\","
+                + "\"modifiedTime\":\"2026-12-10T03:00:00Z\"}]}")).when(http).sendAsync(any(HttpRequest.class), any());
+
+        List<ClienteDrive.FicheroDrive> ficheros = drive.listar("carpeta-2", "incidencias-");
+
+        assertEquals(List.of(new ClienteDrive.FicheroDrive("i1", "incidencias-2026-12-10.db", Instant.parse("2026-12-10T03:00:00Z"))), ficheros);
+        String url = peticiones(1).get(0).uri().toString();
+        assertTrue(url.contains("q=%27carpeta-2%27%20in%20parents%20and%20name%20contains%20%27incidencias-%27"), url);
+    }
+
     @Test void metadatosYDescarga() throws Exception {
         doReturn(respuesta(200, "{\"id\":\"m1\",\"name\":\"Maestro.xlsx\",\"modifiedTime\":\"2026-10-15T10:00:00Z\"}"),
                 respuesta(200, new byte[]{1, 2, 3}))
