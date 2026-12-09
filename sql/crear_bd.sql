@@ -877,8 +877,8 @@ CREATE TABLE Incidencia (
     KEY idx_inc_imei_nuevo (IMEI_NUEVO),
     KEY idx_inc_estado (ESTADO),
     KEY idx_inc_caja (CAJA),
-    CONSTRAINT fk_inc_tecnico FOREIGN KEY (REPARADOR_ID_TEC) REFERENCES Tecnico (ID_TEC),
-    CONSTRAINT fk_inc_externo FOREIGN KEY (REPARADOR_ID_EXT) REFERENCES Reparador_externo (ID_EXT),
+    CONSTRAINT fk_inc_tecnico FOREIGN KEY (REPARADOR_ID_TEC) REFERENCES Tecnico (ID_TEC) ON DELETE SET NULL,
+    CONSTRAINT fk_inc_externo FOREIGN KEY (REPARADOR_ID_EXT) REFERENCES Reparador_externo (ID_EXT) ON DELETE SET NULL,
     CONSTRAINT fk_inc_llegada_usu FOREIGN KEY (LLEGADA_ID_USU) REFERENCES Usuario (ID_USU) ON DELETE SET NULL
 );
 
@@ -899,8 +899,8 @@ CREATE TABLE Incidencia_tecnico (
     NOMBRE  VARCHAR(100) NOT NULL COMMENT 'El nombre tal como venia',
     PRIMARY KEY (ID_INC, ORDEN),
     CONSTRAINT fk_inctec_inc FOREIGN KEY (ID_INC) REFERENCES Incidencia (ID_INC) ON DELETE CASCADE,
-    CONSTRAINT fk_inctec_tec FOREIGN KEY (ID_TEC) REFERENCES Tecnico (ID_TEC),
-    CONSTRAINT fk_inctec_ext FOREIGN KEY (ID_EXT) REFERENCES Reparador_externo (ID_EXT)
+    CONSTRAINT fk_inctec_tec FOREIGN KEY (ID_TEC) REFERENCES Tecnico (ID_TEC) ON DELETE SET NULL,
+    CONSTRAINT fk_inctec_ext FOREIGN KEY (ID_EXT) REFERENCES Reparador_externo (ID_EXT) ON DELETE SET NULL
 );
 
 CREATE TABLE Incidencia_nota (

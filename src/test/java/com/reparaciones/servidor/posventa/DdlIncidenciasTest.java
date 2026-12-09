@@ -53,4 +53,13 @@ class DdlIncidenciasTest {
                 "KEY idx_inc_caja (CAJA)", "UNIQUE KEY uq_inc_numero (NUMERO)"))
             assertTrue(t.contains(k), k);
     }
+
+    @Test void borrarUnTecnicoOUnTallerNoLoImpideElEspejo() throws Exception {
+        String inc = String.join("\n", crear("crear_bd.sql", "Incidencia"));
+        String tec = String.join("\n", crear("crear_bd.sql", "Incidencia_tecnico"));
+        assertTrue(inc.contains("REFERENCES Tecnico (ID_TEC) ON DELETE SET NULL"));
+        assertTrue(inc.contains("REFERENCES Reparador_externo (ID_EXT) ON DELETE SET NULL"));
+        assertTrue(tec.contains("REFERENCES Tecnico (ID_TEC) ON DELETE SET NULL"));
+        assertTrue(tec.contains("REFERENCES Reparador_externo (ID_EXT) ON DELETE SET NULL"));
+    }
 }
