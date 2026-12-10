@@ -192,6 +192,12 @@ public class FilasDAO {
     static final String SQL_SIN_STOCK = "UPDATE Pedido_fila SET SIN_STOCK_EN = ? WHERE ID_FILA = ?";
     static final String SQL_CAMBIO_RESERVA = "INSERT INTO Pedido_fila_cambio (ID_FILA, ID_USU, FECHA, IMEI_ANTERIOR, IMEI_NUEVO, TIPO, DETALLE)"
             + " VALUES (?, ?, ?, ?, ?, ?, ?)";
+    /** 1.5.2: las otras filas que tienen reservado el IMEI que una persona acaba de poner a mano en la fila {@code ?}: vivas, sin
+     *  marca y sin IMEI. Solo si esa fila sigue viva, sin cancelar y con ese IMEI (en una cancelada, el movil no sale en ese pedido). */
+    static final String SQL_RESERVADAS_POR_PUESTO = "SELECT ID_FILA FROM Pedido_fila WHERE IMEI_RESERVADO = ? AND ID_FILA <> ?"
+            + " AND CERRADA_EN IS NULL AND MARCA IS NULL AND (IMEI IS NULL OR IMEI = '')"
+            + " AND EXISTS (SELECT 1 FROM Pedido_fila b WHERE b.ID_FILA = ? AND b.IMEI = ? AND b.CERRADA_EN IS NULL"
+            + " AND (b.MARCA IS NULL OR b.MARCA <> 'CANCELADO')) ORDER BY ID_FILA";
     /** Ancho de Pedido_fila.IMEI_RESERVADO: un IMEI/SN mas largo no se reserva (cortarlo lo haria otro movil). */
     static final int ANCHO_RESERVADO = 20;
     /** Ancho de Pedido_fila_cambio.DETALLE. */
@@ -867,11 +873,35 @@ public class FilasDAO {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void soltarReserva(int idFila, String imeiEsperado, String motivo, LocalDateTime ahora) {
         Optional<BloqueadaReserva> f = bloquearParaReserva(idFila);
-        if (f.isEmpty() || f.get().reservado() == null || !f.get().sinImei()) return;
-        if (!NsysDAO.claveCruce(f.get().reservado()).equals(NsysDAO.claveCruce(imeiEsperado))) return;
+        if (f.isPresent()) soltar(idFila, f.get(), imeiEsperado, motivo, null, ahora);
+    }
+
+    /** 1.5.2: una persona acaba de poner a mano {@code imei} en la fila {@code idFilaPuesta}: suelta ya la reserva de ese IMEI en
+     *  las otras filas (las de {@link #SQL_RESERVADAS_POR_PUESTO}) como {@link Reservas#PUESTO_EN_OTRA}, con su usuario, sin esperar a
+     *  la pasada. Cada fila se bloquea y se vuelve a mirar: si ya no esta viva, tiene marca, tiene IMEI o su reserva es otra, no se
+     *  toca (las cerradas y las marcadas las suelta la pasada con su motivo). Devuelve cuantas solto; IMEI nulo o en blanco: 0. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public int soltarReservasPorPuesto(int idFilaPuesta, String imei, Integer idUsu, LocalDateTime ahora) {
+        String limpio = imei == null ? "" : imei.strip();
+        if (limpio.isEmpty()) return 0;
+        int soltadas = 0;
+        for (Integer id : jdbc.queryForList(SQL_RESERVADAS_POR_PUESTO, Integer.class, limpio, idFilaPuesta, idFilaPuesta, limpio)) {
+            Optional<BloqueadaReserva> f = bloquearParaReserva(id);
+            if (f.isEmpty() || f.get().cerradaEn() != null || f.get().marca() != null) continue;
+            if (soltar(id, f.get(), limpio, Reservas.PUESTO_EN_OTRA, idUsu, ahora)) soltadas++;
+        }
+        return soltadas;
+    }
+
+    /** Sin bloqueo propio (lo pone quien llama): si la fila tiene reservado {@code imeiEsperado} (por {@link NsysDAO#claveCruce}) y no
+     *  tiene IMEI, borra la reserva y apunta RESERVA_QUITADA con {@code motivo} y {@code idUsu} (nulo: la pasada). true si la solto. */
+    private boolean soltar(int idFila, BloqueadaReserva f, String imeiEsperado, String motivo, Integer idUsu, LocalDateTime ahora) {
+        if (f.reservado() == null || !f.sinImei()) return false;
+        if (!NsysDAO.claveCruce(f.reservado()).equals(NsysDAO.claveCruce(imeiEsperado))) return false;
         jdbc.update(SQL_QUITAR_RESERVA, idFila);
-        jdbc.update(SQL_CAMBIO_RESERVA, idFila, null, Timestamp.valueOf(ahora), f.get().reservado(), null, CambioImei.RESERVA_QUITADA,
+        jdbc.update(SQL_CAMBIO_RESERVA, idFila, idUsu, Timestamp.valueOf(ahora), f.reservado(), null, CambioImei.RESERVA_QUITADA,
                 motivo);
+        return true;
     }
 
     /** Una fila con IMEI puesto y reserva: RESERVA_CONFIRMADA si el puesto es el reservado (por {@link NsysDAO#claveCruce}),
