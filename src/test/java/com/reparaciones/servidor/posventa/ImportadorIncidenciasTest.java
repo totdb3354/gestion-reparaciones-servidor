@@ -207,4 +207,28 @@ class ImportadorIncidenciasTest {
         assertEquals(Optional.empty(), ImportadorIncidencias.fechaDelNombre("incidencias-2026-13-01.db"));
         assertEquals(Optional.empty(), ImportadorIncidencias.fechaDelNombre("otra.db"));
     }
+
+    @Test void unFalloDeLibreriaNativaTambienTerminaEnError() throws Exception {
+        unaCopiaEnDrive();
+        descargaDe(copia(1));
+        when(dao.emparejador(any())).thenThrow(new UnsatisfiedLinkError("sqlite-jdbc"));
+        assertDoesNotThrow(() -> importador("c1").pasada());
+        verify(dao).terminar(eq(7), eq("ERROR"), isNull(), isNull(), isNull(), eq(false), contains("sqlite-jdbc"), any());
+    }
+
+    @Test void laListaDeNoTraducidoSeLimitaAlPrimerosCincuentaPorTipoYConservaElTotal() {
+        List<Espejo.NoTraducido> todas = new ArrayList<>();
+        for (int k = 0; k < 60; k++) todas.add(new Espejo.NoTraducido("persona", "P" + k, 60 - k, "R1"));
+        todas.add(new Espejo.NoTraducido("tecnico", "T", 3, "R2"));
+        List<Espejo.NoTraducido> r = ImportadorIncidencias.limitar(todas);
+        assertEquals(50 + 1 + 1, r.size());
+        assertEquals("P0", r.get(0).valor());
+        Espejo.NoTraducido resto = r.get(50);
+        assertEquals("persona", resto.tipo());
+        assertEquals("… y 10 más", resto.valor());
+        assertEquals(10 + 9 + 8 + 7 + 6 + 5 + 4 + 3 + 2 + 1, resto.cuantas());
+        assertEquals(todas.stream().mapToInt(Espejo.NoTraducido::cuantas).sum(), r.stream().mapToInt(Espejo.NoTraducido::cuantas).sum());
+        assertEquals(List.of(todas.get(60)), r.subList(51, 52));
+        assertEquals(todas.subList(0, 3), ImportadorIncidencias.limitar(todas.subList(0, 3)));
+    }
 }

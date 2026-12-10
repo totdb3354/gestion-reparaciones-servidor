@@ -21,7 +21,10 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -117,11 +120,11 @@ public class ImportadorIncidencias {
             }
             Espejo.Completo espejo = new Traductor(dao.emparejador(firmas), dao.motivosConocidos()).traducir(copia);
             dao.reemplazar(espejo);
-            dao.terminar(id, OK, total, json(espejo.porEstado()), json(espejo.noTraducido()), espejo.modoPrueba(), null, ahora());
+            dao.terminar(id, OK, total, json(espejo.porEstado()), json(limitar(espejo.noTraducido())), espejo.modoPrueba(), null, ahora());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             if (id >= 0) terminarEnError(id, "Importación interrumpida");
-        } catch (IOException | SQLException | RuntimeException e) {
+        } catch (IOException | SQLException | RuntimeException | LinkageError e) {
             log.warn("Incidencias: la importación falló", e);
             if (id >= 0) {
                 String motivo = e.toString();
@@ -137,6 +140,25 @@ public class ImportadorIncidencias {
                 }
             }
         }
+    }
+
+    static final int MAX_NO_TRADUCIDO_POR_TIPO = 50;
+
+    /** Deja las primeras 50 entradas de cada tipo (la lista llega ordenada por tipo y por cuántas) y suma el resto en una
+     *  «… y N más», para que el JSON guardado no crezca sin límite y el recuento total siga cuadrando. */
+    static List<Espejo.NoTraducido> limitar(List<Espejo.NoTraducido> todas) {
+        Map<String, List<Espejo.NoTraducido>> porTipo = new LinkedHashMap<>();
+        for (Espejo.NoTraducido n : todas) porTipo.computeIfAbsent(n.tipo(), k -> new ArrayList<>()).add(n);
+        List<Espejo.NoTraducido> r = new ArrayList<>();
+        for (Map.Entry<String, List<Espejo.NoTraducido>> e : porTipo.entrySet()) {
+            List<Espejo.NoTraducido> l = e.getValue();
+            if (l.size() <= MAX_NO_TRADUCIDO_POR_TIPO) { r.addAll(l); continue; }
+            r.addAll(l.subList(0, MAX_NO_TRADUCIDO_POR_TIPO));
+            List<Espejo.NoTraducido> resto = l.subList(MAX_NO_TRADUCIDO_POR_TIPO, l.size());
+            r.add(new Espejo.NoTraducido(e.getKey(), "… y " + resto.size() + " más",
+                    resto.stream().mapToInt(Espejo.NoTraducido::cuantas).sum(), null));
+        }
+        return r;
     }
 
     /** Cierra la importación como ERROR sin dejar que un fallo al registrarlo escape de la pasada. */

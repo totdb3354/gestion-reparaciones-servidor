@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -47,7 +48,7 @@ public class IncidenciasService {
     private final ObjectMapper json = new ObjectMapper().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
     private Contador contadorGuardado;
-    private LocalDateTime contadorCalculado;
+    private Instant contadorCalculado;
 
     @Autowired
     public IncidenciasService(IncidenciasDAO dao, @Value("${incidencias.espejo.activo:false}") boolean activo) {
@@ -111,7 +112,9 @@ public class IncidenciasService {
         LocalDateTime fechaDatos = ok.map(o -> o.fechaDatos() != null ? o.fechaDatos()
                 : o.fechaCopia() == null ? null : o.fechaCopia().atStartOfDay()).orElse(null);
         LocalDate hoy = ahora.toLocalDate();
-        boolean hayDeHoy = ultimas.stream().anyMatch(i -> hoy.equals(i.fechaCopia()));
+        // un ERROR de hoy no cuenta: la copia de hoy sigue sin aplicarse
+        boolean hayDeHoy = ultimas.stream().anyMatch(i -> hoy.equals(i.fechaCopia())
+                && ("OK".equals(i.resultado()) || "RECHAZADO".equals(i.resultado())));
         boolean falta = activo && ahora.getHour() >= 9 && !hayDeHoy;
         return new EstadoEspejo(activo, aUtc(fechaDatos), ultima == null ? null : ultima.fichero(),
                 ultima == null ? null : ultima.resultado(), ultima == null ? null : ultima.motivo(),
@@ -179,14 +182,14 @@ public class IncidenciasService {
 
     /** Cuántas incidencias avisan; lo sondean todas las pestañas, así que se guarda un minuto. */
     public synchronized Contador contador() {
-        LocalDateTime ahora = ahora();
-        if (contadorGuardado == null || Duration.between(contadorCalculado, ahora).getSeconds() >= SEGUNDOS_CONTADOR) {
-            LocalDateTime t = ahora;
+        Instant instante = clock.instant();
+        if (contadorGuardado == null || Duration.between(contadorCalculado, instante).getSeconds() >= SEGUNDOS_CONTADOR) {
+            LocalDateTime t = ahora();
             long n = dao.resumenes().stream()
                     .filter(f -> ReglasIncidencia.aviso(f.estado(), f.comoLlega(), f.estadoDesde(), f.atascada(), false, t).isPresent())
                     .count();
             contadorGuardado = new Contador((int) n);
-            contadorCalculado = ahora;
+            contadorCalculado = instante;
         }
         return contadorGuardado;
     }

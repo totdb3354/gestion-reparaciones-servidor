@@ -359,6 +359,24 @@ de `model/` conservan su nombre.
   `ID_PROV: <id>, PIEZAS: bat (todos), g (sin 12mini, 13mini)` («ninguna» sin tipos). En `Componente`
   (`GET /api/componentes/gestionados`), `pendiente` (unidades en pedidos pendientes) y `proveedores` (ids de los
   proveedores que venden alguna pieza de su grupo) son nulos para TECNICO.
+- Posventa › Incidencias, espejo de solo lectura (1.6.0; solo LOGISTICA, el ADMIN la incluye; TECNICO `403`), `/api/incidencias`.
+  No hay ninguna ruta de escritura: el espejo lo rellena la importación nocturna (ajuste `INCIDENCIAS_ESPEJO_ACTIVO`, ver
+  `docs/deployment.md`). Las horas viajan en UTC, como el resto del ERP; las fechas sin hora, tal cual.
+  - `GET /api/incidencias` → `Lista` `{espejo, motivos, incidencias}`. `espejo` es `EstadoEspejo` `{activo, fechaDatos,
+    ultimoFichero, ultimoResultado, ultimoMotivo, ultimoFin, faltaCopiaDeHoy, modoPrueba}` (`faltaCopiaDeHoy`: pasadas las 9:00 de
+    Madrid no hay copia de hoy `OK` ni `RECHAZADO`; un `ERROR` de hoy no la oculta). `motivos` es el catálogo `{clave: texto}`.
+    `incidencias` son `Resumen` con el estado, el aviso «por tarde», quién toca, días y garantía ya calculados.
+  - `GET /api/incidencias/{id}` → `Ficha` (el resumen, todos los campos, notas, historial, las incidencias de la misma caja, las
+    otras abiertas del cliente, las que ya tuvo el IMEI, la cadena de origen y lo que dice el ERP del IMEI: NSYS, ventas y taller).
+    `404` «Esa incidencia no existe.»
+  - `GET /api/incidencias/contador` → `Contador` `{avisos}`: incidencias con aviso por tarde; se guarda 60 s en el servidor.
+  - `GET /api/incidencias/importaciones` → `Importaciones` `{ultimas, porEstado, noTraducido}`: las últimas diez importaciones
+    (`{id, fichero, fechaCopia, inicio, fin, resultado, total, motivo}`, `resultado` = `EN_CURSO`, `OK`, `RECHAZADO` o `ERROR`), el
+    recuento por estado de la última aplicada y lo que no se supo traducir (`{tipo, valor, cuantas, ejemplo}`). Cada tipo trae como
+    mucho 50 entradas más una «… y N más» con el resto sumado; un dato recortado por pasar del largo de su columna sale como tipo
+    `dato`, valor «<campo>: recortado».
+  - `GET /api/incidencias/imeis-abiertos` → lista de `ImeiAbierto` `{imei, idInc, numero, estado}`: los IMEI (y los IMEI nuevos) de
+    las incidencias no finales; lo usan IMEIs y Stock de teléfonos para avisar.
 - Sin sesión: una petición sin cabecera `Authorization` recibe `403` (Spring Security sin entry point);
   con token inválido o caducado, `401` (filtro JWT). Los clientes tratan ambos como "sin sesión" cuando
   no hay token, y `401` como sesión caducada.

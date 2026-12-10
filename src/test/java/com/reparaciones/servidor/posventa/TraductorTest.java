@@ -301,4 +301,43 @@ class TraductorTest {
         assertEquals(List.of(new Espejo.Motivo(1, "CLIENTE", "bat", 1), new Espejo.Motivo(1, "CLIENTE", "lcd", 2),
                 new Espejo.Motivo(1, "ENCONTRADO", "bat", 1)), e.motivos());
     }
+
+    @Test void loQueNoCabeEnLaColumnaSeRecortaYSeApunta() throws Exception {
+        String largo = "x".repeat(500);
+        String json = "{\"estado\":\"abierta\",\"cliente\":\"" + largo + "\",\"caja\":\"" + largo + "\",\"pedido\":\"" + largo
+                + "\",\"vuelta\":{\"junto\":\"" + largo + "\"},\"web\":{\"recogida\":\"" + largo + "\"},"
+                + "\"excel\":{\"tecnicos\":[\"" + "a".repeat(400) + "\",\"b\"]},\"fotos\":[\"" + largo + "\"],"
+                + "\"tecnicos\":[\"" + largo + "\"],\"notas\":[{\"texto\":\"hola\",\"quien\":\"" + largo + "\"}]}";
+        Espejo.Completo e = traducir(copia().inc(1, "R1", json).hist(1, "2026-12-01T10:00", largo, largo, "1", "2"));
+        Espejo.Incidencia i = e.incidencias().get(0);
+        assertEquals(200, i.cliente().length()); assertEquals(30, i.caja().length()); assertEquals(60, i.pedido().length());
+        assertEquals(20, i.vueltaJunto().length()); assertEquals(200, i.webRecogida().length()); assertEquals(300, i.excelTecnicos().length());
+        assertEquals(300, e.fotos().get(0).archivo().length());
+        assertEquals(100, e.tecnicos().get(0).nombre().length());
+        assertEquals(100, e.notas().get(0).quien().length());
+        assertEquals(100, e.historial().get(0).quien().length()); assertEquals(60, e.historial().get(0).campo().length());
+        assertEquals(new Espejo.NoTraducido("dato", "cliente: recortado", 1, "R1"), buscar(e, "dato", "cliente: recortado"));
+        assertNotNull(buscar(e, "dato", "vuelta.junto: recortado"));
+        assertNotNull(buscar(e, "dato", "historial.campo: recortado"));
+    }
+
+    @Test void unNumeroLargoSeRecortaYSiChocaConOtroLlevaSufijo() throws Exception {
+        String a = "R".repeat(25), b = "R".repeat(30);
+        Espejo.Completo e = traducir(copia().inc(1, a, "{\"estado\":\"abierta\"}").inc(2, b, "{\"estado\":\"abierta\"}")
+                .inc(3, "R".repeat(20), "{\"estado\":\"abierta\"}"));
+        List<String> nums = e.incidencias().stream().map(Espejo.Incidencia::numero).toList();
+        assertEquals("R".repeat(20), nums.get(0));
+        assertEquals("R".repeat(18) + "~2", nums.get(1));
+        assertEquals("R".repeat(18) + "~3", nums.get(2));
+        assertEquals(3, new java.util.HashSet<>(nums).size());
+        assertEquals(2, buscar(e, "dato", "numero: recortado").cuantas());
+        assertEquals(2, e.noTraducido().stream().filter(n -> n.valor().equals("numero: repetido al recortar")).mapToInt(Espejo.NoTraducido::cuantas).sum());
+    }
+
+    @Test void unMotivoAnadidoLargoSeRecorta() throws Exception {
+        String clave = "m".repeat(60);
+        Espejo.Completo e = traducir(copia().motivos(clave));
+        assertEquals(List.of("m".repeat(40)), e.motivosAnadidos());
+        assertNotNull(buscar(e, "dato", "motivo.clave: recortado"));
+    }
 }

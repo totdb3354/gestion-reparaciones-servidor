@@ -86,6 +86,17 @@ class IncidenciasServiceTest {
         assertEquals("f.xlsx", r.ultimoFichero());
     }
 
+    @Test void unErrorDeHoyNoOcultaQueFaltaLaCopia() {
+        when(dao.ultimaOk()).thenReturn(Optional.empty());
+        when(dao.importaciones(10)).thenReturn(List.of(new Importacion(1, "f.xlsx", LocalDate.of(2026, 12, 10), null,
+                LocalDateTime.of(2026, 12, 10, 9, 30), "ERROR", null, "fallo")));
+        assertTrue(s.estadoEspejo().faltaCopiaDeHoy());
+        importaciones("RECHAZADO", LocalDate.of(2026, 12, 10));
+        assertFalse(s.estadoEspejo().faltaCopiaDeHoy());
+        importaciones("OK", LocalDate.of(2026, 12, 10));
+        assertFalse(s.estadoEspejo().faltaCopiaDeHoy());
+    }
+
     @Test void sinActivoNoAvisaDeLaCopia() {
         when(dao.importaciones(10)).thenReturn(List.of());
         when(dao.ultimaOk()).thenReturn(Optional.empty());
@@ -171,6 +182,17 @@ class IncidenciasServiceTest {
         assertEquals(1, sv.contador().avisos());
         verify(dao, times(1)).resumenes();
         reloj.instante = Instant.parse("2026-12-10T08:31:01Z");
+        sv.contador();
+        verify(dao, times(2)).resumenes();
+    }
+
+    @Test void elContadorNoSeCongelaSiElRelojMadridRetrocedeUnaHora() {
+        when(dao.resumenes()).thenReturn(List.of());
+        // 25/10/2026 02:59 CEST -> 02:00 CET (misma hora local una hora después): 61 s reales
+        MutableClock reloj = new MutableClock(Instant.parse("2026-10-25T00:59:30Z"));
+        IncidenciasService sv = new IncidenciasService(dao, true, reloj);
+        sv.contador();
+        reloj.instante = Instant.parse("2026-10-25T01:00:40Z");
         sv.contador();
         verify(dao, times(2)).resumenes();
     }
