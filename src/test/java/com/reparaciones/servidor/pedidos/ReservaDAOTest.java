@@ -160,6 +160,63 @@ class ReservaDAOTest {
         verify(jdbc).update(APUNTE, 5, null, T, IMEI_1, null, CambioImei.RESERVA_QUITADA, "ENVIADA_SIN_IMEI");
     }
 
+    // ---------------------------------------------------------------- soltarReservasPorPuesto (1.5.2)
+
+    private static final String RESERVADAS_POR_PUESTO = "SELECT ID_FILA FROM Pedido_fila WHERE IMEI_RESERVADO = ? AND ID_FILA <> ?"
+            + " AND CERRADA_EN IS NULL AND MARCA IS NULL AND (IMEI IS NULL OR IMEI = '')"
+            + " AND EXISTS (SELECT 1 FROM Pedido_fila b WHERE b.ID_FILA = ? AND b.IMEI = ? AND b.CERRADA_EN IS NULL"
+            + " AND (b.MARCA IS NULL OR b.MARCA <> 'CANCELADO')) ORDER BY ID_FILA";
+
+    /** La consulta, con IMEI_1 puesto a mano en la fila 9, da estas filas con la reserva. */
+    private void reservadoEn(Integer... ids) {
+        when(jdbc.queryForList(RESERVADAS_POR_PUESTO, Integer.class, IMEI_1, 9, 9, IMEI_1)).thenReturn(List.of(ids));
+    }
+
+    @Test void soltarPorPuestoSueltaLaReservaDeLaOtraFilaComoPuestoEnOtraConElUsuario() {
+        reservadoEn(5);
+        bloqueada("SHIPPYPRO", null, null, null, IMEI_1, null);
+        assertEquals(1, dao.soltarReservasPorPuesto(9, IMEI_1, 7, AHORA));
+        var orden = inOrder(jdbc);
+        orden.verify(jdbc).query(eq(BLOQUEO), any(RowMapper.class), eq(5));
+        orden.verify(jdbc).update(QUITAR, 5);
+        orden.verify(jdbc).update(APUNTE, 5, 7, T, IMEI_1, null, CambioImei.RESERVA_QUITADA, "PUESTO_EN_OTRA");
+    }
+
+    @Test void soltarPorPuestoTambienSueltaUnaFilaDelSimuladorYRecortaElImei() {
+        reservadoEn(5);
+        bloqueada("SIMULADOR", "", null, null, IMEI_1, null);
+        assertEquals(1, dao.soltarReservasPorPuesto(9, " " + IMEI_1 + " ", 7, AHORA));
+        verify(jdbc).update(QUITAR, 5);
+    }
+
+    @Test void soltarPorPuestoNoTocaUnaFilaQueConElBloqueoYaNoCumple() {
+        reservadoEn(5);
+        bloqueada("SHIPPYPRO", IMEI_2, null, null, IMEI_1, null);           // ya tiene IMEI
+        assertEquals(0, dao.soltarReservasPorPuesto(9, IMEI_1, 7, AHORA));
+        bloqueada("SHIPPYPRO", null, null, null, IMEI_2, null);             // su reserva ya es otra
+        assertEquals(0, dao.soltarReservasPorPuesto(9, IMEI_1, 7, AHORA));
+        bloqueada("SHIPPYPRO", null, null, AHORA, IMEI_1, null);            // cerrada: la suelta la pasada con su motivo
+        assertEquals(0, dao.soltarReservasPorPuesto(9, IMEI_1, 7, AHORA));
+        bloqueada("SHIPPYPRO", null, "EN_REVISION", null, IMEI_1, null);    // con marca: igual
+        assertEquals(0, dao.soltarReservasPorPuesto(9, IMEI_1, 7, AHORA));
+        noEscribe();
+    }
+
+    @Test void soltarPorPuestoSinOtrasFilasOSinImeiNoEscribe() {
+        reservadoEn();
+        assertEquals(0, dao.soltarReservasPorPuesto(9, IMEI_1, 7, AHORA));
+        assertEquals(0, dao.soltarReservasPorPuesto(9, "  ", 7, AHORA));
+        assertEquals(0, dao.soltarReservasPorPuesto(9, null, 7, AHORA));
+        noEscribe();
+    }
+
+    @Test void soltarPorPuestoVaEnReadCommitted() throws Exception {
+        var m = FilasDAO.class.getMethod("soltarReservasPorPuesto", int.class, String.class, Integer.class, LocalDateTime.class);
+        var t = m.getAnnotation(org.springframework.transaction.annotation.Transactional.class);
+        assertNotNull(t);
+        assertEquals(org.springframework.transaction.annotation.Isolation.READ_COMMITTED, t.isolation());
+    }
+
     // ---------------------------------------------------------------- resolverReservaPuesta
 
     @Test void resolverConElMismoImeiConfirmaConElUsuarioYBorraLaReserva() {
