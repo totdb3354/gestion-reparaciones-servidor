@@ -7,6 +7,8 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
@@ -33,6 +35,7 @@ import java.util.List;
 @PreAuthorize("hasRole('LOGISTICA')")
 public class FilasController {
 
+    private static final Logger log = LoggerFactory.getLogger(FilasController.class);
     static final int MIN_BUSCAR = 2;
     static final String MSG_BUSCAR_CORTO = "Escribe al menos 2 caracteres";
     static final String MSG_IMEI = "Un IMEI son 15 cifras";
@@ -133,8 +136,20 @@ public class FilasController {
                 if (r == FilasDAO.Resultado.CAMBIADA) throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_CAMBIADO);
                 throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_HISTORICO);
             }
+            if (imei != null) soltarReservasPorPuesto(id, imei, principal.getIdUsu());
             return vistaFilas.fila(id).orElseThrow(() -> noExiste(id));
         });
+    }
+
+    /** 1.5.2: la persona manda. El IMEI que acaba de poner deja de estar reservado en otras filas al momento, en una transaccion
+     *  aparte; si falla, el IMEI ya esta guardado y la pasada de reservas lo suelta como hasta ahora. */
+    private void soltarReservasPorPuesto(int id, String imei, Integer idUsu) {
+        try {
+            int n = dao.soltarReservasPorPuesto(id, imei, idUsu, LocalDateTime.now(clock));
+            if (n > 0) log.info("Pedidos: IMEI {} puesto a mano en la fila {}: {} reserva(s) soltada(s) en otras filas", imei, id, n);
+        } catch (RuntimeException e) {
+            log.warn("Pedidos: no se pudo soltar al momento la reserva del IMEI {} puesto en la fila {}; la suelta la pasada", imei, id, e);
+        }
     }
 
     /** Marca ({@code falta} true) o desmarca el movil de una fila como «falta enviar» (envio parcial de un pedido de web: la etiqueta salio

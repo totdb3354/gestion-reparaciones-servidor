@@ -174,6 +174,47 @@ class FilasControllerTest {
         verify(dao, times(1)).ponerImei(5, IMEI, "", 7, AHORA);
     }
 
+    // 1.5.2: la persona manda; la reserva de ese IMEI en otra fila se suelta al momento.
+
+    @Test void ponerUnImeiSueltaAlMomentoSuReservaEnOtrasFilasConElUsuarioYDevuelveLaFila() {
+        when(dao.porId(5)).thenReturn(Optional.of(fila("SHIPPYPRO", null)));
+        when(dao.ponerImei(5, IMEI, null, 7, AHORA)).thenReturn(FilasDAO.Resultado.PUESTO);
+        FilaVista v = vistaDe(IMEI);
+        when(vista.fila(5)).thenReturn(Optional.of(v));
+        assertSame(v, controller.ponerImei(5, new PeticionImei(IMEI, null), super_, null));
+        var orden = inOrder(dao, vista);
+        orden.verify(dao).ponerImei(5, IMEI, null, 7, AHORA);
+        orden.verify(dao).soltarReservasPorPuesto(5, IMEI, 7, AHORA);
+        orden.verify(vista).fila(5);
+    }
+
+    @Test void quitarElImeiNoSueltaReservas() {
+        when(dao.porId(5)).thenReturn(Optional.of(fila("SHIPPYPRO", null)));
+        when(dao.ponerImei(5, null, null, 7, AHORA)).thenReturn(FilasDAO.Resultado.PUESTO);
+        when(vista.fila(5)).thenReturn(Optional.of(vistaDe(null)));
+        controller.ponerImei(5, new PeticionImei("  ", null), super_, null);
+        verify(dao, never()).soltarReservasPorPuesto(anyInt(), any(), any(), any());
+    }
+
+    @Test void sinGuardarElImeiNoSeSueltanReservas() {
+        when(dao.porId(5)).thenReturn(Optional.of(fila("SHIPPYPRO", null)));
+        when(dao.ponerImei(5, IMEI, "", 7, AHORA)).thenReturn(FilasDAO.Resultado.CAMBIADA);
+        assertEquals(409, estado(() -> controller.ponerImei(5, new PeticionImei(IMEI, ""), super_, null)));
+        when(dao.ponerImei(5, IMEI, null, 7, AHORA)).thenThrow(
+                new ImeiDuplicadoException("0099-1110004-0000004", LocalDate.of(2026, 11, 17), Canal.AMAZON, false));
+        assertEquals(409, estado(() -> controller.ponerImei(5, new PeticionImei(IMEI, null), super_, null)));
+        verify(dao, never()).soltarReservasPorPuesto(anyInt(), any(), any(), any());
+    }
+
+    @Test void siSoltarLaReservaFallaElImeiQuedaPuestoYSeDevuelveLaFila() {
+        when(dao.porId(5)).thenReturn(Optional.of(fila("SHIPPYPRO", null)));
+        when(dao.ponerImei(5, IMEI, null, 7, AHORA)).thenReturn(FilasDAO.Resultado.PUESTO);
+        when(dao.soltarReservasPorPuesto(5, IMEI, 7, AHORA)).thenThrow(new org.springframework.dao.CannotAcquireLockException("bloqueo"));
+        FilaVista v = vistaDe(IMEI);
+        when(vista.fila(5)).thenReturn(Optional.of(v));
+        assertSame(v, controller.ponerImei(5, new PeticionImei(IMEI, null), super_, null));
+    }
+
     @Test void sinImeiAnteriorNoSeComprueba() {
         when(dao.porId(5)).thenReturn(Optional.of(fila("SHIPPYPRO", null)));
         when(dao.ponerImei(anyInt(), any(), any(), any(), any())).thenReturn(FilasDAO.Resultado.PUESTO);
