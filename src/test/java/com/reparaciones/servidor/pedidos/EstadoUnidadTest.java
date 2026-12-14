@@ -104,6 +104,22 @@ class EstadoUnidadTest {
         assertFalse(EstadoUnidad.cSinReparar(vale("Azul", "A", null, "C")));
     }
 
+    /** 1.5.5 (caso real 14/12: pedido Blanco, móvil Negro C antes n/a): el C sin reparar sigue siendo el motivo, pero si además es
+     *  de otro color, el color va aparte para que la celda diga los dos («grado: C · color: Negro»). Del color del pedido, nada. */
+    @Test void unCSinRepararDeOtroColorDiceTambienElColor() {
+        assertEquals(new EstadoUnidad.Resultado("NECESITA_TALLER", "GRADO", null, false, false, "C", "Rojo"),
+                de(WEB_A, movil("13", "C"), vale("Rojo", "C", null, null), NINGUNO, Canal.SIMULADOR));
+        assertEquals(new EstadoUnidad.Resultado("NECESITA_TALLER", "GRADO", null, false, true, "C", "Rojo"),
+                de(AMAZON_A, movil("13", "MsC"), vale("Rojo", "MsC", null, null), NINGUNO, Canal.AMAZON), "un Ms C igual");
+        assertEquals(new EstadoUnidad.Resultado("NECESITA_TALLER", "GRADO", null, false, false, "C", null),
+                de(WEB_A, movil("13", "C"), vale("azul", "C", null, null), NINGUNO, Canal.SIMULADOR), "del color del pedido, sin color");
+        assertEquals(new EstadoUnidad.Resultado("NECESITA_TALLER", "GRADO", null, false, false, "C", null),
+                de(WEB_A, movil("13", "C"), vale(null, "C", null, null), NINGUNO, Canal.SIMULADOR), "sin color conocido, no se inventa");
+        TrabajoAbierto glass = new TrabajoAbierto("GLASS", "Técnico 1", LocalDateTime.of(2026, 11, 1, 9, 0), null);
+        assertEquals(new EstadoUnidad.Resultado("NECESITA_TALLER", "GRADO", null, false, false, "C", "Rojo"),
+                de(WEB_A, movil("13", "C"), vale("Rojo", "C", null, null), List.of(glass), Canal.SIMULADOR), "con un técnico también");
+    }
+
     @Test void otrasCapacidadYGradosNoVendibles() {
         MovilNsys m256 = new MovilNsys("350000000000001", "BT-9001", "Apple iPhone 13 256GB Blue", "A", "Available", "CAJA LISTOS",
                 "Proveedor A", LocalDate.of(2026, 9, 1), null, "i13256AzulA", "13", "13", "256GB", "Azul", "A", false,
