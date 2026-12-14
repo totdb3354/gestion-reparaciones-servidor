@@ -1,5 +1,7 @@
 package com.reparaciones.servidor.dao;
 
+import com.reparaciones.servidor.service.CambioTipo;
+import com.reparaciones.servidor.service.TipoTrabajo;
 import com.reparaciones.servidor.model.*;
 import com.reparaciones.servidor.util.Jornada;
 import com.reparaciones.servidor.util.PuntosCalculo;
@@ -710,6 +712,76 @@ public class ReparacionDAO {
             jdbc.update("UPDATE Reparacion SET ID_TEC_ASIGNA = ? WHERE ID_REP = ?", idTecAsigna, idRep);
             borradorDao.eliminar(idRep);   // reasignada a otro técnico: el borrador del técnico anterior ya no aplica
         }
+    }
+
+    // ── 1.7.0: cambiar el tipo de una asignación abierta (reparación ↔ glass) ─────────────────────────────────────
+
+    /** Lo que el controlador necesita para el log. */
+    public record CambioTipoHecho(String idNuevo, String imei, int idTec, boolean esChasis) {}
+
+    /** La asignación abierta, leída con la fila bloqueada (package-private: lo construye el test). */
+    record AsignacionParaCambio(String idRep, String imei, int idTec, Integer idTecAsigna, String idRepAnterior,
+                                LocalDateTime fechaAsig, String comentario, boolean urgente, boolean esChasis,
+                                boolean porCerrar, boolean entregada, LocalDateTime updatedAt) {}
+
+    static final String SQL_ASIG_PARA_CAMBIO =
+            "SELECT ID_REP, IMEI, ID_TEC, ID_TEC_ASIGNA, ID_REP_ANTERIOR, FECHA_ASIG, COMENTARIO_ASIGNACION, URGENTE, ES_CHASIS," +
+            " POR_CERRAR, (ENTREGADO_AT IS NOT NULL OR ID_REP_ABRIR IS NOT NULL) AS ENTREGADA, UPDATED_AT" +
+            " FROM Reparacion WHERE ID_REP = ? AND FECHA_FIN IS NULL FOR UPDATE";
+    static final String SQL_SOLICITUDES_VIVAS =
+            "SELECT COUNT(*) FROM Reparacion_componente WHERE ID_REP = ? AND ES_SOLICITUD = 1 AND ESTADO_SOLICITUD <> 'RECHAZADA'";
+    static final String SQL_GLASS_ABIERTAS_IMEI =
+            "SELECT COUNT(*) FROM Reparacion WHERE IMEI = ? AND ID_REP LIKE 'AG%' AND FECHA_FIN IS NULL";
+    static final String SQL_REPARACIONES_ABIERTAS_IMEI =
+            "SELECT COUNT(*) FROM Reparacion WHERE IMEI = ? AND ID_REP LIKE 'A%' AND ID_REP NOT LIKE 'AG%'" +
+            " AND ID_REP NOT LIKE 'AP%' AND FECHA_FIN IS NULL";
+    static final String SQL_INSERTAR_CAMBIO =
+            "INSERT INTO Reparacion (ID_REP, IMEI, ID_TEC, ID_TEC_ASIGNA, FECHA_ASIG, COMENTARIO_ASIGNACION, URGENTE, ES_CHASIS)" +
+            " VALUES (?,?,?,?,?,?,?,?)";
+
+    private static final RowMapper<AsignacionParaCambio> PARA_CAMBIO_MAPPER = (rs, i) -> new AsignacionParaCambio(
+            rs.getString("ID_REP"), rs.getString("IMEI"), rs.getInt("ID_TEC"), (Integer) rs.getObject("ID_TEC_ASIGNA"),
+            rs.getString("ID_REP_ANTERIOR"), rs.getTimestamp("FECHA_ASIG").toLocalDateTime(),
+            rs.getString("COMENTARIO_ASIGNACION"), rs.getBoolean("URGENTE"), rs.getBoolean("ES_CHASIS"),
+            rs.getBoolean("POR_CERRAR"), rs.getBoolean("ENTREGADA"), rs.getTimestamp("UPDATED_AT").toLocalDateTime());
+
+    /**
+     * Spec 2026-12-14-cambiar-tipo-asignacion. El tipo va en el prefijo del ID, así que no se renombra la clave (las claves
+     * ajenas no tienen ON UPDATE CASCADE): con la fila bloqueada se crea la del otro tipo con los mismos datos (fecha
+     * original incluida, y ES_CHASIS tal cual: en una glass no cuenta y vuelve si pasa otra vez a reparación), se le pasan
+     * el borrador y las filas de Reparacion_componente (solo quedan rechazadas o servidas: las vivas bloquean) y se borra
+     * la vieja. No toca el teléfono ni la urgencia: no es una asignación nueva.
+     */
+    @Transactional
+    public CambioTipoHecho cambiarTipoAsignacion(String idRep, TipoTrabajo destino, LocalDateTime updatedAt) {
+        List<AsignacionParaCambio> filas = jdbc.query(SQL_ASIG_PARA_CAMBIO, PARA_CAMBIO_MAPPER, idRep);
+        TipoTrabajo origen = TipoTrabajo.desde(idRep);
+        if (filas.isEmpty() || !idRep.startsWith("A") || origen == TipoTrabajo.PULIDO) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Recurso no encontrado: " + idRep);
+        }
+        AsignacionParaCambio a = filas.get(0);
+        if (origen == destino) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    destino == TipoTrabajo.GLASS ? "Ya es glass" : "Ya es reparación");
+        }
+        if (updatedAt == null
+                || !a.updatedAt().truncatedTo(ChronoUnit.SECONDS).equals(updatedAt.truncatedTo(ChronoUnit.SECONDS))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Dato modificado por otro usuario");
+        }
+        Integer solicitudes = jdbc.queryForObject(SQL_SOLICITUDES_VIVAS, Integer.class, idRep);
+        Integer otras = jdbc.queryForObject(
+                destino == TipoTrabajo.GLASS ? SQL_GLASS_ABIERTAS_IMEI : SQL_REPARACIONES_ABIERTAS_IMEI, Integer.class, a.imei());
+        String motivo = CambioTipo.motivo(new CambioTipo.Estado(origen, a.porCerrar(),
+                solicitudes == null ? 0 : solicitudes, a.entregada(), a.idRepAnterior(), otras != null && otras > 0));
+        if (motivo != null) throw new ResponseStatusException(HttpStatus.CONFLICT, motivo);
+
+        String idNuevo = nextId(CambioTipo.prefijo(destino));
+        jdbc.update(SQL_INSERTAR_CAMBIO, idNuevo, a.imei(), a.idTec(), a.idTecAsigna(), Timestamp.valueOf(a.fechaAsig()),
+                a.comentario(), a.urgente(), a.esChasis());
+        jdbc.update("UPDATE Reparacion_borrador SET ID_REP = ? WHERE ID_REP = ?", idNuevo, idRep);
+        jdbc.update("UPDATE Reparacion_componente SET ID_REP = ? WHERE ID_REP = ?", idNuevo, idRep);
+        jdbc.update("DELETE FROM Reparacion WHERE ID_REP = ?", idRep);
+        return new CambioTipoHecho(idNuevo, a.imei(), a.idTec(), a.esChasis());
     }
 
     /** ¿Tiene el IMEI alguna asignación abierta marcada urgente? */
