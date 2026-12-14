@@ -157,7 +157,7 @@ public class Reservas {
                 boolean esperaPicado = false;
                 if (enviada(f)) {
                     if (festivos == null) festivos = festivos();
-                    esperaPicado = ahora.isBefore(limiteDelPicado(f.envioFecha(), festivos));
+                    esperaPicado = ahora.isBefore(limiteDelPicado(baseDelPicado(f), festivos));
                 }
                 String motivo = !simuladorActivo && delSimulador(f) ? SIMULADOR_APAGADO
                         : motivoParaSoltar(f, moviles.get(clave), vale, puestos.containsKey(clave), dao.reservadosAlBot(),
@@ -249,10 +249,17 @@ public class Reservas {
 
     /** Como la de 7 argumentos; {@code esperaPicado} (1.5.3): la fila salio con envio sin IMEI y aun no ha pasado el tope
      *  ({@link #limiteDelPicado}). Lo que sale es lo que se pica (a mano o con el libro de ventas): una fila enviada sin IMEI solo
-     *  suelta la reserva si su reservado esta puesto en otra fila ({@link #PUESTO_EN_OTRA}); pasado el tope, {@link #SIN_PICAR}. */
+     *  suelta la reserva si su reservado esta puesto en otra fila ({@link #PUESTO_EN_OTRA}); pasado el tope, {@link #SIN_PICAR}.
+     *  «Cancelar móvil» con la etiqueta impresa sigue siendo {@link #CON_ETIQUETA}. Con «falta por enviar» la fila no ha salido: es
+     *  una venta en curso (como en {@link FilasDAO#SQL_POR_BUSCAR} y las devoluciones del bot) y no se le aplica el tope. */
     static String motivoParaSoltar(FilaPedido f, MovilNsys movil, Function<MovilNsys, LoQueVale.Valor> vale, boolean puesto,
                                    boolean alBot, boolean simuladorAlBot, Boolean pideId, boolean esperaPicado) {
-        if (enviada(f)) return puesto ? PUESTO_EN_OTRA : esperaPicado ? null : SIN_PICAR;
+        if (cerradaConEnvio(f)) {
+            if (Marca.CANCELADO.name().equals(f.marca()) && f.impresaEn() != null) return CON_ETIQUETA;
+            if (puesto) return PUESTO_EN_OTRA;
+            if (f.faltaEnviarEn() != null) return null;
+            return esperaPicado ? null : SIN_PICAR;
+        }
         // Como la regla de la 0.9.47: «Cancelar móvil» antes que «ya no está»; con etiqueta impresa, el movil pudo salir.
         if (Marca.CANCELADO.name().equals(f.marca())) return f.impresaEn() != null ? CON_ETIQUETA : CANCELADA;
         if (f.cerradaEn() != null) return delSimulador(f) ? CANCELADA : YA_NO_ESTA;
@@ -286,14 +293,29 @@ public class Reservas {
     }
 
     /** 1.5.3: cerrada con envio (se llama solo con filas sin IMEI). */
-    private static boolean enviada(FilaPedido f) {
+    private static boolean cerradaConEnvio(FilaPedido f) {
         return f.cerradaEn() != null && f.envioFecha() != null;
     }
 
-    /** 1.5.3: hasta cuando espera al picado una fila enviada sin IMEI: {@link #DIAS_ESPERA_PICADO} dias laborables despues del dia del
-     *  envio, a la misma hora (lunes 15:25 → miercoles 15:25; viernes → martes; con un festivo en medio, un dia mas). */
-    static LocalDateTime limiteDelPicado(LocalDateTime envio, Set<LocalDate> festivos) {
-        return CalendarioLaboral.sumarLaborables(envio.toLocalDate(), DIAS_ESPERA_PICADO, festivos).atTime(envio.toLocalTime());
+    /** 1.5.3: la fila salio de verdad y espera al picado con tope: cerrada con envio y sin «falta por enviar». */
+    private static boolean enviada(FilaPedido f) {
+        return cerradaConEnvio(f) && f.faltaEnviarEn() == null;
+    }
+
+    /** 1.5.3: desde cuando cuenta el tope: lo ultimo entre el envio de ShippyPro y el cierre de la fila (el envio puede llegar marcado
+     *  dias tarde con su fecha de entonces). */
+    static LocalDateTime baseDelPicado(FilaPedido f) {
+        return f.cerradaEn().isAfter(f.envioFecha()) ? f.cerradaEn() : f.envioFecha();
+    }
+
+    /** 1.5.3: hasta cuando espera al picado una fila enviada sin IMEI: {@link #DIAS_ESPERA_PICADO} dias laborables despues de
+     *  {@code base}, a la misma hora (lunes 15:25 → miercoles 15:25; viernes 23:00 → martes 23:00; con un festivo en medio, un dia mas).
+     *  Si {@code base} cae en un dia no laborable, cuenta desde el siguiente laborable a las 00:00 (sabado 01:00 → miercoles 00:00):
+     *  siempre dos dias laborables enteros y nunca un tope antes que el de un envio anterior. */
+    static LocalDateTime limiteDelPicado(LocalDateTime base, Set<LocalDate> festivos) {
+        LocalDateTime desde = CalendarioLaboral.esLaborable(base.toLocalDate(), festivos) ? base
+                : CalendarioLaboral.primerLaborable(base.toLocalDate(), festivos).atStartOfDay();
+        return CalendarioLaboral.sumarLaborables(desde.toLocalDate(), DIAS_ESPERA_PICADO, festivos).atTime(desde.toLocalTime());
     }
 
     private Set<LocalDate> festivos() {

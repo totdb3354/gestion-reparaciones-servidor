@@ -591,8 +591,8 @@ class ReservasTest {
         assertEquals(LocalDateTime.of(2026, 11, 26, 15, 25), Reservas.limiteDelPicado(LocalDateTime.of(2026, 11, 24, 15, 25), Set.of()));
         assertEquals(LocalDateTime.of(2026, 11, 24, 15, 25), Reservas.limiteDelPicado(LocalDateTime.of(2026, 11, 20, 15, 25), Set.of()),
                 "del viernes al martes");
-        assertEquals(LocalDateTime.of(2026, 11, 24, 15, 25), Reservas.limiteDelPicado(LocalDateTime.of(2026, 11, 21, 15, 25), Set.of()),
-                "un sabado cuenta desde el lunes");
+        assertEquals(LocalDateTime.of(2026, 11, 25, 0, 0), Reservas.limiteDelPicado(LocalDateTime.of(2026, 11, 21, 15, 25), Set.of()),
+                "un sabado cuenta desde el lunes a las 00:00: dos dias laborables enteros");
         assertEquals(LocalDateTime.of(2026, 11, 25, 15, 25),
                 Reservas.limiteDelPicado(LocalDateTime.of(2026, 11, 20, 15, 25), Set.of(LocalDate.of(2026, 11, 23))), "con el lunes festivo");
     }
@@ -624,5 +624,71 @@ class ReservasTest {
                 "las sobrecargas cortas dan el tope por pasado");
         assertEquals(Reservas.YA_NO_ESTA, Reservas.motivoParaSoltar(fila(3, null, null, AHORA, null, IMEI_1, null), enStock(IMEI_1), vale,
                 false, true, false, null, true), "cerrada sin envio: como siempre");
+    }
+
+    // ---------------------------------------------------------------- 1.5.3, revision: falta por enviar, etiqueta, marcado tardio, fines de semana
+
+    private static FilaPedido enviadaCon(int id, LocalDateTime envio, LocalDateTime cerrada, String marca, LocalDateTime impresa,
+                                         LocalDateTime faltaEnviar, String reservado) {
+        return new FilaPedido(id, HOY, "Distribuidor", SKU, null, "W-" + id, HOY, "SHIPPYPRO", Canal.DISTRIBUIDORES, null, cerrada,
+                envio, null, null, null, null, impresa, faltaEnviar, null, marca, null, null, null, null, null, null, null, null, null, "ES",
+                reservado, reservado == null ? null : AHORA.minusHours(1), null);
+    }
+
+    @Test void conFaltaPorEnviarNoSalioYNoSeSueltaAunquePaseElTope() {
+        // Una persona marco que el movil falta por enviar: sigue siendo una venta en curso, como en SQL_POR_BUSCAR y las devoluciones.
+        filas(enviadaCon(1, VIERNES, VIERNES, null, VIERNES, VIERNES.plusHours(1), IMEI_1), esperando(2));
+        reservados(enStock(IMEI_1));
+        stock(enStock(IMEI_1));
+        assertEquals(new Reservas.Resumen(0, 0, 1), reservas.pasada(AHORA));
+        verify(dao, never()).soltarReserva(anyInt(), any(), any(), any());
+    }
+
+    @Test void conFaltaPorEnviarYSuReservadoPicadoEnOtraFilaSeSueltaComoPuestoEnOtra() {
+        Function<MovilNsys, LoQueVale.Valor> vale = m -> new LoQueVale.Valor(m.color(), m.grade(), m.sku(), null, null, null, false);
+        FilaPedido f = enviadaCon(1, VIERNES, VIERNES, null, VIERNES, VIERNES.plusHours(1), IMEI_1);
+        assertNull(Reservas.motivoParaSoltar(f, enStock(IMEI_1), vale, false, true, false, null, false));
+        assertEquals(Reservas.PUESTO_EN_OTRA, Reservas.motivoParaSoltar(f, enStock(IMEI_1), vale, true, true, false, null, false));
+    }
+
+    @Test void canceladaConLaEtiquetaImpresaEnUnaFilaEnviadaSigueSiendoConEtiqueta() {
+        filas(enviadaCon(1, HACE_UNA_HORA, HACE_UNA_HORA, "CANCELADO", HACE_UNA_HORA, null, IMEI_1));
+        reservados(enStock(IMEI_1));
+        stock();
+        reservas.pasada(AHORA);
+        verify(dao).soltarReserva(1, IMEI_1, Reservas.CON_ETIQUETA, AHORA);
+    }
+
+    @Test void elTopeCuentaDesdeElCierreSiElEnvioSeMarcoTarde() {
+        // ShippyPro dio el envio con fecha del viernes, pero el ERP cerro la fila hace una hora: el tope cuenta desde el cierre.
+        filas(enviadaCon(1, VIERNES, HACE_UNA_HORA, null, VIERNES, null, IMEI_1));
+        reservados(enStock(IMEI_1));
+        stock();
+        reservas.pasada(AHORA);
+        verify(dao, never()).soltarReserva(anyInt(), any(), any(), any());
+        assertEquals(HACE_UNA_HORA, Reservas.baseDelPicado(enviadaCon(1, VIERNES, HACE_UNA_HORA, null, null, null, IMEI_1)));
+        assertEquals(HACE_UNA_HORA, Reservas.baseDelPicado(enviadaCon(1, HACE_UNA_HORA, VIERNES, null, null, null, IMEI_1)));
+    }
+
+    @Test void conEnvioEnFinDeSemanaOFestivoElTopeEmpiezaElSiguienteLaborableALas0() {
+        assertEquals(LocalDateTime.of(2026, 11, 25, 0, 0), Reservas.limiteDelPicado(LocalDateTime.of(2026, 11, 21, 1, 0), Set.of()),
+                "sabado 01:00: desde el lunes 00:00, miercoles 00:00");
+        assertEquals(LocalDateTime.of(2026, 11, 24, 23, 0), Reservas.limiteDelPicado(LocalDateTime.of(2026, 11, 20, 23, 0), Set.of()),
+                "viernes 23:00: martes 23:00");
+        assertEquals(LocalDateTime.of(2026, 11, 26, 0, 0),
+                Reservas.limiteDelPicado(LocalDateTime.of(2026, 11, 23, 10, 0), Set.of(LocalDate.of(2026, 11, 23))),
+                "lunes festivo 10:00: desde el martes 00:00, jueves 00:00");
+        assertTrue(!Reservas.limiteDelPicado(LocalDateTime.of(2026, 11, 21, 1, 0), Set.of())
+                .isBefore(Reservas.limiteDelPicado(LocalDateTime.of(2026, 11, 20, 23, 0), Set.of())), "un envio posterior nunca tiene el tope antes");
+    }
+
+    @Test void enElBordeExactoDelTopeSeSuelta() {
+        LocalDateTime justo = LocalDateTime.of(2026, 11, 20, 10, 0); // tope: martes 24/11 10:00 = AHORA
+        filas(enviadaCon(1, justo, justo, null, justo, null, IMEI_1), enviadaCon(2, justo.plusSeconds(1), justo.plusSeconds(1), null, null, null, IMEI_2));
+        reservados(enStock(IMEI_1), enStock(IMEI_2));
+        stock();
+        reservas.pasada(AHORA);
+        verify(dao).soltarReserva(1, IMEI_1, Reservas.SIN_PICAR, AHORA);
+        verify(dao, never()).soltarReserva(eq(2), any(), any(), any());
     }
 }
