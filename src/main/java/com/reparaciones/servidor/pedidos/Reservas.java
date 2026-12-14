@@ -26,10 +26,10 @@ import java.util.function.Function;
 /** La pasada de reservas de IMEI (spec reserva §5), al final de cada vuelta de {@link LecturaFilas}: 1) resuelve las reservas de
  *  las filas que ya tienen IMEI puesto; 2) suelta las que ya no valen; 3) reparte ({@link Reparto}) un telefono a las filas que
  *  esperan y apunta «sin stock» a las que se quedan sin. Motivos para soltar (DETALLE de RESERVA_QUITADA): {@link #CANCELADA},
- *  {@link #MARCADA}, {@link #YA_NO_ESTA}, {@link #CON_ETIQUETA}, {@link #ENVIADA_SIN_IMEI} (la fila se envio sin IMEI: logistica
- *  seguramente mando ese movil sin teclearlo, asi que las devoluciones NO deben devolverlo a stock), {@link #NO_ENCONTRADO},
+ *  {@link #MARCADA}, {@link #YA_NO_ESTA}, {@link #CON_ETIQUETA}, {@link #SIN_PICAR} (1.5.3: la fila salio con envio y en 2 dias
+ *  laborables nadie pico su IMEI; mientras tanto la reserva espera, porque lo que sale es lo que se pica), {@link #NO_ENCONTRADO},
  *  {@link #PUESTO_EN_OTRA}, {@link #NO_DISPONIBLE}, {@link #NO_VENDIBLE} (1.1.0) y {@link #SIMULADOR_APAGADO}. Las devoluciones del bot ({@code bot.Devoluciones})
- *  siguen el criterio de la 0.9.47: devuelven CANCELADA y MARCADA (y RESERVA_SUSTITUIDA y NO_VENDIBLE (1.1.0); esta ultima queda «sin destino» si NSYS ya le da grado F, FD o RMA o se reparo despues del descuento), dejan YA_NO_ESTA «sin destino» (una persona
+ *  siguen el criterio de la 0.9.47: devuelven CANCELADA, MARCADA y SIN_PICAR (y RESERVA_SUSTITUIDA y NO_VENDIBLE (1.1.0); esta ultima queda «sin destino» si NSYS ya le da grado F, FD o RMA o se reparo despues del descuento), dejan YA_NO_ESTA «sin destino» (una persona
  *  comprueba si salio) y no tocan el resto. Cada escritura es una transaccion por fila con la fila bloqueada
  *  ({@link FilasDAO}), para no pisar a una persona que ponga el IMEI a la vez. */
 @Service
@@ -45,7 +45,8 @@ public class Reservas {
     public static final String YA_NO_ESTA = "YA_NO_ESTA";
     /** Con marca y con la etiqueta ya impresa: el movil reservado pudo salir con ella; no se devuelve a stock. */
     public static final String CON_ETIQUETA = "CON_ETIQUETA";
-    /** La fila se cerro con envio y sin IMEI: seguramente salio el movil reservado sin teclearlo; no se devuelve a stock. */
+    /** Hasta la 1.5.2: la fila se cerro con envio y sin IMEI y se soltaba la reserva al momento, dando por hecho que salio el
+     *  reservado. Desde la 1.5.3 ya no se apunta (la reserva espera al picado, ver {@link #SIN_PICAR}); se queda por los apuntes antiguos. */
     public static final String ENVIADA_SIN_IMEI = "ENVIADA_SIN_IMEI";
     /** El movil esta en una de las cajas de revisar ({@link #CAJAS_REVISAR}): una persona no lo encuentra. */
     public static final String NO_ENCONTRADO = "NO_ENCONTRADO";
@@ -59,7 +60,8 @@ public class Reservas {
     /** Sin al-bot, el reservado aparece «de pedido» en «Pedidos realizados»: se vendio por otro lado (Simulador) o lo desconto el bot
      *  cuando al-bot estaba encendido (y se apago despues). No se reserva otra vez ni se devuelve solo: una persona lo comprueba. */
     public static final String EN_PEDIDOS_REALIZADOS = "EN_PEDIDOS_REALIZADOS";
-    /** Lo que salio seguramente con el pedido (sin teclearlo): no se vuelve a reservar en {@link #DIAS_SALIDOS} dias. */
+    /** Lo que pudo salir con el pedido (con la etiqueta impresa) o ya esta en «Pedidos realizados» sin al-bot: no se vuelve a reservar
+     *  en {@link #DIAS_SALIDOS} dias ({@link FilasDAO#reservasQueSalieron}; desde la 1.5.3, sin lo enviado sin IMEI). */
     static final int DIAS_SALIDOS = 30;
     /** Con la lectura del Simulador apagada (vuelta atras), las reservas de sus filas se sueltan: el movil queda libre. Para el bot es
      *  una salida de reserva (0.9.52): si con {@code pedidos.simulador.al-bot} la habia descontado, la devuelve a su caja. No cuenta
@@ -67,6 +69,11 @@ public class Reservas {
     public static final String SIMULADOR_APAGADO = "SIMULADOR_APAGADO";
     /** El IMEI reservado se tecleo en otra fila. */
     public static final String PUESTO_EN_OTRA = "PUESTO_EN_OTRA";
+    /** 1.5.3: la fila salio con envio y en {@link #DIAS_ESPERA_PICADO} dias laborables nadie pico su IMEI (ni a mano ni el libro de
+     *  ventas). Lo que sale es lo que se pica, asi que el reservado no salio. Para el bot es una salida de reserva: lo devuelve a su caja. */
+    public static final String SIN_PICAR = "SIN_PICAR";
+    /** 1.5.3: dias laborables que una fila enviada sin IMEI espera a que se pique antes de soltar su reserva. */
+    static final int DIAS_ESPERA_PICADO = 2;
     /** Las cajas de NSYS donde una persona deja un movil que no encuentra. */
     static final Set<String> CAJAS_REVISAR = Set.of("Pendiente revisar si hay error de inventario",
             "MV Pendiente revisar si hay error de inventario");
@@ -79,19 +86,27 @@ public class Reservas {
     private final TallerNsys taller;
 
     private final boolean simuladorActivo;
+    /** Los festivos para el tope de las filas enviadas sin IMEI (1.5.3); null en las pruebas: sin festivos. */
+    private final CalendarioLaboral calendario;
 
-    /** Para las pruebas: con la lectura del Simulador encendida. */
+    /** Para las pruebas: con la lectura del Simulador encendida y sin festivos. */
     public Reservas(FilasDAO dao, NsysDAO nsysDao, TallerNsys taller) {
-        this(dao, nsysDao, taller, true);
+        this(dao, nsysDao, taller, true, null);
+    }
+
+    /** Para las pruebas: sin festivos. */
+    public Reservas(FilasDAO dao, NsysDAO nsysDao, TallerNsys taller, boolean simuladorActivo) {
+        this(dao, nsysDao, taller, simuladorActivo, null);
     }
 
     @Autowired
     public Reservas(FilasDAO dao, NsysDAO nsysDao, TallerNsys taller,
-                    @Value("${pedidos.simulador.activo:false}") boolean simuladorActivo) {
+                    @Value("${pedidos.simulador.activo:false}") boolean simuladorActivo, CalendarioLaboral calendario) {
         this.dao = dao;
         this.nsysDao = nsysDao;
         this.taller = taller;
         this.simuladorActivo = simuladorActivo;
+        this.calendario = calendario;
     }
 
     public Resumen pasada(LocalDateTime ahora) {
@@ -134,20 +149,28 @@ public class Reservas {
             for (FilaPedido f : conReserva) if (f.sku() != null) skusReservadas.add(f.sku());
             AceptaSku aceptaReservadas = new AceptaSku(skusReservadas.isEmpty() ? List.of()
                     : nsysDao.productosPorSkuDeCanal(AceptaSku.conVariantes(skusReservadas)));
+            Set<LocalDate> festivos = null; // se leen una sola vez, y solo si hay alguna fila enviada sin IMEI
             for (FilaPedido f : conReserva) {
                 String clave = NsysDAO.claveCruce(f.imeiReservado());
                 Aceptacion ac = f.canal() == null ? null : aceptaReservadas.para(f.canal(), f.sku());
+                // 1.5.3: una fila enviada sin IMEI espera al picado hasta el tope.
+                boolean esperaPicado = false;
+                if (enviada(f)) {
+                    if (festivos == null) festivos = festivos();
+                    esperaPicado = ahora.isBefore(limiteDelPicado(baseDelPicado(f), festivos));
+                }
                 String motivo = !simuladorActivo && delSimulador(f) ? SIMULADOR_APAGADO
                         : motivoParaSoltar(f, moviles.get(clave), vale, puestos.containsKey(clave), dao.reservadosAlBot(),
-                        dao.simuladorAlBot(), ac == null ? null : ac.pideId());
+                        dao.simuladorAlBot(), ac == null ? null : ac.pideId(), esperaPicado);
                 if (motivo == null) {
                     retenidos.add(clave);
                     continue;
                 }
                 dao.soltarReserva(f.id(), f.imeiReservado(), motivo, ahora);
                 soltadas++;
-                // Seguramente salio sin teclearlo: no se reserva a otro pedido (en esta pasada y, por la lectura del paso 3, en las siguientes).
-                if (ENVIADA_SIN_IMEI.equals(motivo) || CON_ETIQUETA.equals(motivo) || EN_PEDIDOS_REALIZADOS.equals(motivo)) retenidos.add(clave);
+                // Pudo salir con la etiqueta o ya esta en «Pedidos realizados»: no se reserva a otro pedido (en esta pasada y, por la
+                // lectura del paso 3, en las siguientes). SIN_PICAR no: el reservado no salio y queda libre.
+                if (CON_ETIQUETA.equals(motivo) || EN_PEDIDOS_REALIZADOS.equals(motivo)) retenidos.add(clave);
                 if (espera(f)) esperando.add(f);
             }
         }
@@ -173,7 +196,7 @@ public class Reservas {
                 Set<String> ocupados = new HashSet<>(puestos.keySet());
                 ocupados.addAll(retenidos);
                 ocupados.addAll(resueltos);
-                // Sin al-bot, NSYS sigue dando como stock lo que salio sin teclearlo: fuera de la bolsa unos dias (revision 0.9.48).
+                // Lo que pudo salir con la etiqueta o esta en «Pedidos realizados» sin al-bot: fuera de la bolsa unos dias (revision 0.9.48).
                 for (String imei : dao.reservasQueSalieron(ahora.minusDays(DIAS_SALIDOS))) ocupados.add(NsysDAO.claveCruce(imei));
                 List<MovilNsys> stock = new ArrayList<>();
                 for (MovilNsys m : nsysDao.enEmpresa())
@@ -218,10 +241,25 @@ public class Reservas {
 
     /** Como la de 6 argumentos; {@code pideId} (04/12): si el pedido pide grado ID, o null si no se sabe (SKU que el maestro no
      *  conoce): entonces no se suelta por el ID. ID solo con ID: se suelta como {@link #NO_VENDIBLE} un ID reservado para un pedido
-     *  que no es de ID y el móvil de un pedido de ID que ya no es ID. */
+     *  que no es de ID y el móvil de un pedido de ID que ya no es ID. Una fila enviada sin IMEI se trata como pasado el tope. */
     static String motivoParaSoltar(FilaPedido f, MovilNsys movil, Function<MovilNsys, LoQueVale.Valor> vale, boolean puesto,
                                    boolean alBot, boolean simuladorAlBot, Boolean pideId) {
-        if (f.cerradaEn() != null && f.envioFecha() != null) return ENVIADA_SIN_IMEI;
+        return motivoParaSoltar(f, movil, vale, puesto, alBot, simuladorAlBot, pideId, false);
+    }
+
+    /** Como la de 7 argumentos; {@code esperaPicado} (1.5.3): la fila salio con envio sin IMEI y aun no ha pasado el tope
+     *  ({@link #limiteDelPicado}). Lo que sale es lo que se pica (a mano o con el libro de ventas): una fila enviada sin IMEI solo
+     *  suelta la reserva si su reservado esta puesto en otra fila ({@link #PUESTO_EN_OTRA}); pasado el tope, {@link #SIN_PICAR}.
+     *  «Cancelar móvil» con la etiqueta impresa sigue siendo {@link #CON_ETIQUETA}. Con «falta por enviar» la fila no ha salido: es
+     *  una venta en curso (como en {@link FilasDAO#SQL_POR_BUSCAR} y las devoluciones del bot) y no se le aplica el tope. */
+    static String motivoParaSoltar(FilaPedido f, MovilNsys movil, Function<MovilNsys, LoQueVale.Valor> vale, boolean puesto,
+                                   boolean alBot, boolean simuladorAlBot, Boolean pideId, boolean esperaPicado) {
+        if (cerradaConEnvio(f)) {
+            if (Marca.CANCELADO.name().equals(f.marca()) && f.impresaEn() != null) return CON_ETIQUETA;
+            if (puesto) return PUESTO_EN_OTRA;
+            if (f.faltaEnviarEn() != null) return null;
+            return esperaPicado ? null : SIN_PICAR;
+        }
         // Como la regla de la 0.9.47: «Cancelar móvil» antes que «ya no está»; con etiqueta impresa, el movil pudo salir.
         if (Marca.CANCELADO.name().equals(f.marca())) return f.impresaEn() != null ? CON_ETIQUETA : CANCELADA;
         if (f.cerradaEn() != null) return delSimulador(f) ? CANCELADA : YA_NO_ESTA;
@@ -252,6 +290,36 @@ public class Reservas {
 
     private static boolean delSimulador(FilaPedido f) {
         return SincroSimulador.ORIGEN.equals(f.origen());
+    }
+
+    /** 1.5.3: cerrada con envio (se llama solo con filas sin IMEI). */
+    private static boolean cerradaConEnvio(FilaPedido f) {
+        return f.cerradaEn() != null && f.envioFecha() != null;
+    }
+
+    /** 1.5.3: la fila salio de verdad y espera al picado con tope: cerrada con envio y sin «falta por enviar». */
+    private static boolean enviada(FilaPedido f) {
+        return cerradaConEnvio(f) && f.faltaEnviarEn() == null;
+    }
+
+    /** 1.5.3: desde cuando cuenta el tope: lo ultimo entre el envio de ShippyPro y el cierre de la fila (el envio puede llegar marcado
+     *  dias tarde con su fecha de entonces). */
+    static LocalDateTime baseDelPicado(FilaPedido f) {
+        return f.cerradaEn().isAfter(f.envioFecha()) ? f.cerradaEn() : f.envioFecha();
+    }
+
+    /** 1.5.3: hasta cuando espera al picado una fila enviada sin IMEI: {@link #DIAS_ESPERA_PICADO} dias laborables despues de
+     *  {@code base}, a la misma hora (lunes 15:25 → miercoles 15:25; viernes 23:00 → martes 23:00; con un festivo en medio, un dia mas).
+     *  Si {@code base} cae en un dia no laborable, cuenta desde el siguiente laborable a las 00:00 (sabado 01:00 → miercoles 00:00):
+     *  siempre dos dias laborables enteros y nunca un tope antes que el de un envio anterior. */
+    static LocalDateTime limiteDelPicado(LocalDateTime base, Set<LocalDate> festivos) {
+        LocalDateTime desde = CalendarioLaboral.esLaborable(base.toLocalDate(), festivos) ? base
+                : CalendarioLaboral.primerLaborable(base.toLocalDate(), festivos).atStartOfDay();
+        return CalendarioLaboral.sumarLaborables(desde.toLocalDate(), DIAS_ESPERA_PICADO, festivos).atTime(desde.toLocalTime());
+    }
+
+    private Set<LocalDate> festivos() {
+        return calendario == null ? Set.of() : calendario.festivos();
     }
 
     /** Puede reservar (spec §2): de ShippyPro (o del Simulador, si su lectura esta encendida), viva, sin marca, sin IMEI y con canal. */

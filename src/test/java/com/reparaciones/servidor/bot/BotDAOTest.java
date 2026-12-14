@@ -54,11 +54,11 @@ class BotDAOTest {
         // Condicion 4 de la regla: solo los que NSYS tiene hoy en Pedidos realizados.
         assertTrue(BotDAO.SQL_CANDIDATOS.contains("EXISTS (SELECT 1 FROM Nsys_movil n WHERE n.IMEI_SN = b.IMEI"
                 + " AND n.ESTADO = 'DE_PEDIDO' AND n.LOCATION = 'Pedidos realizados')"));
-        // Salio de una fila: un apunte IMEI que lo quito o su reserva soltada (sustituida, o quitada por cancelada o marcada; «ya no
-        // está» y «en Pedidos realizados» entran para quedar sin destino; nunca enviada sin IMEI, con etiqueta, no encontrado, puesto
-        // en otra ni no disponible).
+        // Salio de una fila: un apunte IMEI que lo quito o su reserva soltada (sustituida, o quitada por cancelada, marcada o, desde la
+        // 1.5.3, sin picar; «ya no está» y «en Pedidos realizados» entran para quedar sin destino; nunca enviada sin IMEI, con etiqueta,
+        // no encontrado, puesto en otra ni no disponible).
         assertTrue(BotDAO.SQL_CANDIDATOS.contains("c.IMEI_ANTERIOR = b.IMEI AND (c.TIPO IN ('IMEI', 'RESERVA_SUSTITUIDA')"
-                + " OR (c.TIPO = 'RESERVA_QUITADA' AND c.DETALLE IN ('CANCELADA', 'MARCADA', 'SIMULADOR_APAGADO', 'NO_VENDIBLE', 'YA_NO_ESTA', 'EN_PEDIDOS_REALIZADOS')))"));
+                + " OR (c.TIPO = 'RESERVA_QUITADA' AND c.DETALLE IN ('CANCELADA', 'MARCADA', 'SIMULADOR_APAGADO', 'NO_VENDIBLE', 'SIN_PICAR', 'YA_NO_ESTA', 'EN_PEDIDOS_REALIZADOS')))"));
         // 0.9.53: o un descuento posterior a una devolucion del cliente (venta deshecha o reentrada).
         assertTrue(BotDAO.SQL_CANDIDATOS.contains("OR EXISTS (SELECT 1 FROM Nsys_evento e WHERE e.IMEI_SN = b.IMEI"
                 + " AND e.TIPO = 'VENTA_DESHECHA' AND e.FECHA <= b.FECHA + INTERVAL 30 MINUTE)"));
@@ -255,6 +255,16 @@ class BotDAOTest {
         assertTrue(BotDAO.ES_SALIDA.contains(noVendible));
         assertTrue(BotDAO.SQL_ULTIMA_SALIDA.contains(noVendible));
         BotDAO.Apunte apunte = new BotDAO.Apunte(11, LocalDateTime.of(2026, 12, 2, 9, 0), "350000000000001", null, "RESERVA_QUITADA", noVendible, null);
+        assertEquals(new ReglaDevoluciones.Salida(11, apunte.fecha(), "el ERP", ReglaDevoluciones.SALIDA_RESERVA), apunte.salida("350000000000001"));
+    }
+
+    /** 1.5.3: una fila enviada sin picar en 2 dias laborables suelta la reserva (SIN_PICAR): el reservado no salio y se devuelve. */
+    @Test void soltarSinPicarEsUnaSalidaDeReserva() {
+        String sinPicar = com.reparaciones.servidor.pedidos.Reservas.SIN_PICAR;
+        assertTrue(BotDAO.ES_SALIDA.contains(sinPicar));
+        assertTrue(BotDAO.SQL_ULTIMA_SALIDA.contains(sinPicar));
+        assertTrue(BotDAO.SQL_CANDIDATOS.contains(sinPicar));
+        BotDAO.Apunte apunte = new BotDAO.Apunte(11, LocalDateTime.of(2026, 12, 14, 9, 0), "350000000000001", null, "RESERVA_QUITADA", sinPicar, null);
         assertEquals(new ReglaDevoluciones.Salida(11, apunte.fecha(), "el ERP", ReglaDevoluciones.SALIDA_RESERVA), apunte.salida("350000000000001"));
     }
 }

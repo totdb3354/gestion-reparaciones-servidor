@@ -239,11 +239,12 @@ public class FilasDAO {
     }
 
     static final String SQL_RESERVAS_QUE_SALIERON = "SELECT DISTINCT IMEI_ANTERIOR FROM Pedido_fila_cambio WHERE TIPO = 'RESERVA_QUITADA'"
-            + " AND DETALLE IN ('" + Reservas.ENVIADA_SIN_IMEI + "', '" + Reservas.CON_ETIQUETA + "', '" + Reservas.EN_PEDIDOS_REALIZADOS + "')"
+            + " AND DETALLE IN ('" + Reservas.CON_ETIQUETA + "', '" + Reservas.EN_PEDIDOS_REALIZADOS + "')"
             + " AND FECHA >= ? AND IMEI_ANTERIOR IS NOT NULL";
 
-    /** Los IMEI de reservas soltadas desde {@code desde} porque el telefono seguramente salio (enviada sin IMEI, con la etiqueta
-     *  impresa) o ya esta en «Pedidos realizados» sin al-bot: no se vuelven a reservar. */
+    /** Los IMEI de reservas soltadas desde {@code desde} porque el telefono pudo salir (con la etiqueta impresa) o ya esta en
+     *  «Pedidos realizados» sin al-bot: no se vuelven a reservar. Desde la 1.5.3, ENVIADA_SIN_IMEI no: lo que sale es lo que se pica,
+     *  y una reserva soltada sin picar no dice que el movil saliera. */
     public List<String> reservasQueSalieron(LocalDateTime desde) {
         return jdbc.queryForList(SQL_RESERVAS_QUE_SALIERON, String.class, Timestamp.valueOf(desde));
     }
