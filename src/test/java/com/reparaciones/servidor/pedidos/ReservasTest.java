@@ -539,6 +539,14 @@ class ReservasTest {
         assertFalse(FilasDAO.SQL_RESERVAS_QUE_SALIERON.contains(Reservas.SIMULADOR_APAGADO));
     }
 
+    @Test void loEnviadoSinImeiYaNoVetaElMovil() {
+        // 1.5.3: lo que sale es lo que se pica; una reserva soltada sin picar no dice que el movil saliera.
+        assertFalse(FilasDAO.SQL_RESERVAS_QUE_SALIERON.contains(Reservas.ENVIADA_SIN_IMEI));
+        assertFalse(FilasDAO.SQL_RESERVAS_QUE_SALIERON.contains(Reservas.SIN_PICAR));
+        assertTrue(FilasDAO.SQL_RESERVAS_QUE_SALIERON.contains(Reservas.CON_ETIQUETA));
+        assertTrue(FilasDAO.SQL_RESERVAS_QUE_SALIERON.contains(Reservas.EN_PEDIDOS_REALIZADOS));
+    }
+
     // ---------------------------------------------------------------- 1.5.3: una fila enviada sin IMEI espera al picado
 
     private static final LocalDateTime HACE_UNA_HORA = AHORA.minusHours(1);

@@ -60,7 +60,8 @@ public class Reservas {
     /** Sin al-bot, el reservado aparece «de pedido» en «Pedidos realizados»: se vendio por otro lado (Simulador) o lo desconto el bot
      *  cuando al-bot estaba encendido (y se apago despues). No se reserva otra vez ni se devuelve solo: una persona lo comprueba. */
     public static final String EN_PEDIDOS_REALIZADOS = "EN_PEDIDOS_REALIZADOS";
-    /** Lo que salio seguramente con el pedido (sin teclearlo): no se vuelve a reservar en {@link #DIAS_SALIDOS} dias. */
+    /** Lo que pudo salir con el pedido (con la etiqueta impresa) o ya esta en «Pedidos realizados» sin al-bot: no se vuelve a reservar
+     *  en {@link #DIAS_SALIDOS} dias ({@link FilasDAO#reservasQueSalieron}; desde la 1.5.3, sin lo enviado sin IMEI). */
     static final int DIAS_SALIDOS = 30;
     /** Con la lectura del Simulador apagada (vuelta atras), las reservas de sus filas se sueltan: el movil queda libre. Para el bot es
      *  una salida de reserva (0.9.52): si con {@code pedidos.simulador.al-bot} la habia descontado, la devuelve a su caja. No cuenta
@@ -195,7 +196,7 @@ public class Reservas {
                 Set<String> ocupados = new HashSet<>(puestos.keySet());
                 ocupados.addAll(retenidos);
                 ocupados.addAll(resueltos);
-                // Sin al-bot, NSYS sigue dando como stock lo que salio sin teclearlo: fuera de la bolsa unos dias (revision 0.9.48).
+                // Lo que pudo salir con la etiqueta o esta en «Pedidos realizados» sin al-bot: fuera de la bolsa unos dias (revision 0.9.48).
                 for (String imei : dao.reservasQueSalieron(ahora.minusDays(DIAS_SALIDOS))) ocupados.add(NsysDAO.claveCruce(imei));
                 List<MovilNsys> stock = new ArrayList<>();
                 for (MovilNsys m : nsysDao.enEmpresa())
