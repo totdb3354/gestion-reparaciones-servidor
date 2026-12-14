@@ -14,10 +14,16 @@ import java.util.regex.Pattern;
 public final class EstadoUnidad {
 
     /** estado y motivo como antes; sim: null, ESIM (el móvil es eSIM y el pedido no) o SIM_FISICA (al revés); na: el grado que
-     *  cuenta es n/a; ms: es un Ms; dato: lo que es el móvil para el motivo (modelo, capacidad, color o grado), o null. */
-    public record Resultado(String estado, String motivo, String sim, boolean na, boolean ms, String dato) {
+     *  cuenta es n/a; ms: es un Ms; dato: lo que es el móvil para el motivo (modelo, capacidad, color o grado), o null; color
+     *  (1.5.5): el color del móvil cuando, además del motivo, tampoco es del color del pedido (hoy solo con un C sin reparar, que va
+     *  antes que el color); null si no. */
+    public record Resultado(String estado, String motivo, String sim, boolean na, boolean ms, String dato, String color) {
         public Resultado(String estado, String motivo) {
-            this(estado, motivo, null, false, false, null);
+            this(estado, motivo, null, false, false, null, null);
+        }
+
+        public Resultado(String estado, String motivo, String sim, boolean na, boolean ms, String dato) {
+            this(estado, motivo, sim, na, ms, dato, null);
         }
     }
 
@@ -31,7 +37,7 @@ public final class EstadoUnidad {
         Resultado r = comparar(ac, m, v, canal);
         if (trabajos == null || trabajos.isEmpty()) return r;
         return switch (r.estado()) {
-            case "CUADRA", "CON_AVISO" -> new Resultado("EN_TALLER", null, r.sim(), r.na(), r.ms(), null);
+            case "CUADRA", "CON_AVISO" -> new Resultado("EN_TALLER", null, r.sim(), r.na(), r.ms(), null, null);
             default -> r;
         };
     }
@@ -53,7 +59,12 @@ public final class EstadoUnidad {
         if (GradoId.es(original) != ac.pideId())
             return new Resultado("NO_CUADRA", "GRADO_ID", sim, false, false, SkuNa.esNa(v.grade()) ? "n/a" : original);
         boolean ms = grado.startsWith("MS");
-        if (cSinReparar(v)) return new Resultado("NECESITA_TALLER", "GRADO", sim, false, ms, "C");
+        // 1.5.5: el C va antes que el color, pero si además es de otro color se dice también (pedido Blanco, móvil Negro C: «grado: C
+        // · color: Negro»), para que el chasis que le ponga el taller sea el del pedido.
+        if (cSinReparar(v)) {
+            String color = v.color() == null || v.color().isBlank() || ac.aceptaColor(v.color()) ? null : v.color().strip();
+            return new Resultado("NECESITA_TALLER", "GRADO", sim, false, ms, "C", color);
+        }
         if (SkuNa.esNa(v.grade())) {
             // Si el pedido acepta ese n/a (fila n/a), es lo pedido: cuadra.
             if ((v.sku() != null && ac.acepta(v.sku())) || ac.aceptaColorYGrado(v.color(), v.grade()))

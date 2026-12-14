@@ -34,7 +34,7 @@ public record AvisoImei(String nivel, String motivo, String skuMovil, String caj
         if (enOtraFilaViva) return new AvisoImei(MAL, "EN_OTRA_FILA", sku, caja);
         EstadoUnidad.Resultado r = EstadoUnidad.de(ac, m, v, trabajos, canal);
         // Quién lo tiene va siempre en el detalle, cuadre o no (decisión de negocio, 24/11).
-        DetalleAviso d = DetalleAviso.de(r.sim(), r.na(), r.ms(), r.dato(), trabajos);
+        DetalleAviso d = DetalleAviso.de(r.sim(), r.na(), r.ms(), r.dato(), trabajos, r.color());
         return switch (r.estado()) {
             case "NO_CUADRA", "NECESITA_TALLER" -> new AvisoImei(MAL, r.motivo(), sku, caja, d);
             case "EN_TALLER" -> new AvisoImei(AVISO, "EN_TALLER", sku, caja, d);

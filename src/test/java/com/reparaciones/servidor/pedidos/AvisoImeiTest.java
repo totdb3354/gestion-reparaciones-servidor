@@ -82,6 +82,20 @@ class AvisoImeiTest {
         esperado("MAL", "GRADO", AvisoImei.de(AMAZON_A, Canal.AMAZON, movil("13", "C"), vale("Azul", "C", "i13128AzulA", null), NINGUNO, false));
     }
 
+    /** 1.5.5: un C sin reparar de otro color lleva el color en el detalle (la celda dice «grado: C · color: Rojo»); al validar el
+     *  SKU, el color se va con el dato (los dos son del aviso de SKU). */
+    @Test void unCDeOtroColorLlevaElColorEnElDetalleYValidarLoQuita() {
+        AvisoImei c = AvisoImei.de(WEB_A, Canal.SIMULADOR, movil("13", "C"), vale("Rojo", "C", null, null), NINGUNO, false);
+        esperado("MAL", "GRADO", c);
+        assertEquals("C", c.detalle().dato());
+        assertEquals("Rojo", c.detalle().color());
+        assertNull(c.detalle().validado(), "validado: sin dato ni color no queda nada que decir");
+        AvisoImei delColor = AvisoImei.de(WEB_A, Canal.SIMULADOR, movil("13", "C"), vale("Azul", "C", null, null), NINGUNO, false);
+        assertNull(delColor.detalle().color(), "del color del pedido, sin color");
+        assertNull(AvisoImei.de(AMAZON_A, Canal.AMAZON, movil("13", "A"), vale("Rojo", "A", "i13128RojoA", null), NINGUNO, false)
+                .detalle().color(), "el aviso de color de siempre lleva el color en el dato, no aparte");
+    }
+
     @Test void enTallerEsAvisoSoloSiCuadraYQuienLoTieneVaSiempre() {
         TrabajoAbierto glass = new TrabajoAbierto("GLASS", "Tecnico 1", LocalDateTime.of(2026, 11, 1, 9, 0), null);
         AvisoImei cuadra = AvisoImei.de(AMAZON_A, Canal.AMAZON, movil("13", "A"), vale("Azul", "A", "i13128AzulA", null), List.of(glass), false);
