@@ -15,6 +15,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -273,15 +274,6 @@ class ReservasTest {
         }
     }
 
-    @Test void cerradaConEnvioYSinImeiSeSueltaComoEnviadaSinImei() {
-        // Logistica seguramente lo envio sin teclearlo: las devoluciones no deben devolverlo a stock.
-        filas(fila(1, null, null, AHORA.minusHours(1), AHORA.minusHours(1), IMEI_1, null));
-        reservados(enStock(IMEI_1));
-        reservas.pasada(AHORA);
-        verify(dao).soltarReserva(1, IMEI_1, Reservas.ENVIADA_SIN_IMEI, AHORA);
-        assertEquals("ENVIADA_SIN_IMEI", Reservas.ENVIADA_SIN_IMEI);
-    }
-
     @Test void enLasCajasDeRevisarSeSueltaComoNoEncontrado() {
         filas(reservada(1, IMEI_1), reservada(2, IMEI_2));
         reservados(movil(IMEI_1, REVISAR, EstadoMovil.NO_CUENTA), movil(IMEI_2, " " + MV_REVISAR + " ", EstadoMovil.NO_CUENTA));
@@ -441,15 +433,6 @@ class ReservasTest {
         verify(dao, never()).reservar(eq(1), anyString(), anyString(), any());
     }
 
-    @Test void elEnviadoSinImeiSoltadoNoSeReservaAOtraFilaEnLaMismaPasada() {
-        filas(fila(1, null, null, AHORA.minusHours(2), AHORA.minusHours(3), IMEI_1, null), esperando(2));
-        reservados(enStock(IMEI_1));
-        stock(enStock(IMEI_1));
-        assertEquals(new Reservas.Resumen(0, 1, 1), reservas.pasada(AHORA));
-        verify(dao).soltarReserva(eq(1), anyString(), eq(Reservas.ENVIADA_SIN_IMEI), eq(AHORA));
-        verify(dao, never()).reservar(anyInt(), anyString(), anyString(), any());
-    }
-
     @Test void elOrdenEsResolverSoltarYReservar() {
         filas(fila(1, IMEI_3, null, null, null, IMEI_3, null), reservada(2, IMEI_1), esperando(3));
         reservados(movil(IMEI_1, LISTOS, EstadoMovil.VENDIDO));
@@ -554,5 +537,84 @@ class ReservasTest {
 
     @Test void simuladorApagadoNoEsUnaSalida() {
         assertFalse(FilasDAO.SQL_RESERVAS_QUE_SALIERON.contains(Reservas.SIMULADOR_APAGADO));
+    }
+
+    // ---------------------------------------------------------------- 1.5.3: una fila enviada sin IMEI espera al picado
+
+    private static final LocalDateTime HACE_UNA_HORA = AHORA.minusHours(1);
+    /** Viernes 20/11 09:00: el tope (2 dias laborables) es el martes 24/11 09:00, ya pasado a las 10:00 de AHORA. */
+    private static final LocalDateTime VIERNES = LocalDateTime.of(2026, 11, 20, 9, 0);
+
+    private static FilaPedido enviada(int id, LocalDateTime envio, String marca, String reservado) {
+        return fila(id, null, marca, envio, envio, reservado, null);
+    }
+
+    @Test void enviadaSinImeiDentroDelTopeNoSeSueltaYSuMovilNoSeDaAOtraFila() {
+        filas(enviada(1, HACE_UNA_HORA, null, IMEI_1), esperando(2));
+        reservados(enStock(IMEI_1));
+        stock(enStock(IMEI_1));
+        assertEquals(new Reservas.Resumen(0, 0, 1), reservas.pasada(AHORA));
+        verify(dao, never()).soltarReserva(anyInt(), any(), any(), any());
+        verify(dao, never()).reservar(anyInt(), anyString(), anyString(), any());
+    }
+
+    @Test void enviadaSinImeiPasadoElTopeSeSueltaComoSinPicarYElMovilQuedaLibre() {
+        filas(enviada(1, VIERNES, null, IMEI_1), esperando(2));
+        reservados(enStock(IMEI_1));
+        stock(enStock(IMEI_1));
+        assertEquals(new Reservas.Resumen(1, 1, 0), reservas.pasada(AHORA));
+        verify(dao).soltarReserva(1, IMEI_1, Reservas.SIN_PICAR, AHORA);
+        verify(dao).reservar(eq(2), eq(IMEI_1), anyString(), eq(AHORA));
+        assertEquals("SIN_PICAR", Reservas.SIN_PICAR);
+    }
+
+    @Test void elTopeCuentaLosFestivosDelCalendario() {
+        CalendarioLaboral calendario = mock(CalendarioLaboral.class);
+        when(calendario.festivos()).thenReturn(Set.of(LocalDate.of(2026, 11, 23))); // lunes festivo: el tope pasa al miercoles 25/11
+        Reservas conFestivo = new Reservas(dao, nsys, taller, true, calendario);
+        filas(enviada(1, VIERNES, null, IMEI_1));
+        reservados(enStock(IMEI_1));
+        stock();
+        conFestivo.pasada(AHORA);
+        verify(dao, never()).soltarReserva(anyInt(), any(), any(), any());
+    }
+
+    @Test void limiteDelPicadoSonDosDiasLaborablesDespuesALaMismaHora() {
+        assertEquals(LocalDateTime.of(2026, 11, 26, 15, 25), Reservas.limiteDelPicado(LocalDateTime.of(2026, 11, 24, 15, 25), Set.of()));
+        assertEquals(LocalDateTime.of(2026, 11, 24, 15, 25), Reservas.limiteDelPicado(LocalDateTime.of(2026, 11, 20, 15, 25), Set.of()),
+                "del viernes al martes");
+        assertEquals(LocalDateTime.of(2026, 11, 24, 15, 25), Reservas.limiteDelPicado(LocalDateTime.of(2026, 11, 21, 15, 25), Set.of()),
+                "un sabado cuenta desde el lunes");
+        assertEquals(LocalDateTime.of(2026, 11, 25, 15, 25),
+                Reservas.limiteDelPicado(LocalDateTime.of(2026, 11, 20, 15, 25), Set.of(LocalDate.of(2026, 11, 23))), "con el lunes festivo");
+    }
+
+    @Test void enviadaSinImeiConSuReservadoPicadoEnOtraFilaSeSueltaComoPuestoEnOtra() {
+        filas(enviada(1, HACE_UNA_HORA, null, IMEI_1));
+        reservados(enStock(IMEI_1));
+        when(dao.shippyProConImeiDesde(any())).thenReturn(List.of(fila(2, IMEI_1, null, null, null, null, null)));
+        stock();
+        reservas.pasada(AHORA);
+        verify(dao).soltarReserva(1, IMEI_1, Reservas.PUESTO_EN_OTRA, AHORA);
+    }
+
+    @Test void mientrasEsperaNiUnaMarcaNiUnMovilVendidoSueltanLaReserva() {
+        filas(enviada(1, HACE_UNA_HORA, "EN_REVISION", IMEI_1), enviada(2, HACE_UNA_HORA, null, IMEI_2));
+        reservados(enStock(IMEI_1), movil(IMEI_2, LISTOS, EstadoMovil.VENDIDO));
+        stock();
+        reservas.pasada(AHORA);
+        verify(dao, never()).soltarReserva(anyInt(), any(), any(), any());
+    }
+
+    @Test void motivoParaSoltarDeUnaEnviadaSinImei() {
+        Function<MovilNsys, LoQueVale.Valor> vale = m -> new LoQueVale.Valor(m.color(), m.grade(), m.sku(), null, null, null, false);
+        FilaPedido f = enviada(1, HACE_UNA_HORA, null, IMEI_1);
+        assertNull(Reservas.motivoParaSoltar(f, enStock(IMEI_1), vale, false, true, false, null, true));
+        assertEquals(Reservas.PUESTO_EN_OTRA, Reservas.motivoParaSoltar(f, enStock(IMEI_1), vale, true, true, false, null, true));
+        assertEquals(Reservas.SIN_PICAR, Reservas.motivoParaSoltar(f, enStock(IMEI_1), vale, false, true, false, null, false));
+        assertEquals(Reservas.SIN_PICAR, Reservas.motivoParaSoltar(f, enStock(IMEI_1), vale, false, true),
+                "las sobrecargas cortas dan el tope por pasado");
+        assertEquals(Reservas.YA_NO_ESTA, Reservas.motivoParaSoltar(fila(3, null, null, AHORA, null, IMEI_1, null), enStock(IMEI_1), vale,
+                false, true, false, null, true), "cerrada sin envio: como siempre");
     }
 }
