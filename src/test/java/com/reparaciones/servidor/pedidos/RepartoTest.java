@@ -642,4 +642,46 @@ class RepartoTest {
         assertEquals(Arrays.asList("…001", "…002", "…003", "…006", "…007", "…008", "…010", "…005", null), imeis(r));
         assertEquals(Arrays.asList(1, 1, 1, 2, 1, 3, 4, 4, null), puestos(r));
     }
+
+    // ── 1.8.0: mejorar una reserva (tope de puesto) ──
+
+    private static Reparto.Fila conTope(Reparto.Fila f, int tope) {
+        return new Reparto.Fila(f.id(), f.canal(), f.pais(), f.fechaPedido(), f.aceptacion(), tope);
+    }
+
+    @Test void conTopeSoloAceptaUnPuestoEstrictamenteMejor() {
+        Reparto.Fila web = fila(1, Canal.DISTRIBUIDORES, "ES", HOY, ac(false, "Azul", "A"));
+        MovilNsys exacto = movil("001", "Azul", "A", D1);      // puesto 1
+        MovilNsys cOtroColor = movil("002", "Negro", "C", D1); // puesto 3 (pedido A, C de otro color)
+        List<Reparto.Resultado> r = de(List.of(conTope(web, 3)), List.of(exacto, cOtroColor));
+        assertEquals(List.of("001"), imeis(r));
+        assertEquals(List.of(1), puestos(r));
+        assertEquals(Arrays.asList((String) null), imeis(de(List.of(conTope(web, 3)), List.of(cOtroColor))), "el mismo puesto no mejora");
+        assertEquals(Arrays.asList((String) null), imeis(de(List.of(conTope(web, 1)), List.of(exacto))), "con el 1 no hay nada mejor");
+    }
+
+    @Test void unMovilQueNoMejoraAUnaFilaSigueLibreParaLaSiguiente() {
+        Aceptacion webA = ac(false, "Azul", "A");
+        // La 1 va antes (pedido más antiguo) pero ya tiene un exacto (tope 1): el exacto libre no la mejora y se lo lleva la 2.
+        Reparto.Fila primera = conTope(fila(1, Canal.DISTRIBUIDORES, "ES", HOY.minusDays(1), webA), 1);
+        Reparto.Fila segunda = conTope(fila(2, Canal.DISTRIBUIDORES, "ES", HOY, webA), 3);
+        List<Reparto.Resultado> r = de(List.of(primera, segunda), List.of(movil("001", "Azul", "A", D1)));
+        assertEquals(Arrays.asList(null, "001"), imeis(r));
+    }
+
+    @Test void sinTopeTodoComoAntes() {
+        Reparto.Fila web = fila(1, Canal.DISTRIBUIDORES, "ES", HOY, ac(false, "Azul", "A"));
+        assertNull(web.puestoTope());
+        assertEquals(List.of(3), puestos(de(List.of(web), List.of(movil("002", "Negro", "C", D1)))));
+    }
+
+    @Test void elPuestoSaleDelPrincipioDelPorque() {
+        assertEquals(Integer.valueOf(3), Reparto.puestoDelPorque("Puesto 3 · Caja · Pulir · C"));
+        assertEquals(Integer.valueOf(1), Reparto.puestoDelPorque("Puesto 1 · Caja · Listos · A (antes puesto 3)"));
+        assertEquals(Integer.valueOf(7), Reparto.puestoDelPorque(" Puesto 7 · En revisión · N/A "));
+        assertNull(Reparto.puestoDelPorque(null));
+        assertNull(Reparto.puestoDelPorque(""));
+        assertNull(Reparto.puestoDelPorque("Puesto · Caja · Listos"));
+        assertNull(Reparto.puestoDelPorque("Reservado a mano, antes Puesto 2 · Caja"));
+    }
 }
