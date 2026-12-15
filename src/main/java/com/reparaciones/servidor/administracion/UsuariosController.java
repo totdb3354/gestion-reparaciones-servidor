@@ -63,10 +63,11 @@ public class UsuariosController {
     private final RegistroIdempotencia  idempotencia;
     private final EstadoUsuarioService  estadoUsuario;
     private final PasswordEncoder       passwordEncoder;
+    private final com.reparaciones.servidor.dao.HorarioDAO horarioDao;
 
     public UsuariosController(UsuariosDAO dao, UsuarioDAO usuarioDao, ReparacionDAO reparacionDao, LogDAO logDao,
                               RegistroIdempotencia idempotencia, EstadoUsuarioService estadoUsuario,
-                              PasswordEncoder passwordEncoder) {
+                              PasswordEncoder passwordEncoder, com.reparaciones.servidor.dao.HorarioDAO horarioDao) {
         this.dao             = dao;
         this.usuarioDao      = usuarioDao;
         this.reparacionDao   = reparacionDao;
@@ -74,11 +75,20 @@ public class UsuariosController {
         this.idempotencia    = idempotencia;
         this.estadoUsuario   = estadoUsuario;
         this.passwordEncoder = passwordEncoder;
+        this.horarioDao      = horarioDao;
     }
 
     @GetMapping
     public List<UsuarioVista> listar() {
-        return dao.listar();
+        Map<Integer, com.reparaciones.servidor.util.Periodos> periodos = horarioDao.todos();
+        java.time.LocalDate hoy = java.time.LocalDate.now(com.reparaciones.servidor.util.Jornada.MADRID);
+        return dao.listar().stream().map(u -> {
+            if (u.idTec() == null || !periodos.containsKey(u.idTec())) return u;
+            return periodos.get(u.idTec()).vigente(hoy)
+                    .filter(p -> p.horario().propio())
+                    .map(p -> u.conHorario(p.desde(), ValidacionHorario.diasDe(p.horario())))
+                    .orElse(u);
+        }).toList();
     }
 
     /** Alta con roles. Como el alta de Técnicos: nombres recortados, 422 antes que 409, contraseña temporal generada por

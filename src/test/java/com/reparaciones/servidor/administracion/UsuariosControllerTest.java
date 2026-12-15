@@ -49,8 +49,9 @@ class UsuariosControllerTest {
     private final RegistroIdempotencia idempotencia = mock(RegistroIdempotencia.class);
     private final EstadoUsuarioService estado = mock(EstadoUsuarioService.class);
     private final PasswordEncoder encoder = mock(PasswordEncoder.class);
+    private final com.reparaciones.servidor.dao.HorarioDAO horarioDao = mock(com.reparaciones.servidor.dao.HorarioDAO.class);
     private final UsuariosController ctl =
-            new UsuariosController(dao, usuarioDao, reparacionDao, logDao, idempotencia, estado, encoder);
+            new UsuariosController(dao, usuarioDao, reparacionDao, logDao, idempotencia, estado, encoder, horarioDao);
 
     /** Quien cambia: el admin 1. */
     private final UsuarioPrincipal admin = new UsuarioPrincipal(1, "admin", "", "ADMIN", null);

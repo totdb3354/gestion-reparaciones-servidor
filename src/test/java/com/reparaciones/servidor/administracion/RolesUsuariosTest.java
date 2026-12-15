@@ -40,6 +40,7 @@ class RolesUsuariosTest {
     @Autowired MockMvc mvc;
     @Autowired JwtUtil jwtUtil;
     @MockBean UsuariosDAO dao;
+    @MockBean com.reparaciones.servidor.dao.HorarioDAO horarioDao;
 
     private String token(Set<Rol> roles, Integer idTec) {
         return "Bearer " + jwtUtil.generateToken(new UsuarioPrincipal(8, "persona", "", roles, idTec, 0));
