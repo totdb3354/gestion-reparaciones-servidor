@@ -241,7 +241,7 @@ public class Reservas {
         return resumen;
     }
 
-    /** Una reserva que siguio valiendo en el paso 2, con lo que acepta su pedido (null si el maestro no conoce su SKU). */
+    /** Una reserva que siguio valiendo en el paso 2, con lo que acepta su pedido (null si la fila no tiene canal o el maestro no conoce su SKU). */
     private record Mantenida(FilaPedido fila, Aceptacion aceptacion) {}
 
     /** 1.8.0, paso 4: las reservas que siguen valiendo, de filas que esperarian telefono ({@link #espera}) y con un puesto mayor que 1

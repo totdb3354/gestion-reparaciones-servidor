@@ -27,7 +27,6 @@ import java.util.regex.Pattern;
  *  puesto como tope (solo un puesto mejor). Es puro. */
 public final class Reparto {
 
-    /** Una fila que espera teléfono. */
     /** Una fila que espera teléfono. {@code puestoTope} (1.8.0): para mejorar una reserva, el puesto que ya tiene; solo vale un
      *  candidato de un puesto menor. Null: sin tope (una fila que espera). */
     public record Fila(int id, Canal canal, String pais, LocalDate fechaPedido, Aceptacion aceptacion, Integer puestoTope) {
@@ -304,7 +303,7 @@ public final class Reparto {
         return "Puesto " + puesto + " · " + caja.nombre() + " · " + grado;
     }
 
-    private static final Pattern PUESTO_DEL_PORQUE = Pattern.compile("^Puesto (\\d+) ·");
+    private static final Pattern PUESTO_DEL_PORQUE = Pattern.compile("^Puesto (\\d{1,4}) ·");
 
     /** 1.8.0: el puesto de un porqué de {@link #porque} («Puesto 3 · Caja · Pulir · C» → 3); null si no empieza por «Puesto N ·». */
     static Integer puestoDelPorque(String porque) {

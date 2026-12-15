@@ -683,5 +683,6 @@ class RepartoTest {
         assertNull(Reparto.puestoDelPorque(""));
         assertNull(Reparto.puestoDelPorque("Puesto · Caja · Listos"));
         assertNull(Reparto.puestoDelPorque("Reservado a mano, antes Puesto 2 · Caja"));
+        assertNull(Reparto.puestoDelPorque("Puesto 123456789012 · Caja"));
     }
 }
