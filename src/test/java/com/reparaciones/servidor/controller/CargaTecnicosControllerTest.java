@@ -55,6 +55,7 @@ class CargaTecnicosControllerTest {
 
     @MockBean ReparacionDAO dao;
     @MockBean TecnicoDAO tecnicoDao;
+    @MockBean com.reparaciones.servidor.dao.HorarioDAO horarioDao;
 
     private String tecnico()      { return "Bearer " + jwtUtil.generateToken(new UsuarioPrincipal(8, "tecnico_n", "", "TECNICO", 4)); }
     private String supertecnico() { return "Bearer " + jwtUtil.generateToken(new UsuarioPrincipal(7, "tecnico_f", "", "SUPERTECNICO", 3)); }
@@ -72,6 +73,30 @@ class CargaTecnicosControllerTest {
         when(tecnicoDao.getAllActivos()).thenReturn(List.of(
                 new Tecnico(1, "T1", true, false, false),
                 new Tecnico(2, "T2", true, false, false)));
+    }
+
+    /** 1.9.0: T2 trabaja de 8:30 a 14:30 TODOS los días (así la prueba no depende del día en que corre): 6 h hoy, horario
+     *  propio, y su % va sobre 6 h. T1 sigue con el del taller. */
+    @Test void cadaTecnicoLlevaSusHorasDeHoy() throws Exception {
+        mockearTecnicosActivos();
+        java.util.Map<java.time.DayOfWeek, com.reparaciones.servidor.util.Horario.Franja> todos = new java.util.EnumMap<>(java.time.DayOfWeek.class);
+        for (java.time.DayOfWeek d : java.time.DayOfWeek.values())
+            todos.put(d, new com.reparaciones.servidor.util.Horario.Franja(java.time.LocalTime.of(8, 30), java.time.LocalTime.of(14, 30)));
+        when(horarioDao.vigentes(any())).thenReturn(java.util.Map.of(2, new com.reparaciones.servidor.util.Horario(todos, true)));
+        when(dao.getAsignaciones(null)).thenReturn(List.of(asig("A_1", 2, "CLI")));
+        when(dao.getAsignacionesCompletadasHoy(any(Timestamp.class))).thenReturn(List.of());
+        double horasT1 = com.reparaciones.servidor.util.Horario.TALLER.horasDe(CargaTecnicos.diaDeHoy());
+
+        mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", supertecnico()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total[1].idTec").value(2))
+                .andExpect(jsonPath("$.total[1].horasHoy").value(6.0))
+                .andExpect(jsonPath("$.total[1].horarioPropio").value(true))
+                .andExpect(jsonPath("$.total[1].sinJornada").value(false))
+                .andExpect(jsonPath("$.total[1].pctPendiente", closeTo(5.0 * 9 / 6, 1e-6)))
+                .andExpect(jsonPath("$.total[0].horasHoy").value(horasT1))
+                .andExpect(jsonPath("$.total[0].horarioPropio").value(false))
+                .andExpect(jsonPath("$.total[0].sinJornada").value(horasT1 == 0));
     }
 
     /**

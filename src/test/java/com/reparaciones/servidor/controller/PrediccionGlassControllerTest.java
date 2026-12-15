@@ -55,6 +55,7 @@ class PrediccionGlassControllerTest {
 
     @MockBean ReparacionDAO dao;
     @MockBean TecnicoDAO tecnicoDao;
+    @MockBean com.reparaciones.servidor.dao.HorarioDAO horarioDao;
 
     private String tecnico()      { return "Bearer " + jwtUtil.generateToken(new UsuarioPrincipal(8, "tecnico_n", "", "TECNICO", 4)); }
     private String supertecnico() { return "Bearer " + jwtUtil.generateToken(new UsuarioPrincipal(7, "tecnico_f", "", "SUPERTECNICO", 3)); }
@@ -112,6 +113,23 @@ class PrediccionGlassControllerTest {
         when(dao.getAsignacionesCompletadasHoy(any(Timestamp.class))).thenThrow(new RuntimeException("BD caída"));
         when(dao.getAsignacionesGlass(null)).thenReturn(List.of(asig("AG1", "222222222222222", 1, "CLI")));
         predecir(supertecnico(), CUERPO).andExpect(status().isOk()).andExpect(jsonPath("$.idTec").value(2));
+    }
+
+    /** 1.9.0: con la misma carga, la glass va a quien tiene más horas a la semana aunque el alfabeto diga otra cosa. */
+    @Test void laGlassVaAQuienTieneMasHorasConLaMismaCarga() throws Exception {
+        dosHabilitados();
+        java.util.Map<java.time.DayOfWeek, com.reparaciones.servidor.util.Horario.Franja> manana = new java.util.EnumMap<>(java.time.DayOfWeek.class);
+        for (java.time.DayOfWeek d : java.util.List.of(java.time.DayOfWeek.MONDAY, java.time.DayOfWeek.TUESDAY,
+                java.time.DayOfWeek.WEDNESDAY, java.time.DayOfWeek.THURSDAY, java.time.DayOfWeek.FRIDAY))
+            manana.put(d, new com.reparaciones.servidor.util.Horario.Franja(java.time.LocalTime.of(8, 30), java.time.LocalTime.of(14, 30)));
+        when(horarioDao.vigentes(any())).thenReturn(java.util.Map.of(1, new com.reparaciones.servidor.util.Horario(manana, true)));
+        when(dao.getAsignaciones(null)).thenReturn(List.of(asig("A_1", "222222222222222", 1, null), asig("A_2", "333333333333333", 2, null)));
+        when(dao.getAsignacionesCompletadasHoy(any(Timestamp.class))).thenReturn(List.of());
+
+        predecir(supertecnico(), """
+                {"imei":"000000000000009","conCliente":false,"verdes":[]}""")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.idTec").value(2));
     }
 
     @Test void imeiNuloEs422() throws Exception {
