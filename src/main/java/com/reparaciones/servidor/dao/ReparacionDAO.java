@@ -536,9 +536,10 @@ public class ReparacionDAO {
                                   String idRepAnterior, String idAsignacion, String categoria) {
         if (idAsignacion != null) {
             // Bloquear la fila para que un DELETE concurrente (eliminarAsignacion) espere
+            // IMEI: el ID de una asignación se reutiliza tras un cambio de tipo o un borrado (1.7.0)
             Integer existe = jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM Reparacion WHERE ID_REP = ? AND ID_TEC = ? AND FECHA_FIN IS NULL FOR UPDATE",
-                    Integer.class, idAsignacion, idTec);
+                    "SELECT COUNT(*) FROM Reparacion WHERE ID_REP = ? AND ID_TEC = ? AND IMEI = ? AND FECHA_FIN IS NULL FOR UPDATE",
+                    Integer.class, idAsignacion, idTec, imei);
             if (existe == null || existe == 0) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
                         "La asignación ya fue eliminada, completada o reasignada a otro técnico");
@@ -631,9 +632,10 @@ public class ReparacionDAO {
     @Transactional
     public String guardarFilaIndividual(List<FilaReparacion> filas, String imei, int idTec,
                                         String idRepAnterior, String idAsignacion) {
+        // IMEI: el ID de una asignación se reutiliza tras un cambio de tipo o un borrado (1.7.0)
         Integer existe = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM Reparacion WHERE ID_REP = ? AND ID_TEC = ? AND FECHA_FIN IS NULL FOR UPDATE",
-                Integer.class, idAsignacion, idTec);
+                "SELECT COUNT(*) FROM Reparacion WHERE ID_REP = ? AND ID_TEC = ? AND IMEI = ? AND FECHA_FIN IS NULL FOR UPDATE",
+                Integer.class, idAsignacion, idTec, imei);
         if (existe == null || existe == 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "La asignación ya fue eliminada, completada o reasignada a otro técnico");
