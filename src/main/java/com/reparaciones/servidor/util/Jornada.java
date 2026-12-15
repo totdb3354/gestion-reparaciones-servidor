@@ -27,8 +27,8 @@ public final class Jornada {
 
     /**
      * Salida por día de semana (dato del usuario, 2026-09-08). Sábado y domingo ausentes = sin
-     * jornada. Las horas resultantes (9 / 9 / 8 / 8 / 6, con media hora de comida de L a J) son
-     * las mismas {@code JORNADA_HORAS} de la carga de capacidad del cliente ({@code CargaTecnicos}).
+     * jornada. Con la entrada de las 8:30 forman el horario del taller, {@link Horario#TALLER}, del que
+     * salen las horas de la carga (9 / 9 / 8 / 8 / 6, con media hora de comida si el día pasa de 6 h).
      */
     public static final Map<DayOfWeek, LocalTime> SALIDA = Map.of(
             DayOfWeek.MONDAY,    LocalTime.of(18, 0),
