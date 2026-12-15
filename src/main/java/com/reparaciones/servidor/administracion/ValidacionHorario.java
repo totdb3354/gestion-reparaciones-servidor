@@ -30,12 +30,15 @@ final class ValidacionHorario {
     private static final String[] NOMBRES = {"Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"};
     private static final String[] CORTOS = {"L", "M", "X", "J", "V", "S", "D"};
     private static final DateTimeFormatter HH_MM = DateTimeFormatter.ofPattern("HH:mm");
+    private static final DateTimeFormatter HH_MM_ESTRICTO = HH_MM.withResolverStyle(java.time.format.ResolverStyle.STRICT);
     private static final DateTimeFormatter H_MM = DateTimeFormatter.ofPattern("H:mm");
     static final DateTimeFormatter DD_MM_AAAA = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
     static LocalDate fecha(String texto) {
         try {
-            return LocalDate.parse(texto);
+            LocalDate f = LocalDate.parse(texto);
+            if (f.getYear() < 2000 || f.getYear() > 2100) throw ValidacionUsuarios.regla(MSG_FECHA);
+            return f;
         } catch (DateTimeParseException | NullPointerException e) {
             throw ValidacionUsuarios.regla(MSG_FECHA);
         }
@@ -60,7 +63,7 @@ final class ValidacionHorario {
     private static LocalTime hora(String texto) {
         if (texto == null || !texto.matches("\\d{2}:\\d{2}")) throw ValidacionUsuarios.regla(MSG_HORA);
         try {
-            return LocalTime.parse(texto, HH_MM);
+            return LocalTime.parse(texto, HH_MM_ESTRICTO);
         } catch (DateTimeParseException e) {
             throw ValidacionUsuarios.regla(MSG_HORA);
         }

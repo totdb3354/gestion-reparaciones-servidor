@@ -83,7 +83,7 @@ public class UsuariosController {
         Map<Integer, com.reparaciones.servidor.util.Periodos> periodos = horarioDao.todos();
         java.time.LocalDate hoy = java.time.LocalDate.now(com.reparaciones.servidor.util.Jornada.MADRID);
         return dao.listar().stream().map(u -> {
-            if (u.idTec() == null || !periodos.containsKey(u.idTec())) return u;
+            if (u.idTec() == null || !u.roles().contains(Rol.TECNICO.name()) || !periodos.containsKey(u.idTec())) return u;
             return periodos.get(u.idTec()).vigente(hoy)
                     .filter(p -> p.horario().propio())
                     .map(p -> u.conHorario(p.desde(), ValidacionHorario.diasDe(p.horario())))

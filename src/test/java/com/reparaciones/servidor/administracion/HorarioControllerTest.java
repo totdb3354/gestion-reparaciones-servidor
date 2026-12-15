@@ -150,5 +150,15 @@ class HorarioControllerTest {
         mvc.perform(delete("/api/usuarios/5/horario/2026-09-01").header("Authorization", admin())).andExpect(status().isNoContent());
         verify(logDao).insertar(1, "BORRAR_HORARIO", "Técnico 3: borrado el periodo desde el 01/09/2026 (L–V 8:30–14:30)");
         mvc.perform(delete("/api/usuarios/5/horario/2026-10-01").header("Authorization", admin())).andExpect(status().isNotFound());
+        verify(logDao, times(1)).insertar(anyInt(), anyString(), anyString());
+    }
+
+    @Test void borrarConFechaMalaEs422YSinFichaEs404() throws Exception {
+        tecnico(5, 21, Set.of(Rol.TECNICO));
+        mvc.perform(delete("/api/usuarios/5/horario/2026-13-01").header("Authorization", admin())).andExpect(status().isUnprocessableEntity());
+        tecnico(6, null, Set.of(Rol.LOGISTICA));
+        mvc.perform(delete("/api/usuarios/6/horario/2026-09-01").header("Authorization", admin())).andExpect(status().isNotFound());
+        verify(horarioDao, never()).borrar(anyInt(), any());
+        verifyNoInteractions(logDao);
     }
 }

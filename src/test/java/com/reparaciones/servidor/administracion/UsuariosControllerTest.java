@@ -204,4 +204,32 @@ class UsuariosControllerTest {
         when(dao.estado(9)).thenReturn(Optional.empty());
         assertEquals(404, rechazo(() -> ctl.tieneHistorial(9)).getStatusCode().value());
     }
+
+    // ── listar: horario de hoy ──────────────────────────────────────────────────
+
+    @Test void listarDaElHorarioPropioDeHoySoloAQuienEsTecnicoYLoTieneVigente() {
+        var d = java.time.LocalDate.of(2020, 1, 1);
+        java.util.Map<java.time.DayOfWeek, com.reparaciones.servidor.util.Horario.Franja> m = new java.util.EnumMap<>(java.time.DayOfWeek.class);
+        m.put(java.time.DayOfWeek.MONDAY, new com.reparaciones.servidor.util.Horario.Franja(java.time.LocalTime.of(8, 30), java.time.LocalTime.of(14, 30)));
+        m.put(java.time.DayOfWeek.FRIDAY, new com.reparaciones.servidor.util.Horario.Franja(java.time.LocalTime.of(9, 0), java.time.LocalTime.of(13, 0)));
+        var propio = new com.reparaciones.servidor.util.Horario(m, true);
+        var conPropio = new com.reparaciones.servidor.util.Periodos(List.of(new com.reparaciones.servidor.util.Periodos.Periodo(d, propio)));
+        var conTaller = new com.reparaciones.servidor.util.Periodos(List.of(new com.reparaciones.servidor.util.Periodos.Periodo(d, com.reparaciones.servidor.util.Horario.TALLER)));
+        var sinRol = new com.reparaciones.servidor.util.Periodos(List.of(new com.reparaciones.servidor.util.Periodos.Periodo(d, propio)));
+        when(horarioDao.todos()).thenReturn(java.util.Map.of(21, conPropio, 22, conTaller, 24, sinRol));
+        when(dao.listar()).thenReturn(List.of(
+                new UsuarioVista(1, "A", "a", List.of("TECNICO"), true, 21, false, false, null, null),
+                new UsuarioVista(2, "B", "b", List.of("TECNICO"), true, 22, false, false, null, null),
+                new UsuarioVista(3, "C", "c", List.of("TECNICO"), true, 23, false, false, null, null),
+                new UsuarioVista(4, "D", "d", List.of("LOGISTICA"), true, 24, false, false, null, null)));
+
+        List<UsuarioVista> l = ctl.listar();
+
+        assertEquals(d, l.get(0).horarioDesde());
+        assertEquals(List.of(new DiaHorario(1, "08:30", "14:30"), new DiaHorario(5, "09:00", "13:00")), l.get(0).horarioDias());
+        for (int i = 1; i < 4; i++) {
+            assertEquals(null, l.get(i).horarioDesde(), "usuario " + i);
+            assertEquals(null, l.get(i).horarioDias(), "usuario " + i);
+        }
+    }
 }

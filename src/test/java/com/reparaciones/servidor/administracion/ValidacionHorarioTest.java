@@ -37,6 +37,9 @@ class ValidacionHorarioTest {
         assertEquals("La salida tiene que ser posterior a la entrada: Martes.",
                 rechazo(() -> ValidacionHorario.dias(List.of(new DiaHorario(2, "14:30", "08:30")))));
         assertEquals(ValidacionHorario.MSG_FECHA, rechazo(() -> ValidacionHorario.fecha("15/12/2026")));
+        assertEquals(ValidacionHorario.MSG_HORA, rechazo(() -> ValidacionHorario.dias(List.of(new DiaHorario(1, "24:00", "23:00")))));
+        assertEquals(ValidacionHorario.MSG_FECHA, rechazo(() -> ValidacionHorario.fecha("+12345-01-01")));
+        assertEquals(ValidacionHorario.MSG_FECHA, rechazo(() -> ValidacionHorario.fecha("1999-12-31")));
         assertEquals(LocalDate.of(2026, 12, 15), ValidacionHorario.fecha("2026-12-15"));
     }
 
