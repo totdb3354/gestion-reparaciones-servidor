@@ -1,6 +1,7 @@
 package com.reparaciones.servidor.service;
 
 import com.reparaciones.servidor.model.ReparacionResumen;
+import com.reparaciones.servidor.util.Horario;
 
 import java.time.Clock;
 import java.time.DayOfWeek;
@@ -8,6 +9,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.function.ToDoubleFunction;
 
 /**
  * Carga de trabajo por técnico, en % de capacidad diaria (spec
@@ -16,7 +18,7 @@ import java.util.List;
  * decisión A5). Una asignación con solicitud de pieza activa y aún no
  * recibida no consume capacidad y se cuenta aparte (enEsperaPieza) mientras
  * esté abierta. El porcentaje es relativo al tope de jornada de 9h de cada
- * tipo, escalado a las horas reales del día. Cálculo puro: la UI lo repinta
+ * tipo, escalado a las horas de jornada de hoy de cada técnico (su horario o el del taller). Cálculo puro: la UI lo repinta
  * en cada carga de datos.
  */
 public final class CargaTecnicos {
@@ -51,13 +53,6 @@ public final class CargaTecnicos {
     public static final int TOPE_CHASIS_9H   = 8;
     public static final int TOPE_GLASS_9H    = 17;
     public static final int TOPE_NORMALES_9H = 20;
-
-    /** Horas de jornada por día de semana (dato del usuario, 2026-07-09). */
-    public static final java.util.Map<java.time.DayOfWeek, Integer> JORNADA_HORAS = java.util.Map.of(
-            java.time.DayOfWeek.MONDAY, 9,  java.time.DayOfWeek.TUESDAY, 9,
-            java.time.DayOfWeek.WEDNESDAY, 8, java.time.DayOfWeek.THURSDAY, 8,
-            java.time.DayOfWeek.FRIDAY, 6,
-            java.time.DayOfWeek.SATURDAY, 0, java.time.DayOfWeek.SUNDAY, 0);
 
     /** Carga del día de un técnico: % ya escalados a la jornada de hoy (pueden superar 100). */
     public record DiaTecnico(double pctHecho, double pctPendiente,
@@ -107,13 +102,21 @@ public final class CargaTecnicos {
         return calcularDia(abiertas, cerradasHoy, dia, soloPedidos, null);
     }
 
-    /** @param inicioHoy inicio de hoy en Madrid, en la zona de la JVM (el mismo corte que las completadas hoy). */
+    /** Con el horario del taller para todos (el cálculo de antes de la 1.9.0). */
     public static java.util.Map<Integer, DiaTecnico> calcularDia(
             List<ReparacionResumen> abiertas, List<ReparacionResumen> cerradasHoy,
             java.time.DayOfWeek dia, boolean soloPedidos, LocalDateTime inicioHoy) {
-        int horas = JORNADA_HORAS.getOrDefault(dia, 0);
-        boolean sinJornada = horas == 0;
-        double factor = sinJornada ? 0 : 9.0 / horas;   // pct del día = fracción9h × 9/horas × 100
+        return calcularDia(abiertas, cerradasHoy, id -> Horario.TALLER.horasDe(dia), soloPedidos, inicioHoy);
+    }
+
+    /**
+     * @param horasHoy  horas de jornada de hoy de cada técnico (spec 2026-12-15-horario-por-tecnico): el % de cada uno va
+     *                  sobre las suyas; con 0, {@code sinJornada} y sin porcentaje
+     * @param inicioHoy inicio de hoy en Madrid, en la zona de la JVM (el mismo corte que las completadas hoy)
+     */
+    public static java.util.Map<Integer, DiaTecnico> calcularDia(
+            List<ReparacionResumen> abiertas, List<ReparacionResumen> cerradasHoy,
+            ToDoubleFunction<Integer> horasHoy, boolean soloPedidos, LocalDateTime inicioHoy) {
         java.util.Map<Integer, double[]> acum = new java.util.HashMap<>();      // [hecho, pendiente]
         java.util.Map<Integer, Desglose[]> desg = new java.util.HashMap<>();    // [hecho, pendiente]
         java.util.function.BiConsumer<ReparacionResumen, Boolean> suma = (r, esAbierta) -> {
@@ -136,10 +139,13 @@ public final class CargaTecnicos {
         cerradasHoy.forEach(r -> suma.accept(r, false));
         abiertas.forEach(r -> suma.accept(r, true));
         java.util.Map<Integer, DiaTecnico> out = new java.util.HashMap<>();
-        boolean finalSin = sinJornada;
-        acum.forEach((idTec, a) -> out.put(idTec, new DiaTecnico(
-                a[0] * factor * 100, a[1] * factor * 100,
-                desg.get(idTec)[0], desg.get(idTec)[1], finalSin)));
+        acum.forEach((idTec, a) -> {
+            double horas = horasHoy.applyAsDouble(idTec);
+            boolean sinJornada = horas <= 0;
+            double factor = sinJornada ? 0 : 9.0 / horas;   // pct del día = fracción9h × 9/horas × 100
+            out.put(idTec, new DiaTecnico(a[0] * factor * 100, a[1] * factor * 100,
+                    desg.get(idTec)[0], desg.get(idTec)[1], sinJornada));
+        });
         return out;
     }
 

@@ -106,7 +106,7 @@ class CargaTecnicosControllerTest {
         when(dao.getAsignaciones(null)).thenReturn(abiertas);
         when(dao.getAsignacionesCompletadasHoy(any(Timestamp.class))).thenReturn(cerradasHoy);
         var dia = CargaTecnicos.diaDeHoy();
-        boolean sinJornadaHoy = CargaTecnicos.JORNADA_HORAS.getOrDefault(dia, 0) == 0;
+        boolean sinJornadaHoy = com.reparaciones.servidor.util.Horario.TALLER.horasDe(dia) == 0;
         CargaTecnicos.DiaTecnico esperadoTotalT1   = CargaTecnicos.calcularDia(abiertas, cerradasHoy, dia, false).get(1);
         CargaTecnicos.DiaTecnico esperadoPedidosT1 = CargaTecnicos.calcularDia(abiertas, cerradasHoy, dia, true).get(1);
 

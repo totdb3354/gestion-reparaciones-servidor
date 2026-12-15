@@ -156,7 +156,7 @@ public class ReparacionController {
      *  técnicos por cada alcance). */
     private List<CargaTecnicosRespuesta.FilaCarga> filas(Map<Integer, CargaTecnicos.DiaTecnico> mapa,
                                                           DayOfWeek dia, List<Tecnico> tecnicos) {
-        boolean sinJornada = CargaTecnicos.JORNADA_HORAS.getOrDefault(dia, 0) == 0;
+        boolean sinJornada = com.reparaciones.servidor.util.Horario.TALLER.horasDe(dia) == 0;
         CargaTecnicos.Desglose vacio = new CargaTecnicos.Desglose(0, 0, 0, 0, 0, 0);
         return tecnicos.stream()
                 .map(t -> {
