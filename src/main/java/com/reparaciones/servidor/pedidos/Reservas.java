@@ -72,6 +72,9 @@ public class Reservas {
     /** 1.5.3: la fila salio con envio y en {@link #DIAS_ESPERA_PICADO} dias laborables nadie pico su IMEI (ni a mano ni el libro de
      *  ventas). Lo que sale es lo que se pica, asi que el reservado no salio. Para el bot es una salida de reserva: lo devuelve a su caja. */
     public static final String SIN_PICAR = "SIN_PICAR";
+    /** 1.8.0: la reserva cambia a un movil libre de un puesto mejor (paso 4 de la pasada). El de antes no salio: para el bot es una
+     *  salida de reserva y lo devuelve a su caja. */
+    public static final String MEJOR_PUESTO = "MEJOR_PUESTO";
     /** 1.5.3: dias laborables que una fila enviada sin IMEI espera a que se pique antes de soltar su reserva. */
     static final int DIAS_ESPERA_PICADO = 2;
     /** Las cajas de NSYS donde una persona deja un movil que no encuentra. */
