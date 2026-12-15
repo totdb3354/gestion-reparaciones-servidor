@@ -85,7 +85,7 @@ class OpenApiContractTest {
         for (String ruta : List.of("/api/clientes", "/api/clientes/activos", "/api/clientes/{idCli}",
                 "/api/clientes/{idCli}/tiene-telefonos", "/api/clientes/{idCli}/activo",
                 "/api/auth/login", "/api/reparaciones/pendientes/contadores", "/api/glass/prediccion",
-                "/api/asignaciones/lote")) {
+                "/api/asignaciones/lote", "/api/reparaciones/asignaciones/{idRep}/tipo")) {
             assertTrue(paths.has(ruta), () -> "falta la ruta " + ruta + " en el contrato");
         }
 
