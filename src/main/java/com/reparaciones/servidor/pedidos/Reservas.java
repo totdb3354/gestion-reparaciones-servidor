@@ -6,6 +6,7 @@ import com.reparaciones.servidor.nsys.MovilNsys;
 import com.reparaciones.servidor.nsys.Normalizacion;
 import com.reparaciones.servidor.nsys.NsysDAO;
 import com.reparaciones.servidor.nsys.TallerNsys;
+import com.reparaciones.servidor.nsys.TrabajoAbierto;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,6 +18,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -25,7 +27,8 @@ import java.util.function.Function;
 
 /** La pasada de reservas de IMEI (spec reserva §5), al final de cada vuelta de {@link LecturaFilas}: 1) resuelve las reservas de
  *  las filas que ya tienen IMEI puesto; 2) suelta las que ya no valen; 3) reparte ({@link Reparto}) un telefono a las filas que
- *  esperan y apunta «sin stock» a las que se quedan sin. Motivos para soltar (DETALLE de RESERVA_QUITADA): {@link #CANCELADA},
+ *  esperan y apunta «sin stock» a las que se quedan sin; 4) (1.8.0, con {@code pedidos.reserva.mejorar}) cambia una reserva que
+ *  sigue valiendo a un movil libre de un puesto mejor ({@link #MEJOR_PUESTO}). Motivos para soltar (DETALLE de RESERVA_QUITADA): {@link #CANCELADA},
  *  {@link #MARCADA}, {@link #YA_NO_ESTA}, {@link #CON_ETIQUETA}, {@link #SIN_PICAR} (1.5.3: la fila salio con envio y en 2 dias
  *  laborables nadie pico su IMEI; mientras tanto la reserva espera, porque lo que sale es lo que se pica), {@link #NO_ENCONTRADO},
  *  {@link #PUESTO_EN_OTRA}, {@link #NO_DISPONIBLE}, {@link #NO_VENDIBLE} (1.1.0) y {@link #SIMULADOR_APAGADO}. Las devoluciones del bot ({@code bot.Devoluciones})
@@ -72,14 +75,22 @@ public class Reservas {
     /** 1.5.3: la fila salio con envio y en {@link #DIAS_ESPERA_PICADO} dias laborables nadie pico su IMEI (ni a mano ni el libro de
      *  ventas). Lo que sale es lo que se pica, asi que el reservado no salio. Para el bot es una salida de reserva: lo devuelve a su caja. */
     public static final String SIN_PICAR = "SIN_PICAR";
+    /** 1.8.0: la reserva cambia a un movil libre de un puesto mejor (paso 4 de la pasada). El de antes no salio: para el bot es una
+     *  salida de reserva y lo devuelve a su caja. */
+    public static final String MEJOR_PUESTO = "MEJOR_PUESTO";
     /** 1.5.3: dias laborables que una fila enviada sin IMEI espera a que se pique antes de soltar su reserva. */
     static final int DIAS_ESPERA_PICADO = 2;
     /** Las cajas de NSYS donde una persona deja un movil que no encuentra. */
     static final Set<String> CAJAS_REVISAR = Set.of("Pendiente revisar si hay error de inventario",
             "MV Pendiente revisar si hay error de inventario");
 
-    /** Lo que hizo una pasada: filas reservadas, reservas soltadas y filas que esperan sin telefono que cumpla los criterios. */
-    public record Resumen(int reservadas, int soltadas, int sinStock) {}
+    /** Lo que hizo una pasada: filas reservadas, reservas soltadas, filas que esperan sin telefono que cumpla los criterios y (1.8.0)
+     *  reservas cambiadas a un puesto mejor. */
+    public record Resumen(int reservadas, int soltadas, int sinStock, int mejoradas) {
+        public Resumen(int reservadas, int soltadas, int sinStock) {
+            this(reservadas, soltadas, sinStock, 0);
+        }
+    }
 
     private final FilasDAO dao;
     private final NsysDAO nsysDao;
@@ -88,6 +99,8 @@ public class Reservas {
     private final boolean simuladorActivo;
     /** Los festivos para el tope de las filas enviadas sin IMEI (1.5.3); null en las pruebas: sin festivos. */
     private final CalendarioLaboral calendario;
+    /** 1.8.0: {@code pedidos.reserva.mejorar}: la pasada cambia una reserva a un movil libre de un puesto mejor (paso 4). */
+    private final boolean mejorar;
 
     /** Para las pruebas: con la lectura del Simulador encendida y sin festivos. */
     public Reservas(FilasDAO dao, NsysDAO nsysDao, TallerNsys taller) {
@@ -99,14 +112,21 @@ public class Reservas {
         this(dao, nsysDao, taller, simuladorActivo, null);
     }
 
+    /** Para las pruebas: con la mejora de reservas encendida. */
+    public Reservas(FilasDAO dao, NsysDAO nsysDao, TallerNsys taller, boolean simuladorActivo, CalendarioLaboral calendario) {
+        this(dao, nsysDao, taller, simuladorActivo, calendario, true);
+    }
+
     @Autowired
     public Reservas(FilasDAO dao, NsysDAO nsysDao, TallerNsys taller,
-                    @Value("${pedidos.simulador.activo:false}") boolean simuladorActivo, CalendarioLaboral calendario) {
+                    @Value("${pedidos.simulador.activo:false}") boolean simuladorActivo, CalendarioLaboral calendario,
+                    @Value("${pedidos.reserva.mejorar:true}") boolean mejorar) {
         this.dao = dao;
         this.nsysDao = nsysDao;
         this.taller = taller;
         this.simuladorActivo = simuladorActivo;
         this.calendario = calendario;
+        this.mejorar = mejorar;
     }
 
     public Resumen pasada(LocalDateTime ahora) {
@@ -137,6 +157,7 @@ public class Reservas {
         int soltadas = 0;
         Set<String> retenidos = new HashSet<>();
         List<FilaPedido> esperando = new ArrayList<>();
+        List<Mantenida> mantenidas = new ArrayList<>();
         if (!conReserva.isEmpty()) {
             Map<String, MovilNsys> moviles = new HashMap<>();
             Set<String> imeis = new LinkedHashSet<>();
@@ -164,6 +185,7 @@ public class Reservas {
                         dao.simuladorAlBot(), ac == null ? null : ac.pideId(), esperaPicado);
                 if (motivo == null) {
                     retenidos.add(clave);
+                    mantenidas.add(new Mantenida(f, ac));
                     continue;
                 }
                 dao.soltarReserva(f.id(), f.imeiReservado(), motivo, ahora);
@@ -179,6 +201,7 @@ public class Reservas {
         // 3. Reservar las que esperan (con canal y SKU que el maestro conoce).
         int reservadas = 0;
         int sinStock = 0;
+        Bolsa bolsa = new Bolsa(puestos.keySet(), retenidos, resueltos, ahora);
         if (!esperando.isEmpty()) {
             Set<String> skus = new LinkedHashSet<>();
             for (FilaPedido f : esperando) if (f.sku() != null) skus.add(f.sku());
@@ -189,21 +212,14 @@ public class Reservas {
                 Aceptacion ac = acepta.para(f.canal(), f.sku());
                 if (ac == null) continue;
                 porId.put(f.id(), f);
-                LocalDate fechaPedido = f.fechaCompra() != null ? f.fechaCompra() : f.fecha();
-                paraReparto.add(new Reparto.Fila(f.id(), f.canal(), f.pais(), fechaPedido, ac));
+                paraReparto.add(new Reparto.Fila(f.id(), f.canal(), f.pais(), fechaPedido(f), ac));
             }
             if (!paraReparto.isEmpty()) {
-                Set<String> ocupados = new HashSet<>(puestos.keySet());
-                ocupados.addAll(retenidos);
-                ocupados.addAll(resueltos);
-                // Lo que pudo salir con la etiqueta o esta en «Pedidos realizados» sin al-bot: fuera de la bolsa unos dias (revision 0.9.48).
-                for (String imei : dao.reservasQueSalieron(ahora.minusDays(DIAS_SALIDOS))) ocupados.add(NsysDAO.claveCruce(imei));
-                List<MovilNsys> stock = new ArrayList<>();
-                for (MovilNsys m : nsysDao.enEmpresa())
-                    if (m.imeiSn() != null && m.imeiSn().strip().length() <= FilasDAO.ANCHO_RESERVADO) stock.add(m);
                 if (vale == null) vale = taller.valedorDeTodos();
-                for (Reparto.Resultado r : Reparto.de(paraReparto, stock, vale, nsysDao.trabajosAbiertos(), ocupados)) {
+                for (Reparto.Resultado r : Reparto.de(paraReparto, bolsa.stock(), vale, bolsa.trabajos(), bolsa.ocupados())) {
                     if (r.imei() != null) {
+                        // 1.8.0: lo que se reserva aqui ya no esta libre para mejorar otra reserva en el paso 4.
+                        bolsa.ocupados().add(NsysDAO.claveCruce(r.imei()));
                         if (dao.reservar(r.idFila(), r.imei(), r.porque(), ahora)) reservadas++;
                         continue;
                     }
@@ -213,12 +229,98 @@ public class Reservas {
             }
         }
 
-        Resumen resumen = new Resumen(reservadas, soltadas, sinStock);
+        // 4. 1.8.0: cambiar a un puesto mejor las reservas que siguen valiendo, con lo que sobra del paso 3.
+        int mejoradas = mejorar && !mantenidas.isEmpty() ? mejorar(mantenidas, bolsa, vale, ahora) : 0;
+
+        Resumen resumen = new Resumen(reservadas, soltadas, sinStock, mejoradas);
         // Cada 5 minutos: a INFO solo si hizo algo.
-        String texto = "Pedidos: reservas de IMEI: {} reservadas, {} soltadas, {} sin stock, {} resueltas al poner el IMEI";
-        if (reservadas > 0 || soltadas > 0 || resueltas > 0) log.info(texto, reservadas, soltadas, sinStock, resueltas);
-        else log.debug(texto, reservadas, soltadas, sinStock, resueltas);
+        String texto = "Pedidos: reservas de IMEI: {} reservadas, {} soltadas, {} sin stock, {} resueltas al poner el IMEI, {} mejoradas";
+        if (reservadas > 0 || soltadas > 0 || resueltas > 0 || mejoradas > 0)
+            log.info(texto, reservadas, soltadas, sinStock, resueltas, mejoradas);
+        else log.debug(texto, reservadas, soltadas, sinStock, resueltas, mejoradas);
         return resumen;
+    }
+
+    /** Una reserva que siguio valiendo en el paso 2, con lo que acepta su pedido (null si la fila no tiene canal o el maestro no conoce su SKU). */
+    private record Mantenida(FilaPedido fila, Aceptacion aceptacion) {}
+
+    /** 1.8.0, paso 4: las reservas que siguen valiendo, de filas que esperarian telefono ({@link #espera}) y con un puesto mayor que 1
+     *  (el de su apunte RESERVADO: {@link FilasDAO#puestosReservados}), cambian al mejor movil libre de un puesto estrictamente menor
+     *  ({@link Reparto} con tope), en el orden de siempre. La bolsa es la del paso 3 sin lo que este reservo. Devuelve cuantas cambio. */
+    private int mejorar(List<Mantenida> mantenidas, Bolsa bolsa, Function<MovilNsys, LoQueVale.Valor> vale, LocalDateTime ahora) {
+        Map<Integer, String> reservadoPorFila = new LinkedHashMap<>();
+        for (Mantenida m : mantenidas)
+            if (m.aceptacion() != null && espera(m.fila())) reservadoPorFila.put(m.fila().id(), m.fila().imeiReservado());
+        if (reservadoPorFila.isEmpty()) return 0;
+        Map<Integer, Integer> puestoDe = dao.puestosReservados(reservadoPorFila);
+        Map<Integer, FilaPedido> porId = new HashMap<>();
+        List<Reparto.Fila> paraMejorar = new ArrayList<>();
+        for (Mantenida m : mantenidas) {
+            FilaPedido f = m.fila();
+            Integer puesto = reservadoPorFila.containsKey(f.id()) ? puestoDe.get(f.id()) : null;
+            if (puesto == null || puesto <= 1) continue;
+            porId.put(f.id(), f);
+            paraMejorar.add(new Reparto.Fila(f.id(), f.canal(), f.pais(), fechaPedido(f), m.aceptacion(), puesto));
+        }
+        if (paraMejorar.isEmpty()) return 0;
+        int mejoradas = 0;
+        for (Reparto.Resultado r : Reparto.de(paraMejorar, bolsa.stock(), vale, bolsa.trabajos(), bolsa.ocupados())) {
+            if (r.imei() == null) continue;
+            FilaPedido f = porId.get(r.idFila());
+            bolsa.ocupados().add(NsysDAO.claveCruce(r.imei()));
+            String porque = r.porque() + " (antes puesto " + puestoDe.get(f.id()) + ")";
+            if (dao.mejorarReserva(f.id(), f.imeiReservado(), r.imei(), porque, ahora)) mejoradas++;
+        }
+        return mejoradas;
+    }
+
+    private static LocalDate fechaPedido(FilaPedido f) {
+        return f.fechaCompra() != null ? f.fechaCompra() : f.fecha();
+    }
+
+    /** Lo que se reparte en los pasos 3 y 4: se lee una sola vez y solo si algun paso lo necesita. {@link #ocupados} son las claves de
+     *  cruce que no se pueden reservar: puestas en una fila, reservadas que siguen valiendo, resueltas en esta pasada y lo que pudo
+     *  salir con un pedido ({@link #DIAS_SALIDOS} dias); los pasos 3 y 4 le añaden lo que reservan. */
+    private final class Bolsa {
+        private final Set<String> puestos;
+        private final Set<String> retenidos;
+        private final Set<String> resueltos;
+        private final LocalDateTime ahora;
+        private Set<String> ocupados;
+        private List<MovilNsys> stock;
+        private Map<String, List<TrabajoAbierto>> trabajos;
+
+        Bolsa(Set<String> puestos, Set<String> retenidos, Set<String> resueltos, LocalDateTime ahora) {
+            this.puestos = puestos;
+            this.retenidos = retenidos;
+            this.resueltos = resueltos;
+            this.ahora = ahora;
+        }
+
+        Set<String> ocupados() {
+            if (ocupados == null) {
+                ocupados = new HashSet<>(puestos);
+                ocupados.addAll(retenidos);
+                ocupados.addAll(resueltos);
+                // Lo que pudo salir con la etiqueta o esta en «Pedidos realizados» sin al-bot: fuera de la bolsa unos dias (revision 0.9.48).
+                for (String imei : dao.reservasQueSalieron(ahora.minusDays(DIAS_SALIDOS))) ocupados.add(NsysDAO.claveCruce(imei));
+            }
+            return ocupados;
+        }
+
+        List<MovilNsys> stock() {
+            if (stock == null) {
+                stock = new ArrayList<>();
+                for (MovilNsys m : nsysDao.enEmpresa())
+                    if (m.imeiSn() != null && m.imeiSn().strip().length() <= FilasDAO.ANCHO_RESERVADO) stock.add(m);
+            }
+            return stock;
+        }
+
+        Map<String, List<TrabajoAbierto>> trabajos() {
+            if (trabajos == null) trabajos = nsysDao.trabajosAbiertos();
+            return trabajos;
+        }
     }
 
     /** El motivo para soltar la reserva de una fila sin IMEI, o null si sigue valiendo. {@code movil}: el lote mas reciente del IMEI
