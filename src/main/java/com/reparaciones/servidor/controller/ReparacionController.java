@@ -13,6 +13,7 @@ import com.reparaciones.servidor.nsys.DescripcionMovil;
 import com.reparaciones.servidor.security.FiltroTecnico;
 import com.reparaciones.servidor.security.PropiedadAsignacion;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
+import com.reparaciones.servidor.service.TipoTrabajo;
 import com.reparaciones.servidor.service.CargaAsignacionesService;
 import com.reparaciones.servidor.service.CargaTecnicos;
 import com.reparaciones.servidor.service.EntregaGlassService;
@@ -353,6 +354,23 @@ public class ReparacionController {
         String imei = dao.getImeiByIdRep(idRep);
         logDao.insertar(principal.getIdUsu(), "MARCAR_CHASIS",
                 "ID_REP: " + idRep + (imei != null ? ", IMEI: " + imei : "") + ", CHASIS: " + req.esChasis());
+    }
+
+    /** 1.7.0 (spec 2026-12-14-cambiar-tipo-asignacion): pasa una asignación abierta de reparación a glass o al revés.
+     *  Devuelve el ID nuevo; las reglas y la escritura son del DAO. */
+    @PreAuthorize("hasRole('LOGISTICA')")
+    @PatchMapping("/asignaciones/{idRep}/tipo")
+    public CambiarTipoRespuesta cambiarTipo(@PathVariable String idRep, @RequestBody CambiarTipoRequest req,
+                                            @AuthenticationPrincipal UsuarioPrincipal principal) {
+        if (req.tipo() == null || req.tipo() == TipoTrabajo.PULIDO) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Tipo no válido");
+        }
+        ReparacionDAO.CambioTipoHecho hecho = dao.cambiarTipoAsignacion(idRep, req.tipo(), req.updatedAt());
+        logDao.insertar(principal.getIdUsu(), "CAMBIAR_TIPO_ASIGNACION",
+                "ID_REP: " + idRep + " → " + hecho.idNuevo() + ", IMEI: " + hecho.imei()
+                        + ", TECNICO: " + dao.getNombreTecnicoById(hecho.idTec())
+                        + (hecho.esChasis() ? ", CHASIS: true" : ""));
+        return new CambiarTipoRespuesta(hecho.idNuevo());
     }
 
     /** Marca "por cerrar": solo el dueño de la asignación (técnico o supertécnico); nunca ajenas. */
@@ -712,7 +730,12 @@ public class ReparacionController {
     @PutMapping("/{idRep}/borrador")
     public void guardarBorrador(@PathVariable String idRep, @RequestBody BorradorRequest req,
                                 @AuthenticationPrincipal UsuarioPrincipal principal) {
-        PropiedadAsignacion.tecnicoEfectivo(principal, dao.getIdTecDeAsignacion(idRep));
+        Integer dueno = dao.getIdTecDeAsignacion(idRep);
+        PropiedadAsignacion.tecnicoEfectivo(principal, dueno);
+        // 1.7.0: tecnicoEfectivo deja pasar el null; aquí no hay DAO que dé el 409 (la FK daría 500): la asignación ya
+        // no existe (borrada, cerrada o con el tipo cambiado) y el formulario abierto con el ID viejo recibe el 409.
+        if (dueno == null) throw new ResponseStatusException(HttpStatus.CONFLICT,
+                com.reparaciones.servidor.dao.BorradorDAO.MSG_ASIGNACION_YA_NO_EXISTE);
         borradorDao.guardar(idRep, req.contenido());
     }
 
@@ -741,6 +764,8 @@ private record ActualizarAsignacionRequest(int idTec, @Schema(nullable = true) S
     record AgotarRequest(int idCom, int cantidad, @Schema(nullable = true) String descripcion) {}   // package-private: lo construye el test
     private record UrgenteRequest(boolean urgente) {}
     private record ChasisRequest(boolean esChasis) {}
+    record CambiarTipoRequest(TipoTrabajo tipo, LocalDateTime updatedAt) {}   // package-private: lo construye el test
+    record CambiarTipoRespuesta(String idRep) {}
     private record PorCerrarRequest(boolean porCerrar) {}
     record EntregaGlassRequest(boolean entregado) {}   // package-private: lo construye el test
     record GuardarFilaRequest(List<FilaReparacion> filas, String imei, int idTec,
