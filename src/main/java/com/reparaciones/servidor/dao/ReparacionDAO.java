@@ -729,12 +729,13 @@ public class ReparacionDAO {
             " POR_CERRAR, (ENTREGADO_AT IS NOT NULL OR ID_REP_ABRIR IS NOT NULL) AS ENTREGADA, UPDATED_AT" +
             " FROM Reparacion WHERE ID_REP = ? AND FECHA_FIN IS NULL FOR UPDATE";
     static final String SQL_SOLICITUDES_VIVAS =
-            "SELECT COUNT(*) FROM Reparacion_componente WHERE ID_REP = ? AND ES_SOLICITUD = 1 AND ESTADO_SOLICITUD <> 'RECHAZADA'";
+            "SELECT COUNT(*) FROM Reparacion_componente WHERE ID_REP = ? AND ES_SOLICITUD = 1 AND ESTADO_SOLICITUD <> 'RECHAZADA'" +
+            " FOR UPDATE";
     static final String SQL_GLASS_ABIERTAS_IMEI =
-            "SELECT COUNT(*) FROM Reparacion WHERE IMEI = ? AND ID_REP LIKE 'AG%' AND FECHA_FIN IS NULL";
+            "SELECT COUNT(*) FROM Reparacion WHERE IMEI = ? AND ID_REP LIKE 'AG%' AND FECHA_FIN IS NULL FOR UPDATE";
     static final String SQL_REPARACIONES_ABIERTAS_IMEI =
             "SELECT COUNT(*) FROM Reparacion WHERE IMEI = ? AND ID_REP LIKE 'A%' AND ID_REP NOT LIKE 'AG%'" +
-            " AND ID_REP NOT LIKE 'AP%' AND FECHA_FIN IS NULL";
+            " AND ID_REP NOT LIKE 'AP%' AND FECHA_FIN IS NULL FOR UPDATE";
     static final String SQL_INSERTAR_CAMBIO =
             "INSERT INTO Reparacion (ID_REP, IMEI, ID_TEC, ID_TEC_ASIGNA, FECHA_ASIG, COMENTARIO_ASIGNACION, URGENTE, ES_CHASIS)" +
             " VALUES (?,?,?,?,?,?,?,?)";
@@ -751,6 +752,10 @@ public class ReparacionDAO {
      * original incluida, y ES_CHASIS tal cual: en una glass no cuenta y vuelve si pasa otra vez a reparación), se le pasan
      * el borrador y las filas de Reparacion_componente (solo quedan rechazadas o servidas: las vivas bloquean) y se borra
      * la vieja. No toca el teléfono ni la urgencia: no es una asignación nueva.
+     * Todas las lecturas bloquean (FOR UPDATE, también los dos COUNT): sin lecturas consistentes la transacción no abre
+     * foto, y sin foto MariaDB 11.6+ no puede dar el error 1020 (innodb_snapshot_isolation) en los UPDATE posteriores;
+     * de paso cierra la carrera del recuento del otro tipo. Se queda en REPEATABLE READ: READ COMMITTED se descartó
+     * porque quitaría los bloqueos de hueco de los que depende nextId.
      */
     @Transactional
     public CambioTipoHecho cambiarTipoAsignacion(String idRep, TipoTrabajo destino, LocalDateTime updatedAt) {

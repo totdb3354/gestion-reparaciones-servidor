@@ -730,7 +730,12 @@ public class ReparacionController {
     @PutMapping("/{idRep}/borrador")
     public void guardarBorrador(@PathVariable String idRep, @RequestBody BorradorRequest req,
                                 @AuthenticationPrincipal UsuarioPrincipal principal) {
-        PropiedadAsignacion.tecnicoEfectivo(principal, dao.getIdTecDeAsignacion(idRep));
+        Integer dueno = dao.getIdTecDeAsignacion(idRep);
+        PropiedadAsignacion.tecnicoEfectivo(principal, dueno);
+        // 1.7.0: tecnicoEfectivo deja pasar el null; aquí no hay DAO que dé el 409 (la FK daría 500): la asignación ya
+        // no existe (borrada, cerrada o con el tipo cambiado) y el formulario abierto con el ID viejo recibe el 409.
+        if (dueno == null) throw new ResponseStatusException(HttpStatus.CONFLICT,
+                com.reparaciones.servidor.dao.BorradorDAO.MSG_ASIGNACION_YA_NO_EXISTE);
         borradorDao.guardar(idRep, req.contenido());
     }
 

@@ -153,4 +153,12 @@ class ReparacionDAOCambiarTipoTest {
             sinEscribir(jdbc);
         }
     }
+    /** Decisión 1.7.0: todas las lecturas del cambio bloquean. Sin lecturas consistentes no se abre la foto de la
+     *  transacción, y sin foto MariaDB 11.6+ no puede dar el error 1020 (innodb_snapshot_isolation). */
+    @Test void todasLasLecturasDelCambioBloquean() {
+        for (String sql : List.of(ReparacionDAO.SQL_ASIG_PARA_CAMBIO, ReparacionDAO.SQL_SOLICITUDES_VIVAS,
+                ReparacionDAO.SQL_GLASS_ABIERTAS_IMEI, ReparacionDAO.SQL_REPARACIONES_ABIERTAS_IMEI)) {
+            assertTrue(sql.endsWith(" FOR UPDATE"), sql);
+        }
+    }
 }

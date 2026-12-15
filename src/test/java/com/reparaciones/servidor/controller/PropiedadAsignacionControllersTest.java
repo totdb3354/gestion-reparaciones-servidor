@@ -145,4 +145,14 @@ class PropiedadAsignacionControllersTest {
         verify(borradorDao).guardar(ASIG, "{\"modelo\":\"13\"}");
         verify(borradorDao).eliminar(ASIG);
     }
+    /** 1.7.0: guardar el borrador de una asignación que ya no existe (borrada, cerrada o con el tipo cambiado) es 409
+     *  con el texto de insertarCompleta/guardarFilaIndividual, y no llega al DAO (antes: FK → 500). */
+    @Test void borradorSobreAsignacionQueYaNoExisteEs409SinTocarElDao() {
+        when(dao.getIdTecDeAsignacion(ASIG)).thenReturn(null);
+        ResponseStatusException ex = rechazo(() -> ctl.guardarBorrador(ASIG,
+                new ReparacionController.BorradorRequest("{}"), tecnico));
+        assertEquals(409, ex.getStatusCode().value());
+        assertEquals("La asignación ya fue eliminada, completada o reasignada a otro técnico", ex.getReason());
+        verify(borradorDao, never()).guardar(any(), any());
+    }
 }
