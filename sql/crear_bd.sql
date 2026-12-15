@@ -76,6 +76,7 @@ CREATE TABLE Tecnico (
     ACTIVO         BOOLEAN      NOT NULL DEFAULT TRUE,
     ES_ESTADISTICA BOOLEAN      NOT NULL DEFAULT TRUE,
     ES_GLASS       BOOLEAN      NOT NULL DEFAULT FALSE,
+    PAPEL_ESTADISTICA ENUM('REPARACION','CRISTAL','POSVENTA','APOYO','NO_CUENTA') NOT NULL DEFAULT 'REPARACION',
     PRIMARY KEY (ID_TEC)
 );
 
@@ -288,23 +289,33 @@ CREATE TABLE TipoCambio (
 
 CREATE TABLE Dificultad_puntos (
     CLAVE      VARCHAR(20)  NOT NULL,
-    PUNTOS     DECIMAL(4,2) NOT NULL,
+    PUNTOS     DECIMAL(5,3) NOT NULL,
     UPDATED_AT TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (CLAVE)
 );
 
 INSERT INTO Dificultad_puntos (CLAVE, PUNTOS) VALUES
-    ('bateria',  1.00),
-    ('camara',   0.70),
-    ('chasis',   2.00),
-    ('marco',    0.50),
-    ('pantalla', 1.00),
-    ('tapa',     1.00),
-    ('glass',    0.50),
-    ('otro',     0.50),
-    ('pulido',   0.25),
-    ('abrir',    0.25),
-    ('cerrar',   0.17);
+    ('bateria',              1.000),
+    ('chasis',               3.000),
+    ('pantalla',             1.500),
+    ('glass',                0.625),
+    ('marco',                0.625),
+    ('puerto_carga',         1.500),
+    ('camara',               0.700),
+    ('face_id',              1.000),
+    ('digitalizador',        1.000),
+    ('tapa',                 1.000),
+    ('otro',                 0.750),
+    ('pulido',               0.750),
+    ('laser',                0.250),
+    ('abrir',                0.375),
+    ('cerrar',               0.375),
+    ('revision',             0.200),
+    ('comb_segunda',         0.500),
+    ('comb_bateria_chasis',  0.250),
+    ('comb_tope_otro',       1.500),
+    ('comb_tope_telefono',   4.000),
+    ('union_dias',           3.000);
 
 CREATE TABLE Parametro (
     CLAVE      VARCHAR(50) NOT NULL,
@@ -684,6 +695,10 @@ CREATE TABLE Calendario_festivo (
     PRIMARY KEY (FECHA)
 );
 INSERT IGNORE INTO Calendario_festivo (FECHA, NOMBRE, AMBITO) VALUES
+ ('2026-08-15', 'Asuncion de la Virgen', 'COMUNIDAD'),
+ ('2026-10-12', 'Fiesta Nacional de Espana', 'COMUNIDAD'),
+ ('2026-11-02', 'Traslado de Todos los Santos', 'COMUNIDAD'),
+ ('2026-11-09', 'La Almudena', 'COMUNIDAD'),
  ('2026-12-07', 'Traslado del Dia de la Constitucion', 'COMUNIDAD'),
  ('2026-12-08', 'Inmaculada Concepcion', 'COMUNIDAD'),
  ('2026-12-25', 'Natividad del Senor', 'COMUNIDAD'),
