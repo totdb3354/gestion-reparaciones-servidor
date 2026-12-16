@@ -1,23 +1,28 @@
 package com.reparaciones.servidor.service;
 
+import com.reparaciones.servidor.dao.HorarioDAO;
 import com.reparaciones.servidor.dao.ReparacionDAO;
 import com.reparaciones.servidor.job.UrgenteAutomaticoJob;
 import com.reparaciones.servidor.model.ReparacionResumen;
+import com.reparaciones.servidor.util.Horario;
+import com.reparaciones.servidor.util.Jornada;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Carga las asignaciones abiertas (las tres categorías) y las completadas hoy, tal y como las
  * necesitan {@code GET /reparaciones/carga-tecnicos} (spec 3a §5) y {@code POST /glass/prediccion}
- * (spec 3b §4.1): compartido para que las dos rutas calculen sobre exactamente los mismos datos.
+ * (spec 3b §4.1) y los horarios de hoy de los técnicos (1.11.0): compartido para que las dos rutas calculen sobre exactamente los mismos datos.
  */
 @Component
 public class CargaAsignacionesService {
@@ -25,14 +30,22 @@ public class CargaAsignacionesService {
     private static final Logger log = LoggerFactory.getLogger(CargaAsignacionesService.class);
 
     private final ReparacionDAO dao;
+    private final HorarioDAO horarioDao;
 
-    public CargaAsignacionesService(ReparacionDAO dao) {
+    public CargaAsignacionesService(ReparacionDAO dao, HorarioDAO horarioDao) {
         this.dao = dao;
+        this.horarioDao = horarioDao;
     }
 
     /** Abiertas (las tres categorías) + completadas hoy; cerradasHoy vacío si esa consulta falla. inicioHoy: el corte
-     *  de las completadas hoy en la zona de la JVM, para saber qué «por cerrar» se marcó hoy (spec 2026-11-16 §2). */
-    public record Estado(List<ReparacionResumen> abiertas, List<ReparacionResumen> cerradasHoy, LocalDateTime inicioHoy) {}
+     *  de las completadas hoy en la zona de la JVM, para saber qué «por cerrar» se marcó hoy (spec 2026-11-16 §2).
+     *  horarios: el de hoy de cada técnico con periodos (1.11.0); vacío si esa consulta falla (todos con el del taller). */
+    public record Estado(List<ReparacionResumen> abiertas, List<ReparacionResumen> cerradasHoy, LocalDateTime inicioHoy,
+                         Map<Integer, Horario> horarios) {
+        public Horario horarioDe(int idTec) {
+            return horarios.getOrDefault(idTec, Horario.TALLER);
+        }
+    }
 
     public Estado cargar() {
         // Las TRES categorías, como el JavaFX (PendientesSuperTecnicoController: la lista que pasa a
@@ -55,6 +68,14 @@ public class CargaAsignacionesService {
             log.warn("getAsignacionesCompletadasHoy() falló; la carga degrada a solo lo abierto", e);
             cerradasHoy = List.of();
         }
-        return new Estado(abiertas, cerradasHoy, corte.toLocalDateTime());
+        Map<Integer, Horario> horarios;
+        try {
+            horarios = horarioDao.vigentes(LocalDate.now(Jornada.MADRID));
+        } catch (RuntimeException e) {
+            // degradación deliberada, como la de arriba: con el horario del taller para todos se sigue pudiendo asignar.
+            log.warn("HorarioDAO.vigentes() falló; la carga usa el horario del taller para todos", e);
+            horarios = Map.of();
+        }
+        return new Estado(abiertas, cerradasHoy, corte.toLocalDateTime(), horarios);
     }
 }

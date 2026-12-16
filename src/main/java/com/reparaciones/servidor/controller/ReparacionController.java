@@ -146,25 +146,26 @@ public class ReparacionController {
         List<ReparacionResumen> cerradasHoy = estado.cerradasHoy();
         DayOfWeek dia = CargaTecnicos.diaDeHoy();
         List<Tecnico> tecnicos = tecnicoDao.getAllActivos();
+        java.util.function.ToDoubleFunction<Integer> horasHoy = id -> estado.horarioDe(id).horasDe(dia);
         return new CargaTecnicosRespuesta(
-                filas(CargaTecnicos.calcularDia(abiertas, cerradasHoy, dia, true, estado.inicioHoy()), dia, tecnicos),
-                filas(CargaTecnicos.calcularDia(abiertas, cerradasHoy, dia, false, estado.inicioHoy()), dia, tecnicos));
+                filas(CargaTecnicos.calcularDia(abiertas, cerradasHoy, horasHoy, true, estado.inicioHoy()), estado, dia, tecnicos),
+                filas(CargaTecnicos.calcularDia(abiertas, cerradasHoy, horasHoy, false, estado.inicioHoy()), estado, dia, tecnicos));
     }
 
-    /** Una fila por técnico ACTIVO, con ceros para quien no aparezca en el mapa. Día y técnicos ya
-     *  resueltos por el llamante: una sola vez cada uno por petición (antes: día en cada llamada,
-     *  técnicos por cada alcance). */
+    /** Una fila por técnico ACTIVO, con ceros para quien no aparezca en el mapa, cada una con sus horas de hoy (1.11.0). */
     private List<CargaTecnicosRespuesta.FilaCarga> filas(Map<Integer, CargaTecnicos.DiaTecnico> mapa,
+                                                          CargaAsignacionesService.Estado estado,
                                                           DayOfWeek dia, List<Tecnico> tecnicos) {
-        boolean sinJornada = CargaTecnicos.JORNADA_HORAS.getOrDefault(dia, 0) == 0;
         CargaTecnicos.Desglose vacio = new CargaTecnicos.Desglose(0, 0, 0, 0, 0, 0);
         return tecnicos.stream()
                 .map(t -> {
+                    var horario = estado.horarioDe(t.getIdTec());
+                    double horas = horario.horasDe(dia);
                     CargaTecnicos.DiaTecnico dt = mapa.getOrDefault(t.getIdTec(),
-                            new CargaTecnicos.DiaTecnico(0, 0, vacio, vacio, sinJornada));
+                            new CargaTecnicos.DiaTecnico(0, 0, vacio, vacio, horas <= 0));
                     return new CargaTecnicosRespuesta.FilaCarga(
                             t.getIdTec(), t.getNombre(), dt.pctHecho(), dt.pctPendiente(),
-                            dto(dt.hecho()), dto(dt.pendiente()), dt.sinJornada());
+                            dto(dt.hecho()), dto(dt.pendiente()), dt.sinJornada(), horas, horario.propio());
                 })
                 .toList();
     }
