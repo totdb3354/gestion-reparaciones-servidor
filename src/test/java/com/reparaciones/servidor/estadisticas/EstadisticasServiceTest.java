@@ -1,0 +1,50 @@
+package com.reparaciones.servidor.estadisticas;
+
+import com.reparaciones.servidor.dao.DificultadPuntosDAO;
+import com.reparaciones.servidor.dao.HorarioDAO;
+import com.reparaciones.servidor.util.Jornada;
+import org.junit.jupiter.api.Test;
+
+import java.time.*;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+/** La foto se rehace a los 5 minutos o al invalidarla (spec §6.1). */
+class EstadisticasServiceTest {
+
+    static final class Reloj extends Clock {
+        Instant ahora;
+        Reloj(Instant ahora) { this.ahora = ahora; }
+        @Override public ZoneId getZone() { return Jornada.MADRID; }
+        @Override public Clock withZone(ZoneId zone) { return this; }
+        @Override public Instant instant() { return ahora; }
+    }
+
+    @Test void reutilizaLaFotoCincoMinutosYLaRehaceAlInvalidar() {
+        EstadisticasDAO dao = mock(EstadisticasDAO.class);
+        when(dao.trabajos()).thenReturn(List.of());
+        when(dao.tecnicos()).thenReturn(List.of());
+        when(dao.festivos()).thenReturn(Map.of());
+        DificultadPuntosDAO valores = mock(DificultadPuntosDAO.class);
+        when(valores.getValores()).thenReturn(Valores.v7().mapa());
+        HorarioDAO horarios = mock(HorarioDAO.class);
+        when(horarios.todos()).thenReturn(Map.of());
+        Reloj reloj = new Reloj(Instant.parse("2026-12-15T10:00:00Z"));
+        EstadisticasService s = new EstadisticasService(dao, valores, horarios, reloj);
+
+        Foto a = s.foto();
+        assertSame(a, s.foto());
+        assertEquals(LocalDateTime.of(2026, 12, 15, 11, 0), a.calculadoA());      // hora de Madrid
+        reloj.ahora = reloj.ahora.plusSeconds(299);
+        assertSame(a, s.foto());
+        reloj.ahora = reloj.ahora.plusSeconds(2);
+        Foto b = s.foto();
+        assertNotSame(a, b);
+        s.invalidar();
+        assertNotSame(b, s.foto());
+        verify(dao, times(3)).trabajos();
+    }
+}
