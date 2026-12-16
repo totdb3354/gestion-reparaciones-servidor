@@ -1,0 +1,84 @@
+package com.reparaciones.servidor.estadisticas;
+
+import java.util.*;
+import java.util.stream.Collectors;
+
+/** Objetivo de cada técnico, color, «Lo más destacable» y tendencia (spec §4.3 y §5.9; programa externo
+ *  indicadores.objetivos y la plantilla: colorObj, destacable, tendencia). */
+public final class Referencias {
+
+    private Referencias() {}
+
+    static final Locale ES = Locale.forLanguageTag("es-ES");
+    public static final double ROJO = 0.85, DESTACA = 0.15;
+    public static final double MIN_JORNADAS_DESTACABLE = 3;
+
+    public record Objetivo(double nivel, double resto, double objetivo, boolean mantener) {}
+
+    public record Frase(String tono, String nombre, String texto) {}
+
+    public static Optional<Objetivo> objetivo(Foto f, int idTec) {
+        return f.memo("objetivo:" + idTec, () -> calcularObjetivo(f, idTec));
+    }
+
+    private static Optional<Objetivo> calcularObjetivo(Foto f, int idTec) {
+        TecnicoEst t = f.tecnicos().get(idTec);
+        if (t == null || !t.papel().cuentaEnRitmo()) return Optional.empty();
+        var seis = Indicadores.Seleccion.de(f.calendario().seisMeses());
+        Kpi yo = Indicadores.kpi(f, Indicadores.tecnico(f, idTec), seis);
+        if (yo.puntosPorJornada() == null || yo.jornadas() < Calendario.minJornadas(Calendario.Tipo.ULT6M)) return Optional.empty();
+        Set<Integer> resto = f.tecnicos().values().stream()
+                .filter(x -> x.idTec() != idTec && x.papel() == t.papel())
+                .map(TecnicoEst::idTec).collect(Collectors.toSet());
+        if (resto.isEmpty()) return Optional.empty();
+        Kpi r = Indicadores.kpi(f, new Ambito("resto", "", Ambito.Tipo.GRUPO, resto, t.papel().grupo()), seis);
+        if (r.puntosPorJornada() == null) return Optional.empty();
+        double nivel = yo.puntosPorJornada(), media = r.puntosPorJornada();
+        boolean peor = nivel < media;
+        return Optional.of(new Objetivo(nivel, media, peor ? (nivel + media) / 2 : nivel, !peor));
+    }
+
+    public static String color(Foto f, int idTec, Kpi k, Calendario.Tipo tipo) {
+        if (tipo == Calendario.Tipo.DIA || k.puntosPorJornada() == null || k.jornadas() < Calendario.minJornadas(tipo)) return null;
+        Optional<Objetivo> o = objetivo(f, idTec);
+        if (o.isEmpty()) return null;
+        if (k.puntosPorJornada() >= o.get().objetivo()) return "bueno";
+        if (k.puntosPorJornada() <= ROJO * o.get().nivel()) return "malo";
+        return null;
+    }
+
+    public static List<Double> tendencia(Foto f, Ambito a) {
+        List<Double> out = new ArrayList<>();
+        for (Calendario.Periodo p : f.calendario().ultimas(Calendario.Tipo.SEMANA, 8)) {
+            Kpi k = Indicadores.kpi(f, a, Indicadores.Seleccion.de(p));
+            out.add(k.jornadas() > 0 ? k.puntosPorJornada() : null);
+        }
+        return out;
+    }
+
+    public static List<Frase> destacable(Foto f, Calendario.Periodo p) {
+        if (p.tipo() == Calendario.Tipo.ULT6M) return List.of();
+        record Caso(TecnicoEst t, double r, double ppj, double ppj6) {}
+        List<Caso> malos = new ArrayList<>(), buenos = new ArrayList<>();
+        var seis = Indicadores.Seleccion.de(f.calendario().seisMeses());
+        for (TecnicoEst t : f.tecnicos().values()) {
+            if (!t.papel().cuentaEnRitmo()) continue;
+            Kpi k = Indicadores.kpi(f, Indicadores.tecnico(f, t.idTec()), Indicadores.Seleccion.de(p));
+            Kpi k6 = Indicadores.kpi(f, Indicadores.tecnico(f, t.idTec()), seis);
+            if (k.jornadas() < MIN_JORNADAS_DESTACABLE || k.puntosPorJornada() == null || k6.puntosPorJornada() == null) continue;
+            double r = k.puntosPorJornada() / k6.puntosPorJornada() - 1;
+            if (r <= -DESTACA) malos.add(new Caso(t, r, k.puntosPorJornada(), k6.puntosPorJornada()));
+            else if (r >= DESTACA) buenos.add(new Caso(t, r, k.puntosPorJornada(), k6.puntosPorJornada()));
+        }
+        malos.sort(Comparator.comparingDouble(Caso::r));
+        buenos.sort(Comparator.comparingDouble(Caso::r).reversed());
+        List<Frase> out = new ArrayList<>();
+        for (Caso c : malos) out.add(new Frase("mal", c.t().nombre(), String.format(ES,
+                "%.1f puntos por jornada, un %d %% por debajo de sus 6 meses (%.1f).", c.ppj(), Math.round(-c.r() * 100), c.ppj6())));
+        for (Caso c : buenos) out.add(new Frase("bien", c.t().nombre(), String.format(ES,
+                "%.1f puntos por jornada, un %d %% por encima de sus 6 meses (%.1f).", c.ppj(), Math.round(c.r() * 100), c.ppj6())));
+        if (out.isEmpty()) return List.of(new Frase("bien", null,
+                "Nadie se aleja un 15 % o más de su ritmo de los últimos 6 meses en este periodo."));
+        return out.subList(0, Math.min(7, out.size()));
+    }
+}
