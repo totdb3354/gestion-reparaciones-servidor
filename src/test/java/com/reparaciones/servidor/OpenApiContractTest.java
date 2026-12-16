@@ -344,6 +344,35 @@ class OpenApiContractTest {
                 .endsWith("/DestinoPedido"), "CompraOtroEditarRequest.destino referencia DestinoPedido");
     }
 
+    /** Ventas · Simulador fase 2: las rutas de la vista Simulador y sus esquemas, con su nulabilidad. */
+    @Test void elContratoPublicaLaVistaSimuladorDeVentas() throws Exception {
+        String token = jwtUtil.generateToken(new UsuarioPrincipal(1, "admin", "", "ADMIN", null));
+        var res = mvc.perform(get("/v3/api-docs").header("Authorization", "Bearer " + token)).andReturn().getResponse();
+        assertEquals(200, res.getStatus());
+        JsonNode doc = JSON.readTree(res.getContentAsString());
+        JsonNode paths = doc.get("paths");
+        JsonNode esquemas = doc.path("components").path("schemas");
+        for (String operacion : List.of("get /api/ventas/simulador/pedidos", "put /api/ventas/simulador/lineas/{idFila}/nota",
+                "put /api/ventas/simulador/lineas/{idFila}/ok", "put /api/ventas/simulador/pedidos/{orderId}/espera",
+                "put /api/ventas/simulador/pedidos/{orderId}/nota", "post /api/ventas/simulador/lineas/{idFila}/conflicto")) {
+            String[] partes = operacion.split(" ", 2);
+            assertTrue(paths.path(partes[1]).has(partes[0]), () -> "falta la ruta " + operacion + " en el contrato");
+        }
+        for (String esquema : List.of("ListaPedidosVenta", "PedidoVentaVista", "LineaVentaVista", "ComplementoVista", "EstadoVolcadoVista",
+                "PeticionNota", "PeticionOk", "PeticionEspera", "PeticionConflicto"))
+            assertTrue(esquemas.has(esquema), () -> "falta el esquema " + esquema + "; publicados: " + nombres(esquemas));
+        assertTrue(paths.path("/api/ventas/simulador/lineas/{idFila}/ok").path("put").path("responses").path("200").toString()
+                .contains("/PedidoVentaVista\""), "las escrituras devuelven el pedido releido");
+        assertNoNullable(esquemas, "ListaPedidosVenta", "estado", "pedidos");
+        assertNoNullable(esquemas, "PedidoVentaVista", "orderId", "cliente", "origen", "facturado", "enEspera", "lineas", "complementos");
+        assertNullable(esquemas, "PedidoVentaVista", "fecha", "idMarketplace", "lineaFact", "formaPago", "nota");
+        assertNoNullable(esquemas, "LineaVentaVista", "fila", "ok", "pendiente", "intentos");
+        assertNullable(esquemas, "LineaVentaVista", "nota", "okEn", "pendienteDesde", "ultimoError", "conflictoColumna", "conflictoHoja",
+                "conflictoErp", "avisoPrecio", "precio");
+        assertNoNullable(esquemas, "EstadoVolcadoVista", "escribir", "pendientes", "pendientesViejas");
+        assertNullable(esquemas, "EstadoVolcadoVista", "ultimaLectura", "ultimaPasadaBuena", "ultimoError");
+    }
+
     /** «Pedidos» como la hoja (spec §7): las cuatro rutas y sus esquemas, con su nulabilidad. */
     @Test void elContratoPublicaLosPedidosComoLaHoja() throws Exception {
         String token = jwtUtil.generateToken(new UsuarioPrincipal(1, "admin", "", "ADMIN", null));
@@ -822,7 +851,12 @@ class OpenApiContractTest {
                 "put /api/pedidos/filas/{id}/imei",
                 "put /api/pedidos/filas/{id}/falta-enviar",
                 "put /api/pedidos/filas/{id}/marca",
-                "put /api/pedidos/filas/{id}/validacion");
+                "put /api/pedidos/filas/{id}/validacion",
+                "put /api/ventas/simulador/lineas/{idFila}/nota",
+                "put /api/ventas/simulador/lineas/{idFila}/ok",
+                "put /api/ventas/simulador/pedidos/{orderId}/espera",
+                "put /api/ventas/simulador/pedidos/{orderId}/nota",
+                "post /api/ventas/simulador/lineas/{idFila}/conflicto");
 
         for (String operacion : conCabecera) {
             String[] partes = operacion.split(" ", 2);

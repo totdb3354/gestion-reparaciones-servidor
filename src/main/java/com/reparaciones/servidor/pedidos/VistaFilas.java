@@ -9,6 +9,7 @@ import com.reparaciones.servidor.nsys.MovilNsys;
 import com.reparaciones.servidor.nsys.NsysDAO;
 import com.reparaciones.servidor.nsys.TallerNsys;
 import com.reparaciones.servidor.nsys.TrabajoAbierto;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -51,10 +52,14 @@ public class VistaFilas {
     private final TallerNsys taller;
     private final Clock clock;
     private final CalendarioLaboral calendario;
+    /** Ventas · Simulador fase 2: con {@link ParticipanteSimulador#fase2()} las filas del Simulador salen editables. */
+    private final ParticipanteSimulador participante;
 
     @Autowired
-    public VistaFilas(FilasDAO dao, NsysDAO nsysDao, TallerNsys taller, CalendarioLaboral calendario) {
-        this(dao, nsysDao, taller, Clock.system(ImportadorNsys.MADRID), calendario);
+    public VistaFilas(FilasDAO dao, NsysDAO nsysDao, TallerNsys taller, CalendarioLaboral calendario,
+                      ObjectProvider<ParticipanteSimulador> participante) {
+        this(dao, nsysDao, taller, Clock.system(ImportadorNsys.MADRID), calendario,
+                participante.getIfAvailable(() -> ParticipanteSimulador.NINGUNO));
     }
 
     VistaFilas(FilasDAO dao, NsysDAO nsysDao, TallerNsys taller, Clock clock) {
@@ -62,11 +67,17 @@ public class VistaFilas {
     }
 
     VistaFilas(FilasDAO dao, NsysDAO nsysDao, TallerNsys taller, Clock clock, CalendarioLaboral calendario) {
+        this(dao, nsysDao, taller, clock, calendario, ParticipanteSimulador.NINGUNO);
+    }
+
+    VistaFilas(FilasDAO dao, NsysDAO nsysDao, TallerNsys taller, Clock clock, CalendarioLaboral calendario,
+               ParticipanteSimulador participante) {
         this.dao = dao;
         this.nsysDao = nsysDao;
         this.taller = taller;
         this.clock = clock;
         this.calendario = calendario;
+        this.participante = participante;
     }
 
     /** Sin {@code buscar}: las del periodo (por defecto, el ultimo mes hasta hoy) y las vivas. Con {@code buscar}: las 500 mas
@@ -199,6 +210,13 @@ public class VistaFilas {
             acepta = new AceptaSku(nsysDao.productosPorSkuDeCanal(AceptaSku.conVariantes(skus)));
         }
         Set<LocalDate> festivos = null; // se leen una sola vez, y solo si hay alguna fila web con fecha de salida
+        // Fase 2: de las filas del Simulador, solo las que sigue el ERP se editan (una sola consulta para todas).
+        Set<Integer> simuladorSeguidas = Set.of();
+        if (participante.fase2()) {
+            List<Integer> delSimulador = new ArrayList<>();
+            for (FilaPedido f : filas) if (SincroSimulador.ORIGEN.equals(f.origen())) delSimulador.add(f.id());
+            if (!delSimulador.isEmpty()) simuladorSeguidas = participante.seguidas(delSimulador);
+        }
         List<FilaVista> vistas = new ArrayList<>();
         for (FilaPedido f : filas) {
             AvisoImei aviso = null;
@@ -227,7 +245,7 @@ public class VistaFilas {
                 salidaDesde = FechaSalida.desde(f.canal(), pedido, festivos);
             }
             vistas.add(new FilaVista(f.id(), f.fecha(), f.plataforma(), f.sku(), f.imei(), f.pedido(), f.fechaCompra(), estado,
-                    !HISTORICO.equals(estado) && !SincroSimulador.ORIGEN.equals(f.origen()), f.envioFecha(), f.transportista(), f.seguimiento(),
+                    !HISTORICO.equals(estado) && (!SincroSimulador.ORIGEN.equals(f.origen()) || simuladorSeguidas.contains(f.id())), f.envioFecha(), f.transportista(), f.seguimiento(),
                     f.impresaEn(), f.tieneEtiqueta(),
                     aviso == null ? null : aviso.nivel(), aviso == null ? null : aviso.motivo(),
                     aviso == null ? null : aviso.skuMovil(), aviso == null ? null : aviso.caja(), canal(f), f.faltaEnviarEn(), f.sincronizadaEn(),

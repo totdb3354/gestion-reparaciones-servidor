@@ -29,6 +29,16 @@ class LecturaSimuladorTest {
         return new LecturaSimulador(sheets, dao, true, "h", "Registro actividad", "Cli", 14, 5000);
     }
 
+    private LecturaSimulador lectura(ParticipanteSimulador p) {
+        return new LecturaSimulador(sheets, dao, true, "h", "Registro actividad", "Marketplace B2B SL", 14, 5000, p);
+    }
+
+    /** Linea de hoy con las columnas Order id, Fecha, Cliente, SKU, IMEI. */
+    private static TablaHoja.Fila filaF2(int n, String pedido, String cliente, String sku, String imei) {
+        long serie = java.time.temporal.ChronoUnit.DAYS.between(java.time.LocalDate.of(1899, 12, 30), AHORA.toLocalDate());
+        return fila(n, pedido, serie, cliente, sku, imei);
+    }
+
     private static JsonNode c(Object o) {
         return JSON.valueToTree(o);
     }
@@ -49,6 +59,51 @@ class LecturaSimuladorTest {
     private static FilaPedido viva(int id, String pedido, int pos) {
         return new FilaPedido(id, AHORA.toLocalDate(), "Cli", "i13128AzulA", null, pedido, AHORA.toLocalDate(),
                 SincroSimulador.ORIGEN, Canal.SIMULADOR, pos, null, null, null, null);
+    }
+
+    /** Un participante simulado que corre la lectura en {@link ParticipanteSimulador#enExclusiva} (como el real). */
+    private static ParticipanteSimulador participante() {
+        ParticipanteSimulador p = mock(ParticipanteSimulador.class);
+        when(p.enExclusiva(any())).thenAnswer(i -> ((java.util.function.Supplier<?>) i.getArgument(0)).get());
+        return p;
+    }
+
+    /** I1: con la fase 2, leer la hoja, compararla con ventas y aplicar va todo dentro de la exclusiva de ventas (el volcador no
+     *  escribe entre medias). */
+    @Test void conFase2TodaLaPasadaVaDentroDeLaExclusiva() throws Exception {
+        boolean[] dentro = {false};
+        List<String> pasos = new java.util.ArrayList<>();
+        ParticipanteSimulador p = mock(ParticipanteSimulador.class);
+        when(p.fase2()).thenReturn(true);
+        when(p.excluidos()).thenReturn(List.of());
+        when(p.enExclusiva(any())).thenAnswer(i -> {
+            dentro[0] = true;
+            try {
+                return ((java.util.function.Supplier<?>) i.getArgument(0)).get();
+            } finally {
+                dentro[0] = false;
+            }
+        });
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenAnswer(i -> {
+            pasos.add("leer:" + dentro[0]);
+            return hoja(filaF2(2, "6605", "Marketplace B2B SL", "i14esim128RojoA100", ""));
+        });
+        when(p.antesDePlanificar(anyList(), any(), any())).thenAnswer(i -> {
+            pasos.add("antes:" + dentro[0]);
+            return i.getArgument(0);
+        });
+        doAnswer(i -> pasos.add("despues:" + dentro[0])).when(p).despuesDeAplicar(anyList(), anyMap(), any(), any());
+        assertNull(lectura(p).pasada(AHORA));
+        assertEquals(List.of("leer:true", "antes:true", "despues:true"), pasos);
+    }
+
+    @Test void sinFase2NoPideLaExclusiva() throws Exception {
+        ParticipanteSimulador p = mock(ParticipanteSimulador.class);
+        when(p.fase2()).thenReturn(false);
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(filaF2(2, "6605", "Cli", "i14esim128RojoA100", "")));
+        new LecturaSimulador(sheets, dao, true, "h", "Registro actividad", "Cli", 14, 5000, p).pasada(AHORA);
+        verify(p, never()).enExclusiva(any());
+        verify(sheets).leerUltimas(any(), any(), any(), anyInt());
     }
 
     @Test void apagadaNoLeeNada() {
@@ -305,6 +360,7 @@ class LecturaSimuladorTest {
     @Test void laColumnaMEsOpcional() {
         assertEquals(List.of("Order id", "Fecha", "Cliente", "SKU", "IMEI"), LecturaSimulador.FORMATO.obligatorias());
         assertEquals(List.of("Rectifica a factura (si procede)"), LecturaSimulador.FORMATO.opcionales());
+        assertEquals(0, LecturaSimulador.FORMATO.ultimaColumnaMinima());
     }
 
     @Test void unaLineaCanceladaEnLaMSeCierraEnLaSegundaLecturaYSuPedidoSePide() throws Exception {
@@ -328,5 +384,115 @@ class LecturaSimuladorTest {
         assertNull(l.pasada(AHORA));
         assertNull(l.pasada(AHORA));
         verify(dao, never()).cerrarSimulador(anyInt(), any(), any());
+    }
+
+    @Test void conFase2LeeTodosLosClientesMenosLosExcluidosYLlamaAlParticipante() throws Exception {
+        ParticipanteSimulador p = participante();
+        when(p.fase2()).thenReturn(true);
+        when(p.excluidos()).thenReturn(List.of("Reventa BV"));
+        when(p.antesDePlanificar(anyList(), any(), any())).thenAnswer(i -> i.getArgument(0));
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
+                filaF2(2, "6605", "Marketplace B2B SL", "i14esim128RojoA100", ""),
+                filaF2(3, "6606", "Cliente Uno SL", "i15esim512VerdeA", ""),
+                filaF2(4, "6607", "Reventa BV", "i13128RosaA100", "")));
+        LecturaSimulador l = lectura(p);
+        assertNull(l.pasada(AHORA));
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<FilaPedido>> insertadas = ArgumentCaptor.forClass(List.class);
+        verify(dao, times(2)).insertar(insertadas.capture());
+        assertEquals(Set.of("6605", "6606"), insertadas.getAllValues().stream().flatMap(List::stream)
+                .map(FilaPedido::pedido).collect(java.util.stream.Collectors.toSet()));
+        verify(p).despuesDeAplicar(anyList(), anyMap(), any(), eq(AHORA));
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<java.util.Collection<String>> pedidos = ArgumentCaptor.forClass(java.util.Collection.class);
+        verify(dao, atLeastOnce()).deSimulador(pedidos.capture());
+        assertFalse(pedidos.getAllValues().get(0).contains("6607"));
+    }
+
+    @Test void sinFase2NoLlamaAlParticipanteYSoloLeeElClienteDelAjuste() throws Exception {
+        ParticipanteSimulador p = participante();
+        when(p.fase2()).thenReturn(false);
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
+                filaF2(2, "6605", "Marketplace B2B SL", "i14esim128RojoA100", ""),
+                filaF2(3, "6606", "Cliente Uno SL", "i15esim512VerdeA", "")));
+        assertNull(lectura(p).pasada(AHORA));
+        verify(p, never()).antesDePlanificar(anyList(), any(), any());
+        verify(p, never()).despuesDeAplicar(anyList(), anyMap(), any(), any());
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<FilaPedido>> insertadas = ArgumentCaptor.forClass(List.class);
+        verify(dao).insertar(insertadas.capture());
+        assertEquals("6605", insertadas.getValue().get(0).pedido());
+    }
+
+    @Test void conFase2LasColumnasDeVentasSonOpcionales() {
+        assertEquals(List.of("Rectifica a factura (si procede)", "Linea facturación", "Forma de pago", "Fecha factura",
+                "Cantidad", "Precio", "IVA", "IMPORTE ADEUDADO"), LecturaSimulador.FORMATO_FASE2.opcionales());
+        assertEquals(18, LecturaSimulador.FORMATO_FASE2.ultimaColumnaMinima());
+    }
+
+    @Test void elFormatoQueSePideDependeDeLaFase2() throws Exception {
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja());
+        ParticipanteSimulador off = mock(ParticipanteSimulador.class);
+        when(off.fase2()).thenReturn(false);
+        lectura(off).pasada(AHORA);
+        ArgumentCaptor<FormatoHoja> f = ArgumentCaptor.forClass(FormatoHoja.class);
+        verify(sheets).leerUltimas(any(), any(), f.capture(), anyInt());
+        assertSame(LecturaSimulador.FORMATO, f.getValue());
+        ParticipanteSimulador on = participante();
+        when(on.fase2()).thenReturn(true);
+        when(on.excluidos()).thenReturn(List.of());
+        when(on.antesDePlanificar(anyList(), any(), any())).thenAnswer(i -> i.getArgument(0));
+        lectura(on).pasada(AHORA);
+        ArgumentCaptor<FormatoHoja> f2 = ArgumentCaptor.forClass(FormatoHoja.class);
+        verify(sheets, times(2)).leerUltimas(any(), any(), f2.capture(), anyInt());
+        assertSame(LecturaSimulador.FORMATO_FASE2, f2.getAllValues().get(1));
+    }
+
+    @Test void siVentasFallaAntesDePlanificarNoSePlanificaYAvisa() throws Exception {
+        ParticipanteSimulador p = participante();
+        when(p.fase2()).thenReturn(true);
+        when(p.excluidos()).thenReturn(List.of());
+        when(p.antesDePlanificar(anyList(), any(), any())).thenThrow(new IllegalStateException("x"));
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
+                filaF2(2, "6605", "Marketplace B2B SL", "i14esim128RojoA100", "")));
+        assertEquals(LecturaSimulador.AVISO, lectura(p).pasada(AHORA));
+        verify(dao, never()).insertar(anyList());
+        verify(dao, never()).cerrarSimulador(anyInt(), any(), any());
+        verify(p, never()).despuesDeAplicar(anyList(), anyMap(), any(), any());
+    }
+
+    @Test void conFase2NoHaceFaltaElClienteDelAjuste() throws Exception {
+        ParticipanteSimulador p = participante();
+        when(p.fase2()).thenReturn(true);
+        when(p.excluidos()).thenReturn(List.of());
+        when(p.antesDePlanificar(anyList(), any(), any())).thenAnswer(i -> i.getArgument(0));
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja());
+        new LecturaSimulador(sheets, dao, true, "h", "Registro actividad", "", 14, 5000, p).pasada(AHORA);
+        verify(sheets).leerUltimas(any(), any(), any(), anyInt());
+    }
+
+    @Test void siVentasFallaTrasAplicarLaLecturaSigueYAvisa() throws Exception {
+        ParticipanteSimulador p = participante();
+        when(p.fase2()).thenReturn(true);
+        when(p.excluidos()).thenReturn(List.of());
+        when(p.antesDePlanificar(anyList(), any(), any())).thenAnswer(i -> i.getArgument(0));
+        doThrow(new IllegalStateException("x")).when(p).despuesDeAplicar(anyList(), anyMap(), any(), any());
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
+                filaF2(2, "6605", "Marketplace B2B SL", "i14esim128RojoA100", "")));
+        String aviso = lectura(p).pasada(AHORA);
+        assertEquals("No se pudo poner al dia Ventas", aviso);
+        verify(dao).insertar(anyList());
+    }
+
+    @Test void despuesDeAplicarRecibeLaFilaDeLaHojaYElIdDeLaInsertada() throws Exception {
+        ParticipanteSimulador p = participante();
+        when(p.fase2()).thenReturn(true);
+        when(p.excluidos()).thenReturn(List.of());
+        when(p.antesDePlanificar(anyList(), any(), any())).thenAnswer(i -> i.getArgument(0));
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
+                filaF2(2, "6605", "Marketplace B2B SL", "i14esim128RojoA100", "")));
+        when(dao.deSimulador(any())).thenReturn(List.of()).thenReturn(List.of(viva(77, "6605", 1)));
+        assertNull(lectura(p).pasada(AHORA));
+        verify(p).despuesDeAplicar(anyList(), eq(Map.of(2, 77)), any(), eq(AHORA));
     }
 }

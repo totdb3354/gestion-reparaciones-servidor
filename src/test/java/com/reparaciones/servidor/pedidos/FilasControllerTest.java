@@ -11,6 +11,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -87,6 +88,128 @@ class FilasControllerTest {
         assertEquals(409, estado(() -> controller.ponerFaltaEnviar(5, new PeticionFaltaEnviar(true), super_, null)));
         assertEquals(409, estado(() -> controller.ponerValidacion(5, new PeticionValidacion(true, null), super_, null)));
         verify(dao, never()).ponerMarca(anyInt(), any(), any(), any(), any(), any());
+    }
+
+    // ---------------------------------------------------------------- fase 2 del Simulador
+
+    private static FilaPedido filaSimulador7() {
+        return new FilaPedido(7, LocalDate.of(2026, 11, 5), "SIM", "i13128AzulA", null, "6605",
+                LocalDate.of(2026, 11, 4), "SIMULADOR", Canal.AMAZON, 1, null);
+    }
+
+    @Test void conFase2SePuedePonerElImeiDeUnaFilaDelSimuladorYSeAvisaAVentas() {
+        ParticipanteSimulador participante = mock(ParticipanteSimulador.class);
+        when(participante.fase2()).thenReturn(true);
+        when(participante.seguidas(List.of(7))).thenReturn(Set.of(7));
+        FilasController conFase2 = new FilasController(vista, dao, new RegistroIdempotencia(),
+                Clock.fixed(AHORA.atZone(MADRID).toInstant(), MADRID), participante);
+        UsuarioPrincipal logistica = new UsuarioPrincipal(1, "admin", "", "ADMIN", null);
+        when(dao.porId(7)).thenReturn(Optional.of(filaSimulador7()));
+        when(dao.ponerImei(7, IMEI, null, 1, AHORA)).thenReturn(FilasDAO.Resultado.PUESTO);
+        FilaVista v = vistaDe(IMEI);
+        when(vista.fila(7)).thenReturn(Optional.of(v));
+
+        assertSame(v, conFase2.ponerImei(7, new PeticionImei(IMEI), logistica, null));
+        verify(participante).imeiPuesto(7, IMEI, 1, AHORA);
+    }
+
+    @Test void conFase2QuitarElImeiDeUnaFilaDelSimuladorTambienAvisa() {
+        ParticipanteSimulador participante = mock(ParticipanteSimulador.class);
+        when(participante.fase2()).thenReturn(true);
+        when(participante.seguidas(List.of(7))).thenReturn(Set.of(7));
+        FilasController conFase2 = new FilasController(vista, dao, new RegistroIdempotencia(),
+                Clock.fixed(AHORA.atZone(MADRID).toInstant(), MADRID), participante);
+        when(dao.porId(7)).thenReturn(Optional.of(filaSimulador7()));
+        when(dao.ponerImei(7, null, null, 7, AHORA)).thenReturn(FilasDAO.Resultado.PUESTO);
+        when(vista.fila(7)).thenReturn(Optional.of(vistaDe(null)));
+
+        conFase2.ponerImei(7, new PeticionImei(""), super_, null);
+        verify(participante).imeiPuesto(7, null, 7, AHORA);
+    }
+
+    @Test void conFase2UnaFilaDeShippyProNoAvisaAVentas() {
+        ParticipanteSimulador participante = mock(ParticipanteSimulador.class);
+        when(participante.fase2()).thenReturn(true);
+        when(participante.seguidas(List.of(7))).thenReturn(Set.of(7));
+        FilasController conFase2 = new FilasController(vista, dao, new RegistroIdempotencia(),
+                Clock.fixed(AHORA.atZone(MADRID).toInstant(), MADRID), participante);
+        when(dao.porId(5)).thenReturn(Optional.of(fila("SHIPPYPRO", null)));
+        when(dao.ponerImei(5, IMEI, null, 7, AHORA)).thenReturn(FilasDAO.Resultado.PUESTO);
+        when(vista.fila(5)).thenReturn(Optional.of(vistaDe(IMEI)));
+
+        conFase2.ponerImei(5, new PeticionImei(IMEI), super_, null);
+        verify(participante, never()).imeiPuesto(anyInt(), any(), any(), any());
+    }
+
+    @Test void conFase2LaMarcaYLaValidacionDeUnaFilaDelSimuladorPasan() {
+        ParticipanteSimulador participante = mock(ParticipanteSimulador.class);
+        when(participante.fase2()).thenReturn(true);
+        when(participante.seguidas(List.of(7))).thenReturn(Set.of(7));
+        FilasController conFase2 = new FilasController(vista, dao, new RegistroIdempotencia(),
+                Clock.fixed(AHORA.atZone(MADRID).toInstant(), MADRID), participante);
+        when(dao.porId(7)).thenReturn(Optional.of(filaSimulador7()));
+        when(dao.ponerMarca(7, "EN_REVISION", null, null, 7, AHORA)).thenReturn(FilasDAO.Resultado.PUESTO);
+        when(dao.ponerValidacion(7, false, null, null, null, 7, AHORA)).thenReturn(FilasDAO.Resultado.PUESTO);
+        when(vista.fila(7)).thenReturn(Optional.of(vistaDe(null)));
+
+        conFase2.ponerMarca(7, new PeticionMarca("EN_REVISION", null, null), super_, null);
+        conFase2.ponerValidacion(7, new PeticionValidacion(false, null), super_, null);
+        verify(dao).ponerMarca(7, "EN_REVISION", null, null, 7, AHORA);
+        verify(dao).ponerValidacion(7, false, null, null, null, 7, AHORA);
+        // «Falta por enviar» sigue siendo solo de ShippyPro.
+        assertEquals(409, estado(() -> conFase2.ponerFaltaEnviar(7, new PeticionFaltaEnviar(true), super_, null)));
+    }
+
+    @Test void conFase2UnaFilaDelSimuladorQueNoSigueElErpEs409() {
+        ParticipanteSimulador participante = mock(ParticipanteSimulador.class);
+        when(participante.fase2()).thenReturn(true);
+        when(participante.seguidas(List.of(7))).thenReturn(Set.of());
+        FilasController conFase2 = new FilasController(vista, dao, new RegistroIdempotencia(),
+                Clock.fixed(AHORA.atZone(MADRID).toInstant(), MADRID), participante);
+        when(dao.porId(7)).thenReturn(Optional.of(filaSimulador7()));
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> conFase2.ponerImei(7, new PeticionImei(IMEI), super_, null));
+        assertEquals(409, e.getStatusCode().value());
+        assertEquals("Esta línea del Simulador no la sigue el ERP: cámbiala en la hoja", e.getReason());
+        assertEquals(FilasController.MSG_SIMULADOR_NO_SEGUIDA, reason(() -> conFase2.ponerMarca(7, new PeticionMarca("CANCELADO", null, null), super_, null)));
+        assertEquals(FilasController.MSG_SIMULADOR_NO_SEGUIDA, reason(() -> conFase2.ponerValidacion(7, new PeticionValidacion(true, null), super_, null)));
+        verify(dao, never()).ponerImei(anyInt(), any(), any(), any(), any());
+        verify(dao, never()).ponerMarca(anyInt(), any(), any(), any(), any(), any());
+        verify(dao, never()).ponerValidacion(anyInt(), anyBoolean(), any(), any(), any(), any(), any());
+        verify(participante, never()).imeiPuesto(anyInt(), any(), any(), any());
+    }
+
+    @Test void conFase2SiVentasFallaAlApuntarElImeiSeRelanza() {
+        ParticipanteSimulador participante = mock(ParticipanteSimulador.class);
+        when(participante.fase2()).thenReturn(true);
+        when(participante.seguidas(List.of(7))).thenReturn(Set.of(7));
+        FilasController conFase2 = new FilasController(vista, dao, new RegistroIdempotencia(),
+                Clock.fixed(AHORA.atZone(MADRID).toInstant(), MADRID), participante);
+        when(dao.porId(7)).thenReturn(Optional.of(filaSimulador7()));
+        when(dao.ponerImei(7, IMEI, null, 7, AHORA)).thenReturn(FilasDAO.Resultado.PUESTO);
+        doThrow(new IllegalStateException("x")).when(participante).imeiPuesto(7, IMEI, 7, AHORA);
+        assertThrows(IllegalStateException.class, () -> conFase2.ponerImei(7, new PeticionImei(IMEI), super_, null));
+    }
+
+    private static String reason(Runnable r) {
+        return assertThrows(ResponseStatusException.class, r::run).getReason();
+    }
+
+    @Test void sinFase2SigueEl409() {
+        ParticipanteSimulador participante = mock(ParticipanteSimulador.class);
+        when(participante.fase2()).thenReturn(false);
+        FilasController sinFase2 = new FilasController(vista, dao, new RegistroIdempotencia(),
+                Clock.fixed(AHORA.atZone(MADRID).toInstant(), MADRID), participante);
+        when(dao.porId(7)).thenReturn(Optional.of(filaSimulador7()));
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> sinFase2.ponerImei(7, new PeticionImei(IMEI), super_, null));
+        assertEquals(409, e.getStatusCode().value());
+        assertEquals(FilasController.MSG_SIMULADOR, e.getReason());
+        assertEquals(409, estado(() -> sinFase2.ponerMarca(7, new PeticionMarca("CANCELADO", null, null), super_, null)));
+        assertEquals(409, estado(() -> sinFase2.ponerValidacion(7, new PeticionValidacion(true, null), super_, null)));
+        verify(dao, never()).ponerImei(anyInt(), any(), any(), any(), any());
+        verify(dao, never()).ponerMarca(anyInt(), any(), any(), any(), any(), any());
+        verify(participante, never()).imeiPuesto(anyInt(), any(), any(), any());
     }
 
     // ---------------------------------------------------------------- recomendados

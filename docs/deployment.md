@@ -48,6 +48,16 @@ La configuración se inyecta por variables de entorno, sin valores por defecto e
 
 - `SPRING_TASK_SCHEDULING_POOL_SIZE=2` (recomendado cuando se enciende la lectura de pedidos o el lector de los libros; no hay valor por defecto en el repo, Spring usa 1): con un solo hilo para todas las tareas programadas, una vuelta lenta de ShippyPro (hasta unos 4 minutos con la API colgada) retrasa la importacion de NSYS y al reves; con 2 no se pisan.
 
+### Ventas · Simulador, fase 2 (entrega 1): ajustes y orden de despliegue
+
+- `VENTAS_SIMULADOR_ESCRIBIR` (ajuste `ventas.simulador.escribir`, por defecto `false`): enciende la escritura en «Registro actividad»
+  (tarea de volcado cada 20 s), la lectura de todos los clientes menos los excluidos y la vista editable. Sin `PEDIDOS_SIMULADOR_HOJA`
+  se queda apagado. Requiere que la cuenta de `NSYS_DRIVE_CREDENCIALES` sea **Editor** de la hoja. Vuelta atrás: `false`.
+- `VENTAS_SIMULADOR_EXCLUIDOS` (ajuste `ventas.simulador.excluidos`, por defecto vacío): clientes que no entran (reventa), separados por comas.
+- **Orden:** 1) `sql/migracion-ventas-simulador.sql` (solo añade `Venta_pedido`, `Venta_linea` y `Venta_complemento`; comprobación
+  final `tablas_ventas = 3`; antes, `backup-erp.sh`), 2) el servidor, 3) la web. Sin las tablas, `GET /api/ventas/simulador/pedidos`
+  responde 500 aunque el interruptor esté apagado. El interruptor se enciende al final.
+
 ### Pedidos como la hoja: orden de despliegue
 
 - **La migracion `sql/migracion-pedidos-tabla.sql` se aplica ANTES de desplegar este servidor**, y se sigue solo si su comprobacion final da `CREADAS = 3` y `COLUMNAS = 3`. Sin las tres columnas nuevas de `Nsys_producto` (`SKU_AMAZON_ESIM`, `SKU_PARTICULARES`, `SKU_BACKIPHONE`) el servidor nuevo falla con «Unknown column»: dejan de funcionar Stock de telefonos y todo lo que traduce o valora un movil, y cada importacion de NSYS termina en error. La migracion es aditiva: el servidor anterior sigue funcionando con ella puesta (vuelta atras sin quitar nada).

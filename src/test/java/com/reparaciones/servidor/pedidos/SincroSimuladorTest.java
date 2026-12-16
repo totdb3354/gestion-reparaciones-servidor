@@ -3,8 +3,10 @@ package com.reparaciones.servidor.pedidos;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class SincroSimuladorTest {
@@ -30,6 +32,26 @@ class SincroSimuladorTest {
     static FilaPedido conMarca(FilaPedido f, String marca, String nota) {
         return new FilaPedido(f.id(), f.fecha(), f.plataforma(), f.sku(), f.imei(), f.pedido(), f.fechaCompra(), f.origen(), f.canal(),
                 f.posicion(), f.cerradaEn(), null, null, null, null, null, null, null, null, marca, nota, null, null);
+    }
+
+    static FilaPedido vivaConImei(int id, String oid, String sku, int pos, String imei) {
+        return new FilaPedido(id, HOY, "Cli", sku, imei, oid, HOY, SincroSimulador.ORIGEN, Canal.SIMULADOR, pos, null, null, null, null);
+    }
+
+    /** C1 (fase 2): el IMEI picado en el ERP en una fila viva se empareja con la linea que lo tiene, sea cual sea su orden; la otra
+     *  linea del mismo SKU sigue con su fila y no se cierra con el IMEI de la primera. */
+    @Test void unaVivaConImeiDelErpSeEmparejaConLaLineaDeEseImei() {
+        String x = "359000000000011";
+        var primera = SincroSimulador.de(List.of(linea(100, "6605", "i13-128-A", x), linea(101, "6605", "i13-128-A", "")),
+                List.of(vivaConImei(1, "6605", "i13-128-A", 1, x), viva(2, "6605", "i13-128-A", 2)), "Cli", HOY, 14);
+        assertEquals(Map.of(100, 1, 101, 2), primera.emparejadas());
+        assertEquals(List.of(new SincroSimulador.Cierre(1, x)), primera.cerrar());
+        assertTrue(primera.insertar().isEmpty());
+
+        var segunda = SincroSimulador.de(List.of(linea(100, "6605", "i13-128-A", ""), linea(101, "6605", "i13-128-A", x)),
+                List.of(viva(1, "6605", "i13-128-A", 1), vivaConImei(2, "6605", "i13-128-A", 2, x)), "Cli", HOY, 14);
+        assertEquals(Map.of(100, 1, 101, 2), segunda.emparejadas());
+        assertEquals(List.of(new SincroSimulador.Cierre(2, x)), segunda.cerrar());
     }
 
     @Test void pedidoNuevoEntraEnteroConSuOrdenYSoloLineasDeMovil() {
@@ -171,7 +193,7 @@ class SincroSimuladorTest {
             erp.add(f.marca() != null ? conMarca(nueva, f.marca(), f.marcaNota()) : nueva);
         }
         var otra = SincroSimulador.de(lineas, erp, "Cli", HOY, 14);
-        assertEquals(new SincroSimulador.Plan(List.of(), List.of(), List.of(), List.of(), List.of()), otra);
+        assertTrue(vacio(otra));
     }
     @Test void esImeiSolo15Cifras() {
         assertTrue(SincroSimulador.esImei("356001112223331"));
@@ -342,5 +364,40 @@ class SincroSimuladorTest {
         assertTrue(p.insertar().isEmpty());
         assertTrue(p.notas().isEmpty());
         assertTrue(p.corregir().isEmpty());
+    }
+
+    @Test void conTodosMenosEntranLosPedidosDeVariosClientesYNoLosExcluidos() {
+        LocalDate hoy = LocalDate.of(2026, 12, 14);
+        List<SincroSimulador.Linea> lineas = List.of(
+                new SincroSimulador.Linea(10, "6605", hoy, "Marketplace B2B SL", "i14esim128RojoA100", ""),
+                new SincroSimulador.Linea(11, "6606", hoy, "Cliente Uno SL", "i15esim512VerdeA", ""),
+                new SincroSimulador.Linea(12, "6607", hoy, "Reventa BV", "i13128RosaA100", "359000000000001"));
+        SincroSimulador.Plan p = SincroSimulador.de(lineas, List.of(),
+                SincroSimulador.FiltroClientes.todosMenos(List.of(" reventa bv ")), hoy, 14, 0, LocalDate.MIN);
+        assertEquals(List.of("6605", "6606"), p.insertar().stream().map(FilaPedido::pedido).toList());
+        assertEquals(Map.of("6605#1", 10, "6606#1", 11), p.filaDeNueva());
+    }
+
+    @Test void elPlanDiceQueFilaDeLaHojaQuedoConQueFila() {
+        LocalDate hoy = LocalDate.of(2026, 12, 14);
+        FilaPedido viva = new FilaPedido(7, hoy, "Cliente Uno SL", "i14esim128RojoA100", null, "6606", hoy,
+                SincroSimulador.ORIGEN, Canal.SIMULADOR, 1, null);
+        FilaPedido cerrada = new FilaPedido(8, hoy, "Cliente Uno SL", "i14esim128RojoA100", "359000000000002", "6606", hoy,
+                SincroSimulador.ORIGEN, Canal.SIMULADOR, 2, LocalDateTime.of(2026, 12, 14, 9, 0));
+        List<SincroSimulador.Linea> lineas = List.of(
+                new SincroSimulador.Linea(20, "6606", hoy, "Cliente Uno SL", "i14esim128RojoA100", "Llega 29"),
+                new SincroSimulador.Linea(21, "6606", hoy, "Cliente Uno SL", "i14esim128RojoA100", "359000000000002"));
+        SincroSimulador.Plan p = SincroSimulador.de(lineas, List.of(viva, cerrada),
+                SincroSimulador.FiltroClientes.todosMenos(List.of()), hoy, 14, 0, LocalDate.MIN);
+        assertEquals(Map.of(20, 7, 21, 8), p.emparejadas());
+    }
+
+    @Test void conUnSoloClienteSigueComoAntes() {
+        LocalDate hoy = LocalDate.of(2026, 12, 14);
+        List<SincroSimulador.Linea> lineas = List.of(
+                new SincroSimulador.Linea(10, "6605", hoy, "Marketplace B2B SL", "i14esim128RojoA100", ""),
+                new SincroSimulador.Linea(11, "6606", hoy, "Cliente Uno SL", "i15esim512VerdeA", ""));
+        assertEquals(List.of("6605"), SincroSimulador.de(lineas, List.of(), "Marketplace B2B SL", hoy, 14)
+                .insertar().stream().map(FilaPedido::pedido).toList());
     }
 }

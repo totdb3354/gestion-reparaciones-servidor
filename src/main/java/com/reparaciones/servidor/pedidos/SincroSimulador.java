@@ -56,7 +56,30 @@ public final class SincroSimulador {
      *  si la L es una cancelacion (se marcan al insertarlas). {@code quitarImei}: ids de filas cerradas con IMEI cuya linea ya no esta en
      *  el Sheet; el ERP les quita el IMEI y siguen cerradas. */
     public record Plan(List<FilaPedido> insertar, List<Cierre> cerrar, List<Nota> notas, List<Correccion> corregir,
-                       List<Integer> quitarImei) {}
+                       List<Integer> quitarImei, Map<Integer, Integer> emparejadas, Map<String, Integer> filaDeNueva) {}
+
+    /** Qué clientes del Registro entran. Sin mayusculas ni espacios alrededor. */
+    public interface FiltroClientes {
+        boolean incluye(String cliente);
+
+        /** Solo ese cliente (fase 1). Nulo o en blanco: ninguno. */
+        static FiltroClientes uno(String cliente) {
+            if (cliente == null || cliente.isBlank()) return c -> false;
+            String k = clave(cliente);
+            return c -> c != null && clave(c).equals(k);
+        }
+
+        /** Todos menos esos (fase 2). Un cliente vacio nunca entra. */
+        static FiltroClientes todosMenos(java.util.Collection<String> excluidos) {
+            Set<String> fuera = new java.util.HashSet<>();
+            for (String e : excluidos) if (e != null && !e.isBlank()) fuera.add(clave(e));
+            return c -> c != null && !c.isBlank() && !fuera.contains(clave(c));
+        }
+
+        private static String clave(String c) {
+            return c.strip().toLowerCase(Locale.ROOT);
+        }
+    }
 
     public static boolean esMovil(String sku) {
         return sku != null && sku.strip().matches("(?i)^i(\\d|air).*");
@@ -104,19 +127,28 @@ public final class SincroSimulador {
      *                         puede haber salido de la ventana por arriba y se deja como esta. */
     public static Plan de(List<Linea> lineas, List<FilaPedido> existentes, String cliente, LocalDate hoy, int diasEntrada,
                           int primeraFila, LocalDate fechaMasAntigua) {
+        // Sin cliente no se sabe que lineas son nuestras: no se toca nada (tampoco se cierran pedidos).
+        if (cliente == null || cliente.isBlank())
+            return new Plan(new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(),
+                    new LinkedHashMap<>(), new LinkedHashMap<>());
+        return de(lineas, existentes, FiltroClientes.uno(cliente), hoy, diasEntrada, primeraFila, fechaMasAntigua);
+    }
+
+    /** Igual que la anterior pero con un filtro de clientes (uno solo, o todos menos los excluidos). */
+    public static Plan de(List<Linea> lineas, List<FilaPedido> existentes, FiltroClientes filtro, LocalDate hoy, int diasEntrada,
+                          int primeraFila, LocalDate fechaMasAntigua) {
         List<FilaPedido> insertar = new ArrayList<>();
         List<Cierre> cerrar = new ArrayList<>();
         List<Nota> notas = new ArrayList<>();
         List<Correccion> corregir = new ArrayList<>();
         List<Integer> quitarImei = new ArrayList<>();
-        // Sin cliente no se sabe que lineas son nuestras: no se toca nada (tampoco se cierran pedidos).
-        if (cliente == null || cliente.isBlank()) return new Plan(insertar, cerrar, notas, corregir, quitarImei);
+        Map<Integer, Integer> emparejadas = new LinkedHashMap<>();
+        Map<String, Integer> filaDeNueva = new LinkedHashMap<>();
 
         // 1. Lineas del cliente, de movil y con pedido, agrupadas por pedido y SKU en el orden del Sheet.
         Map<String, Map<String, List<Linea>>> porPedido = new LinkedHashMap<>();
-        String cli = cliente.strip();
         for (Linea l : lineas) {
-            if (l.cliente() == null || !l.cliente().strip().equalsIgnoreCase(cli)) continue;
+            if (!filtro.incluye(l.cliente())) continue;
             if (!esMovil(l.sku())) continue;
             if (l.orderId() == null || l.orderId().isBlank()) continue;
             Map<String, List<Linea>> porSku = porPedido.computeIfAbsent(l.orderId().strip(), k -> new LinkedHashMap<>());
@@ -154,7 +186,11 @@ public final class SincroSimulador {
                 List<Linea> enOrden = porSku.values().stream().flatMap(List::stream)
                         .sorted(Comparator.comparingInt(Linea::fila)).toList();
                 int pos = 1;
-                for (Linea l : enOrden) insertar.add(nueva(l, pedido, pos++, hoy));
+                for (Linea l : enOrden) {
+                    insertar.add(nueva(l, pedido, pos, hoy));
+                    filaDeNueva.put(pedido + "#" + pos, l.fila());
+                    pos++;
+                }
                 continue;
             }
 
@@ -174,12 +210,16 @@ public final class SincroSimulador {
             for (String sku : skus) {
                 List<Linea> sheet = new ArrayList<>(porSku.getOrDefault(sku, List.of()));
                 List<FilaPedido> filas = new ArrayList<>(erpPorSku.getOrDefault(sku, List.of()));
-                // A. Cada cerrada con IMEI se queda con la linea que tiene ese mismo IMEI: nada que hacer.
+                // A. Cada fila con IMEI se queda con la linea que tiene ese mismo IMEI: la cerrada no tiene nada que hacer; la viva
+                // (fase 2: el IMEI lo pico logistica en el ERP) se cierra con el. Asi, picar una de varias lineas del mismo SKU nunca
+                // empareja su IMEI con otra fila (que lo daria por repetido) ni cambia las parejas de una lectura a otra.
                 for (var it = filas.iterator(); it.hasNext(); ) {
                     FilaPedido f = it.next();
-                    if (f.viva()) continue;
+                    if (f.imei() == null || f.imei().isBlank()) continue;
                     for (int i = 0; i < sheet.size(); i++) {
-                        if (texto(sheet.get(i)).equals(f.imei())) {
+                        if (texto(sheet.get(i)).equals(f.imei().strip())) {
+                            emparejadas.put(sheet.get(i).fila(), f.id());
+                            if (f.viva()) emparejar(sheet.get(i), f, cerrar, notas, corregir);
                             sheet.remove(i);
                             it.remove();
                             break;
@@ -195,10 +235,10 @@ public final class SincroSimulador {
                 List<FilaPedido> cerradas = new ArrayList<>();
                 List<FilaPedido> vivas = new ArrayList<>();
                 for (FilaPedido f : filas) (f.viva() ? vivas : cerradas).add(f);
-                emparejarEnOrden(conImei, cerradas, cerrar, notas, corregir);
-                emparejarEnOrden(sinImei, vivas, cerrar, notas, corregir);
-                emparejarEnOrden(conImei, vivas, cerrar, notas, corregir);
-                emparejarEnOrden(sinImei, cerradas, cerrar, notas, corregir);
+                emparejarEnOrden(conImei, cerradas, cerrar, notas, corregir, emparejadas);
+                emparejarEnOrden(sinImei, vivas, cerrar, notas, corregir, emparejadas);
+                emparejarEnOrden(conImei, vivas, cerrar, notas, corregir, emparejadas);
+                emparejarEnOrden(sinImei, cerradas, cerrar, notas, corregir, emparejadas);
                 // C. Filas sin pareja (la viva se cierra sin IMEI, a la cerrada se le quita) y lineas sobrantes (entran detras).
                 List<FilaPedido> sobrantes = new ArrayList<>(vivas);
                 sobrantes.addAll(cerradas);
@@ -207,7 +247,10 @@ public final class SincroSimulador {
                 List<Linea> nuevas = new ArrayList<>(conImei);
                 nuevas.addAll(sinImei);
                 nuevas.sort(Comparator.comparingInt(Linea::fila));
-                for (Linea l : nuevas) insertar.add(nueva(l, pedido, ++maxPos, hoy));
+                for (Linea l : nuevas) {
+                    insertar.add(nueva(l, pedido, ++maxPos, hoy));
+                    filaDeNueva.put(pedido + "#" + maxPos, l.fila());
+                }
             }
         }
 
@@ -218,7 +261,7 @@ public final class SincroSimulador {
             for (FilaPedido f : e.getValue())
                 if (dentroDeLaVentana(f, fechaMasAntigua)) sinLinea(f, cerrar, quitarImei);
         }
-        return new Plan(insertar, cerrar, notas, corregir, quitarImei);
+        return new Plan(insertar, cerrar, notas, corregir, quitarImei, emparejadas, filaDeNueva);
     }
 
     /** Si la fila deberia salir en lo leido: con la hoja entera ({@link LocalDate#MIN}) siempre; sin ninguna fecha leida (null),
@@ -231,8 +274,13 @@ public final class SincroSimulador {
 
     /** Empareja por orden la primera linea con la primera fila, y asi; las emparejadas salen de las dos listas. */
     private static void emparejarEnOrden(List<Linea> sheet, List<FilaPedido> filas, List<Cierre> cerrar, List<Nota> notas,
-                                         List<Correccion> corregir) {
-        while (!sheet.isEmpty() && !filas.isEmpty()) emparejar(sheet.remove(0), filas.remove(0), cerrar, notas, corregir);
+                                         List<Correccion> corregir, Map<Integer, Integer> emparejadas) {
+        while (!sheet.isEmpty() && !filas.isEmpty()) {
+            Linea l = sheet.remove(0);
+            FilaPedido f = filas.remove(0);
+            emparejadas.put(l.fila(), f.id());
+            emparejar(l, f, cerrar, notas, corregir);
+        }
     }
 
     /** Fila del ERP cuya linea ya no esta en el Sheet. Una cerrada sin IMEI ya esta como debe. */

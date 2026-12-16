@@ -159,6 +159,14 @@ class ClienteSheetsTest {
         assertTrue(r.get(2).endsWith("/values/'Registro actividad'!A91:L100"), r.get(2));
     }
 
+    @Test void conUltimaColumnaMinimaElRangoLlegaHastaEsaColumna() throws Exception {
+        FormatoHoja f = new FormatoHoja(List.of("SKU"), List.of(), 18);
+        doReturn(respuesta("{\"values\":[[\"SKU\"]]}"), respuesta(filasDe("P", 3)), respuesta("{\"values\":[[\"a\"],[\"b\"]]}"))
+                .when(http).sendAsync(any(HttpRequest.class), any());
+        sheets.leerUltimas("h", "P", f, 5000);
+        assertTrue(rangos().get(2).endsWith("/values/'P'!A2:S3"), rangos().get(2));
+    }
+
     @Test void leerUltimasConMenosFilasQueLasPedidasEmpiezaEnLaDos() throws Exception {
         FormatoHoja f = new FormatoHoja(List.of("SKU"), List.of());
         doReturn(respuesta("{\"values\":[[\"SKU\"]]}"), respuesta(filasDe("P", 3)), respuesta("{\"values\":[[\"a\"],[\"b\"]]}"))
@@ -169,5 +177,20 @@ class ClienteSheetsTest {
     @Test void lasLetrasDeLasColumnas() {
         assertEquals(List.of("A", "Z", "AA", "AF"), List.of(ClienteSheets.letra(0), ClienteSheets.letra(25),
                 ClienteSheets.letra(26), ClienteSheets.letra(31)));
+    }
+
+    @Test void notasDevuelveLaNotaDeCadaFilaConSuNumeroReal() throws Exception {
+        doReturn(respuesta("{\"sheets\":[{\"data\":[{\"rowData\":[{\"values\":[{\"note\":\"uno\"}]},{\"values\":[{}]},"
+                + "{\"values\":[{\"note\":\"tres\"}]}]}]}]}")).when(http).sendAsync(any(HttpRequest.class), any());
+
+        Map<Integer, String> n = sheets.notas("hoja-1", "Registro actividad", "G", 10, 12);
+
+        assertEquals(Map.of(10, "uno", 12, "tres"), n);
+        ArgumentCaptor<HttpRequest> c = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(http).sendAsync(c.capture(), any());
+        String url = c.getValue().uri().toString();
+        assertTrue(url.contains("fields=sheets.data.rowData.values.note"), url);
+        assertTrue(url.contains("ranges=%27Registro%20actividad%27%21G10%3AG12"), url);
+        assertEquals("Bearer tok-1", c.getValue().headers().firstValue("Authorization").orElseThrow());
     }
 }

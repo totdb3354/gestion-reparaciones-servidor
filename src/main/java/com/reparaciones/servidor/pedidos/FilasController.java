@@ -9,6 +9,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
@@ -41,6 +42,7 @@ public class FilasController {
     static final String MSG_IMEI = "Un IMEI son 15 cifras";
     static final String MSG_CAMBIADO = "Otra persona ha cambiado el IMEI de esta fila mientras tanto. Recarga y vuelve a intentarlo.";
     static final String MSG_SIMULADOR = "Esta línea es del Simulador: el IMEI se teclea allí";
+    static final String MSG_SIMULADOR_NO_SEGUIDA = "Esta línea del Simulador no la sigue el ERP: cámbiala en la hoja";
     static final String MSG_HISTORICO = "La fila es del histórico y no se edita";
     static final String MSG_MARCA_CAMBIADA = "Otra persona ha cambiado la marca de esta fila mientras tanto. Recarga y vuelve a intentarlo.";
     static final String MSG_MARCA = "La marca debe ser ESPERA_STOCK, EN_REVISION, PENDIENTE_COLOR o CANCELADO (o nula para quitarla)";
@@ -57,17 +59,35 @@ public class FilasController {
     private final FilasDAO dao;
     private final RegistroIdempotencia idempotencia;
     private final Clock clock;
+    /** Ventas · Simulador fase 2: con {@link ParticipanteSimulador#fase2()} las filas del Simulador se trabajan desde aqui. */
+    private final ParticipanteSimulador participante;
 
     @Autowired
-    public FilasController(VistaFilas vista, FilasDAO dao, RegistroIdempotencia idempotencia) {
-        this(vista, dao, idempotencia, Clock.system(ImportadorNsys.MADRID));
+    public FilasController(VistaFilas vista, FilasDAO dao, RegistroIdempotencia idempotencia,
+                           ObjectProvider<ParticipanteSimulador> participante) {
+        this(vista, dao, idempotencia, Clock.system(ImportadorNsys.MADRID),
+                participante.getIfAvailable(() -> ParticipanteSimulador.NINGUNO));
     }
 
     FilasController(VistaFilas vista, FilasDAO dao, RegistroIdempotencia idempotencia, Clock clock) {
+        this(vista, dao, idempotencia, clock, ParticipanteSimulador.NINGUNO);
+    }
+
+    FilasController(VistaFilas vista, FilasDAO dao, RegistroIdempotencia idempotencia, Clock clock, ParticipanteSimulador participante) {
         this.vistaFilas = vista;
         this.dao = dao;
         this.idempotencia = idempotencia;
         this.clock = clock;
+        this.participante = participante;
+    }
+
+    /** Una fila del Simulador solo se edita aqui con la fase 2 encendida y si el ERP la sigue ({@link ParticipanteSimulador#seguidas}):
+     *  si no, 409 ({@link #MSG_SIMULADOR} como en la 1.5.5 con la fase 2 apagada; {@link #MSG_SIMULADOR_NO_SEGUIDA} con ella encendida). */
+    private void exigirEditableSiSimulador(FilaPedido fila) {
+        if (!SincroSimulador.ORIGEN.equals(fila.origen())) return;
+        if (!participante.fase2()) throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_SIMULADOR);
+        if (!participante.seguidas(List.of(fila.id())).contains(fila.id()))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_SIMULADOR_NO_SEGUIDA);
     }
 
     /** {@code vista}: {@code pedidos} (por defecto) o {@code simulador}, que trae solo las lineas del Simulador (de solo lectura).
@@ -119,8 +139,7 @@ public class FilasController {
         if (anterior != null && !anterior.isEmpty() && !anterior.matches("[0-9]{15}"))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, MSG_IMEI);
         FilaPedido fila = dao.porId(id).orElseThrow(() -> noExiste(id));
-        if (SincroSimulador.ORIGEN.equals(fila.origen()))
-            throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_SIMULADOR);
+        exigirEditableSiSimulador(fila);
         if (VistaFilas.HISTORICO.equals(fila.origen()))
             throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_HISTORICO);
         return idempotencia.ejecutar(principal.getIdUsu(), "pedido-imei", claveIdempotencia, new Cambio(id, imei, anterior), () -> {
@@ -135,6 +154,16 @@ public class FilasController {
                 if (r == FilasDAO.Resultado.NO_EXISTE) throw noExiste(id);
                 if (r == FilasDAO.Resultado.CAMBIADA) throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_CAMBIADO);
                 throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_HISTORICO);
+            }
+            // Fase 2: ventas apunta lo que hay que escribir en la L del Simulador (el IMEI ya esta guardado).
+            if (SincroSimulador.ORIGEN.equals(fila.origen())) {
+                try {
+                    participante.imeiPuesto(id, imei, principal.getIdUsu(), LocalDateTime.now(clock));
+                } catch (RuntimeException e) {
+                    // El IMEI ya esta guardado pero no se apunto para la hoja: la proxima lectura podria quitarlo.
+                    log.error("Pedidos: IMEI guardado en la fila {} del Simulador pero no apuntado para la hoja", id, e);
+                    throw e;
+                }
             }
             if (imei != null) soltarReservasPorPuesto(id, imei, principal.getIdUsu());
             return vistaFilas.fila(id).orElseThrow(() -> noExiste(id));
@@ -206,8 +235,7 @@ public class FilasController {
         if (nota != null && nota.length() > MAX_NOTA) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, MSG_NOTA);
         String notaFinal = marca == null || nota == null || nota.isEmpty() ? null : nota;
         FilaPedido fila = dao.porId(id).orElseThrow(() -> noExiste(id));
-        if (SincroSimulador.ORIGEN.equals(fila.origen()))
-            throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_SIMULADOR);
+        exigirEditableSiSimulador(fila);
         if (VistaFilas.HISTORICO.equals(fila.origen()))
             throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_HISTORICO);
         return idempotencia.ejecutar(principal.getIdUsu(), "pedido-marca", claveIdempotencia, new CambioMarca(id, marca, notaFinal, anterior), () -> {
@@ -245,8 +273,7 @@ public class FilasController {
         if (anterior != null && !anterior.isEmpty() && !anterior.matches("[0-9]{15}"))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, MSG_IMEI);
         FilaPedido fila = dao.porId(id).orElseThrow(() -> noExiste(id));
-        if (SincroSimulador.ORIGEN.equals(fila.origen()))
-            throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_SIMULADOR);
+        exigirEditableSiSimulador(fila);
         if (VistaFilas.HISTORICO.equals(fila.origen()))
             throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_HISTORICO);
         return idempotencia.ejecutar(principal.getIdUsu(), "pedido-validacion", claveIdempotencia, new CambioValidacion(id, validar, anterior), () -> {

@@ -1,0 +1,443 @@
+package com.reparaciones.servidor.ventas;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.reparaciones.servidor.pedidos.ClienteSheets;
+import com.reparaciones.servidor.pedidos.LecturaSimulador;
+import com.reparaciones.servidor.pedidos.SincroSimulador;
+import com.reparaciones.servidor.pedidos.TablaHoja;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+class SincroVentasTest {
+
+    private static final LocalDateTime AHORA = LocalDateTime.of(2026, 12, 14, 10, 0);
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String MARKETPLACE = "Marketplace B2B SL";
+    private static final String CLIENTE = "Cliente Uno SL";
+    private static final String REVENTA = "Reventa Dos SL";
+
+    // A Order id, B Linea facturación, C Forma de pago, D Fecha, E Fecha factura, F Cliente, G SKU, H Cantidad, I Precio, J IVA,
+    // K (sin uso), L IMEI, M Rectifica…, N IMPORTE ADEUDADO, O-R (sin uso), S (indice 18, sin cabecera)
+    private static final Map<String, Integer> COLUMNAS = Map.ofEntries(Map.entry("Order id", 0), Map.entry("Linea facturación", 1),
+            Map.entry("Forma de pago", 2), Map.entry("Fecha", 3), Map.entry("Fecha factura", 4), Map.entry("Cliente", 5),
+            Map.entry("SKU", 6), Map.entry("Cantidad", 7), Map.entry("Precio", 8), Map.entry("IVA", 9), Map.entry("IMEI", 11),
+            Map.entry(LecturaSimulador.COLUMNA_M, 12), Map.entry("IMPORTE ADEUDADO", 13));
+
+    private final VentasDAO dao = mock(VentasDAO.class);
+    private final ClienteSheets sheets = mock(ClienteSheets.class);
+
+    private SincroVentas sincro(boolean escribir) {
+        return new SincroVentas(new AjustesVentas(escribir, REVENTA, MARKETPLACE, "hoja-de-prueba", "Registro actividad"), dao, sheets);
+    }
+
+    /** Una fila de 19 celdas. */
+    private static TablaHoja.Fila fila(int n, String pedido, String cliente, String sku, Object cantidad, Object precio, String imei,
+                                      String m, Object importe, String s) {
+        Object[] v = new Object[19];
+        v[0] = pedido;
+        v[1] = "X";
+        v[2] = "Transferencia";
+        v[3] = "14/12/2026";
+        v[4] = "";
+        v[5] = cliente;
+        v[6] = sku;
+        v[7] = cantidad;
+        v[8] = precio;
+        v[9] = 21;
+        v[11] = imei;
+        v[12] = m;
+        v[13] = importe;
+        v[18] = s;
+        List<JsonNode> celdas = new ArrayList<>();
+        for (Object o : v) celdas.add(JSON.valueToTree(o == null ? "" : o));
+        return new TablaHoja.Fila(n, celdas);
+    }
+
+    /** Hoja entera: empieza en la fila 2 (con una fila vacia de relleno si hace falta), asi ningun pedido esta partido. */
+    private static TablaHoja tabla(TablaHoja.Fila... filas) {
+        List<TablaHoja.Fila> l = new ArrayList<>();
+        if (filas[0].numero() > 2) l.add(fila(2, "", "", "", "", "", "", "", "", ""));
+        l.addAll(List.of(filas));
+        return new TablaHoja(COLUMNAS, l);
+    }
+
+    /** Ventana de lectura tal cual: la primera fila es la de la primera fila dada. */
+    private static TablaHoja ventana(TablaHoja.Fila... filas) {
+        return new TablaHoja(COLUMNAS, List.of(filas));
+    }
+
+    /** La linea como la arma LecturaSimulador. */
+    private static SincroSimulador.Linea linea(TablaHoja t, TablaHoja.Fila f) {
+        String imei = TablaHoja.texto(t.celda(f, "IMEI"));
+        return new SincroSimulador.Linea(f.numero(), TablaHoja.texto(t.celda(f, "Order id")), LocalDate.of(2026, 12, 14),
+                TablaHoja.texto(t.celda(f, "Cliente")), TablaHoja.texto(t.celda(f, "SKU")), imei == null ? "" : imei,
+                TablaHoja.texto(t.celda(f, LecturaSimulador.COLUMNA_M)));
+    }
+
+    private static List<SincroSimulador.Linea> lineas(TablaHoja t) {
+        return t.filas().stream().filter(f -> TablaHoja.texto(t.celda(f, "Order id")) != null).map(f -> linea(t, f)).toList();
+    }
+
+    private static EstadoLinea estado(int idFila, String orderId, String sku, int ordenSku, String lHoja, boolean okHoja,
+                                      String lErp, Boolean okErp, boolean pendiente) {
+        return new EstadoLinea(idFila, 4, orderId, sku, ordenSku, lHoja, okHoja, lErp, okErp, null, pendiente ? AHORA : null, 0,
+                null, null, null);
+    }
+
+    @Test void apagadoNoTocaNada() {
+        SincroVentas s = sincro(false);
+        TablaHoja t = tabla(fila(10, "6605", MARKETPLACE, "i14esim128RojoA100", 1, 280, "", "", "mp-ejemplo-0001", ""));
+        List<SincroSimulador.Linea> ls = lineas(t);
+        assertFalse(s.fase2());
+        assertSame(ls, s.antesDePlanificar(ls, t, AHORA));
+        s.despuesDeAplicar(ls, Map.of(10, 7), t, AHORA);
+        s.imeiPuesto(7, "359000000000001", 3, AHORA);
+        assertTrue(s.seguidas(List.of(7)).isEmpty());
+        verifyNoInteractions(dao);
+    }
+
+    @Test void conFase2LasSeguidasLasDiceElDao() {
+        SincroVentas s = sincro(true);
+        when(dao.seguidas(List.of(7, 8))).thenReturn(Set.of(7));
+        assertEquals(Set.of(7), s.seguidas(List.of(7, 8)));
+    }
+
+    @Test void fase2YExcluidosVienenDeLosAjustes() {
+        SincroVentas s = sincro(true);
+        assertTrue(s.fase2());
+        assertEquals(List.of(REVENTA), s.excluidos());
+    }
+
+    @Test void despuesDeAplicarGuardaCabeceraConOrigenMarketplaceYElIdDeLaN() {
+        SincroVentas s = sincro(true);
+        TablaHoja t = tabla(
+                fila(10, "6605", MARKETPLACE, "i14esim128RojoA100", 1, 280, "", "", "mp-ejemplo-0001", ""),
+                fila(11, "6605", MARKETPLACE, "GLS24", 1, 5, "", "", "", ""));
+        when(dao.estadosDePedidos(any())).thenReturn(List.of());
+        when(dao.guardarCabecera(any(), any())).thenReturn(4);
+
+        s.despuesDeAplicar(lineas(t), Map.of(10, 7), t, AHORA);
+
+        verify(dao).guardarCabecera(new VentasDAO.Cabecera("6605", MARKETPLACE, LocalDate.of(2026, 12, 14), "X", "Transferencia",
+                "MARKETPLACE", "mp-ejemplo-0001", null), AHORA);
+        verify(dao).guardarComplementos(4, List.of(new VentasDAO.Complemento(11, "GLS24", 1, new BigDecimal("5"))));
+        verify(dao).guardarLinea(4, new VentasDAO.LineaLeida(7, "i14esim128RojoA100", 1, new BigDecimal("280"), null), "", false);
+        verify(dao, never()).adoptar(anyInt(), any(), anyBoolean());
+        verify(dao, never()).conflicto(anyInt(), any(), any(), any());
+    }
+
+    @Test void unPedidoConLaSQueEmpiezaPorWebEsDeOrigenWeb() {
+        SincroVentas s = sincro(true);
+        TablaHoja t = tabla(
+                fila(10, "6610", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""),
+                fila(11, "6610", CLIENTE, "i15esim512VerdeA", 1, 400, "", "", "", "WEB 123 | SIN EXTRAS"));
+        when(dao.estadosDePedidos(any())).thenReturn(List.of());
+        when(dao.guardarCabecera(any(), any())).thenReturn(5);
+
+        s.despuesDeAplicar(lineas(t), Map.of(10, 7, 11, 8), t, AHORA);
+
+        verify(dao).guardarCabecera(argThat(c -> c.orderId().equals("6610") && c.origen().equals("WEB")), eq(AHORA));
+        verify(dao).guardarComplementos(5, List.of());
+    }
+
+    @Test void unPedidoDeOtroClienteSinSEsDeOrigenHoja() {
+        SincroVentas s = sincro(true);
+        TablaHoja t = tabla(fila(10, "6611", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""));
+        when(dao.estadosDePedidos(any())).thenReturn(List.of());
+        when(dao.guardarCabecera(any(), any())).thenReturn(5);
+
+        s.despuesDeAplicar(lineas(t), Map.of(10, 7), t, AHORA);
+
+        verify(dao).guardarCabecera(new VentasDAO.Cabecera("6611", CLIENTE, LocalDate.of(2026, 12, 14), "X", "Transferencia",
+                "HOJA", null, null), AHORA);
+    }
+
+    @Test void unaNQueEsUnImporteNoEsElIdDelMarketplace() {
+        SincroVentas s = sincro(true);
+        TablaHoja t = tabla(fila(10, "6605", MARKETPLACE, "i14esim128RojoA100", 1, 280, "", "", 120.5, ""));
+        when(dao.estadosDePedidos(any())).thenReturn(List.of());
+        when(dao.guardarCabecera(any(), any())).thenReturn(4);
+
+        s.despuesDeAplicar(lineas(t), Map.of(10, 7), t, AHORA);
+
+        verify(dao).guardarCabecera(argThat(c -> c.idMarketplace() == null && c.origen().equals("MARKETPLACE")), eq(AHORA));
+    }
+
+    @Test void antesDePlanificarPoneLoDelErpEnLasPendientesYApuntaLosConflictos() {
+        SincroVentas s = sincro(true);
+        TablaHoja t = tabla(
+                fila(20, "6606", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""),
+                fila(21, "6606", CLIENTE, "i15esim512VerdeA", 1, 400, "359000000000009", "", "", ""));
+        when(dao.estadosDePedidos(argThat(c -> c != null && c.size() == 1 && c.contains("6606")))).thenReturn(List.of(
+                estado(7, "6606", "i14esim128RojoA100", 1, "", false, "359000000000001", null, true),
+                estado(8, "6606", "i15esim512VerdeA", 1, "359000000000002", false, "359000000000002", null, false)));
+
+        List<SincroSimulador.Linea> r = s.antesDePlanificar(lineas(t), t, AHORA);
+
+        assertEquals(2, r.size());
+        assertEquals("359000000000001", r.get(0).imeiOTexto());
+        assertEquals(20, r.get(0).fila());
+        assertEquals("6606", r.get(0).orderId());
+        assertEquals(CLIENTE, r.get(0).cliente());
+        assertEquals("i14esim128RojoA100", r.get(0).sku());
+        assertEquals("359000000000002", r.get(1).imeiOTexto()); // el plan sigue viendo lo del ERP
+        verify(dao).conflicto(8, "L", "359000000000009", AHORA);
+        verify(dao, never()).conflicto(eq(7), any(), any(), any());
+        verify(dao, times(1)).estadosDePedidos(any());
+    }
+
+    @Test void antesDePlanificarCuentaElOrdenPorSkuDentroDelPedidoContandoLasAnuladas() {
+        SincroVentas s = sincro(true);
+        TablaHoja t = tabla(
+                fila(20, "6607", CLIENTE, "i14esim128RojoA100", 1, 280, "", "cancelado", "", ""),
+                fila(21, "6607", CLIENTE, "I14ESIM128ROJOA100", 1, 280, "", "", "", ""));
+        when(dao.estadosDePedidos(any())).thenReturn(List.of(
+                estado(9, "6607", "i14esim128RojoA100", 2, "", false, "359000000000003", null, true)));
+
+        List<SincroSimulador.Linea> r = s.antesDePlanificar(lineas(t), t, AHORA);
+
+        assertEquals("", r.get(0).imeiOTexto());
+        assertEquals("cancelado", r.get(0).m());
+        assertEquals("359000000000003", r.get(1).imeiOTexto());
+    }
+
+    @Test void antesDePlanificarSinEstadoDejaLaLineaComoLlego() {
+        SincroVentas s = sincro(true);
+        TablaHoja t = tabla(fila(20, "6608", CLIENTE, "i14esim128RojoA100", 1, 280, "359000000000004", "OK", "", ""));
+        when(dao.estadosDePedidos(any())).thenReturn(List.of());
+        List<SincroSimulador.Linea> ls = lineas(t);
+
+        List<SincroSimulador.Linea> r = s.antesDePlanificar(ls, t, AHORA);
+
+        assertEquals(ls, r);
+        verify(dao, never()).conflicto(anyInt(), any(), any(), any());
+    }
+
+    @Test void unaLineaDeUnClienteExcluidoNoSeTocaNiSeGuarda() {
+        SincroVentas s = sincro(true);
+        TablaHoja t = tabla(fila(30, "6609", REVENTA, "i14esim128RojoA100", 1, 280, "359000000000005", "", "", ""));
+        when(dao.estadosDePedidos(any())).thenReturn(List.of(
+                estado(12, "6609", "i14esim128RojoA100", 1, "", false, "359000000000001", null, true)));
+        List<SincroSimulador.Linea> ls = lineas(t);
+
+        List<SincroSimulador.Linea> r = s.antesDePlanificar(ls, t, AHORA);
+        s.despuesDeAplicar(r, Map.of(30, 12), t, AHORA);
+
+        assertEquals(ls, r);
+        verify(dao, never()).conflicto(anyInt(), any(), any(), any());
+        verify(dao, never()).guardarCabecera(any(), any());
+        verify(dao, never()).guardarComplementos(anyInt(), any());
+        verify(dao, never()).guardarLinea(anyInt(), any(), any(), anyBoolean());
+    }
+
+    @Test void despuesDeAplicarAdoptaLoQueTrajoLaHojaNoLoQueVioElPlan() {
+        SincroVentas s = sincro(true);
+        TablaHoja t = tabla(fila(40, "6612", CLIENTE, "i14esim128RojoA100", 1, 280, "359000000000006", "OK", "", ""));
+        when(dao.estadosDePedidos(any())).thenReturn(List.of(
+                estado(15, "6612", "i14esim128RojoA100", 1, "", false, null, null, false)));
+        when(dao.guardarCabecera(any(), any())).thenReturn(6);
+        // el plan vio otra cosa (p. ej. tras antesDePlanificar): lo que vale es la tabla
+        List<SincroSimulador.Linea> vistas = List.of(new SincroSimulador.Linea(40, "6612", LocalDate.of(2026, 12, 14), CLIENTE,
+                "i14esim128RojoA100", "359000000000999", null));
+
+        s.despuesDeAplicar(vistas, Map.of(40, 15), t, AHORA);
+
+        verify(dao).guardarLinea(6, new VentasDAO.LineaLeida(15, "i14esim128RojoA100", 1, new BigDecimal("280"), null),
+                "359000000000006", true);
+        verify(dao).adoptar(15, "359000000000006", true);
+    }
+
+    @Test void despuesDeAplicarNoAdoptaUnaLineaPendiente() {
+        SincroVentas s = sincro(true);
+        TablaHoja t = tabla(fila(40, "6612", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""));
+        when(dao.estadosDePedidos(any())).thenReturn(List.of(
+                estado(15, "6612", "i14esim128RojoA100", 1, "", false, "359000000000001", null, true)));
+        when(dao.guardarCabecera(any(), any())).thenReturn(6);
+
+        s.despuesDeAplicar(lineas(t), Map.of(40, 15), t, AHORA);
+
+        verify(dao).guardarLinea(eq(6), any(), eq(""), eq(false));
+        verify(dao, never()).adoptar(anyInt(), any(), anyBoolean());
+        verify(dao, never()).conflicto(anyInt(), any(), any(), any());
+    }
+
+    @Test void unPedidoSinLineasEnElErpNoSeGuarda() {
+        SincroVentas s = sincro(true);
+        TablaHoja t = tabla(fila(40, "6613", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""));
+        when(dao.estadosDePedidos(any())).thenReturn(List.of());
+        when(dao.guardarCabecera(any(), any())).thenReturn(6);
+
+        s.despuesDeAplicar(lineas(t), new HashMap<>(), t, AHORA);
+
+        verify(dao, never()).guardarCabecera(any(), any());
+        verify(dao, never()).guardarComplementos(anyInt(), any());
+        verify(dao, never()).guardarLinea(anyInt(), any(), any(), anyBoolean());
+    }
+
+    private TablaHoja ventanaPartida() {
+        return ventana(
+                fila(1000, "6606", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""),
+                fila(1001, "6606", CLIENTE, "i14esim128RojoA100", 1, 290, "", "", "", ""),
+                fila(1002, "6607", CLIENTE, "i15esim512VerdeA", 1, 400, "", "", "", ""));
+    }
+
+    @Test void elPedidoPartidoPorLaVentanaNoSeTocaAntesDePlanificar() {
+        SincroVentas s = sincro(true);
+        TablaHoja t = ventanaPartida();
+        when(dao.estadosDePedidos(any())).thenReturn(List.of(
+                estado(7, "6606", "i14esim128RojoA100", 1, "", false, "359000000000001", null, false),
+                estado(9, "6607", "i15esim512VerdeA", 1, "", false, "359000000000007", null, true)));
+        List<SincroSimulador.Linea> ls = lineas(t);
+
+        List<SincroSimulador.Linea> r = s.antesDePlanificar(ls, t, AHORA);
+
+        assertEquals(ls.get(0), r.get(0));
+        assertEquals(ls.get(1), r.get(1));
+        assertEquals("359000000000007", r.get(2).imeiOTexto());
+        verify(dao, never()).conflicto(anyInt(), any(), any(), any());
+    }
+
+    @Test void elPedidoPartidoPorLaVentanaNoSeTocaDespuesDeAplicar() {
+        SincroVentas s = sincro(true);
+        TablaHoja t = ventanaPartida();
+        when(dao.estadosDePedidos(any())).thenReturn(List.of());
+        when(dao.guardarCabecera(any(), any())).thenReturn(6);
+
+        s.despuesDeAplicar(lineas(t), Map.of(1000, 7, 1001, 8, 1002, 9), t, AHORA);
+
+        verify(dao, times(1)).guardarCabecera(argThat(c -> c.orderId().equals("6607")), eq(AHORA));
+        verify(dao, never()).guardarCabecera(argThat(c -> c.orderId().equals("6606")), any());
+        verify(dao, times(1)).guardarLinea(anyInt(), any(), any(), anyBoolean());
+        verify(dao, never()).adoptar(anyInt(), any(), anyBoolean());
+    }
+
+    @Test void conLaHojaEnteraNoHayPedidoPartido() {
+        SincroVentas s = sincro(true);
+        TablaHoja t = ventana(fila(2, "6606", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""));
+        when(dao.estadosDePedidos(any())).thenReturn(List.of());
+        when(dao.guardarCabecera(any(), any())).thenReturn(6);
+
+        s.despuesDeAplicar(lineas(t), Map.of(2, 7), t, AHORA);
+
+        verify(dao).guardarCabecera(argThat(c -> c.orderId().equals("6606")), eq(AHORA));
+    }
+
+    @Test void unaHuellaRepetidaSeIgnora() {
+        SincroVentas s = sincro(true);
+        TablaHoja t = tabla(fila(20, "6606", CLIENTE, "i14esim128RojoA100", 1, 280, "359000000000009", "", "", ""));
+        when(dao.estadosDePedidos(any())).thenReturn(List.of(
+                estado(7, "6606", "i14esim128RojoA100", 1, "", false, "359000000000001", null, true),
+                estado(8, "6606", "i14esim128RojoA100", 1, "", false, "359000000000002", null, true)));
+        List<SincroSimulador.Linea> ls = lineas(t);
+
+        List<SincroSimulador.Linea> r = s.antesDePlanificar(ls, t, AHORA);
+
+        assertEquals(ls, r);
+        verify(dao, never()).conflicto(anyInt(), any(), any(), any());
+    }
+
+    @Test void despuesDeAplicarGuardaElOrdenPorSkuContandoLasAnuladas() {
+        SincroVentas s = sincro(true);
+        TablaHoja t = tabla(
+                fila(50, "6614", CLIENTE, "i14esim128RojoA100", 1, 280, "", "cancelado", "", ""),
+                fila(51, "6614", CLIENTE, "i14esim128RojoA100", 1, 290, "", "", "", ""));
+        when(dao.estadosDePedidos(any())).thenReturn(List.of());
+        when(dao.guardarCabecera(any(), any())).thenReturn(6);
+
+        s.despuesDeAplicar(lineas(t), Map.of(51, 21), t, AHORA);
+
+        verify(dao).guardarLinea(6, new VentasDAO.LineaLeida(21, "i14esim128RojoA100", 2, new BigDecimal("290"), null), "", false);
+    }
+
+    private static final String NOTA = "El marketplace pide 227 €, tarifa 228 €: −11 € de tarifa";
+
+    @Test void laNotaDeTarifaDeLaGVaComoAvisoDePrecio() throws Exception {
+        SincroVentas s = sincro(true);
+        TablaHoja t = tabla(
+                fila(10, "6605", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""),
+                fila(11, "6605", CLIENTE, "i15esim512VerdeA", 1, 400, "", "", "", ""));
+        when(dao.estadosDePedidos(any())).thenReturn(List.of());
+        when(dao.guardarCabecera(any(), any())).thenReturn(4);
+        when(sheets.notas("hoja-de-prueba", "Registro actividad", "G", 2, 11)).thenReturn(Map.of(10, NOTA, 11, "otra cosa"));
+
+        s.despuesDeAplicar(lineas(t), Map.of(10, 7, 11, 8), t, AHORA);
+
+        verify(dao).guardarLinea(4, new VentasDAO.LineaLeida(7, "i14esim128RojoA100", 1, new BigDecimal("280"), NOTA), "", false);
+        verify(dao).guardarLinea(4, new VentasDAO.LineaLeida(8, "i15esim512VerdeA", 1, new BigDecimal("400"), null), "", false);
+    }
+
+    @Test void unFalloAlLeerLasNotasNoParaLaLectura() throws Exception {
+        SincroVentas s = sincro(true);
+        TablaHoja t = tabla(fila(10, "6605", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""));
+        when(dao.estadosDePedidos(any())).thenReturn(List.of());
+        when(dao.guardarCabecera(any(), any())).thenReturn(4);
+        when(sheets.notas(any(), any(), any(), anyInt(), anyInt())).thenThrow(new java.io.IOException("x"));
+
+        s.despuesDeAplicar(lineas(t), Map.of(10, 7), t, AHORA);
+
+        verify(dao).guardarLinea(4, new VentasDAO.LineaLeida(7, "i14esim128RojoA100", 1, new BigDecimal("280"), null), "", false);
+    }
+
+    @Test void sinFase2OSinPedidosQueTratarNoSeLeenLasNotas() throws Exception {
+        TablaHoja t = tabla(fila(10, "6605", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""));
+        sincro(false).despuesDeAplicar(lineas(t), Map.of(10, 7), t, AHORA);
+        when(dao.estadosDePedidos(any())).thenReturn(List.of());
+        sincro(true).despuesDeAplicar(lineas(t), new HashMap<>(), t, AHORA);
+        verifyNoInteractions(sheets);
+    }
+
+    @Test void imeiPuestoConFase2LoQuiereEnLaL() {
+        SincroVentas s = sincro(true);
+        s.imeiPuesto(7, "359000000000001", 3, AHORA);
+        verify(dao).quererL(7, "359000000000001", AHORA);
+    }
+
+    /** I2: quitar el IMEI quita tambien el OK (la L vacia y la M sin OK van juntas a la hoja). */
+    @Test void imeiQuitadoConFase2QuiereLaLVaciaYSinOk() {
+        SincroVentas s = sincro(true);
+        s.imeiPuesto(7, null, 3, AHORA);
+        verify(dao).quitarImei(7, AHORA);
+        verify(dao, never()).quererL(anyInt(), any(), any());
+    }
+
+    /** I1: la lectura con la fase 2 va con el cerrojo del volcador; sin fase 2, sin cerrojo. */
+    @Test void laLecturaVaConElCerrojoDelVolcador() {
+        CerrojoSimulador cerrojo = new CerrojoSimulador();
+        SincroVentas s = new SincroVentas(new AjustesVentas(true, REVENTA, MARKETPLACE, "hoja-de-prueba", "Registro actividad"), dao,
+                sheets, cerrojo);
+        assertTrue(s.enExclusiva(cerrojo::ocupado));
+        assertFalse(cerrojo.ocupado());
+        SincroVentas apagada = new SincroVentas(new AjustesVentas(false, REVENTA, MARKETPLACE, "hoja-de-prueba", "Registro actividad"), dao,
+                sheets, cerrojo);
+        assertFalse(apagada.enExclusiva(cerrojo::ocupado));
+    }
+
+    /** I4: un pedido que no se puede guardar no frena a los de detras; al final se avisa. */
+    @Test void unPedidoQueNoSeGuardaNoFrenaALosDemas() {
+        SincroVentas s = sincro(true);
+        TablaHoja t = tabla(
+                fila(10, "6605", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""),
+                fila(11, "6606", CLIENTE, "i15esim512VerdeA", 1, 400, "", "", "", ""));
+        when(dao.estadosDePedidos(any())).thenReturn(List.of());
+        when(dao.guardarCabecera(argThat(c -> c != null && "6605".equals(c.orderId())), any())).thenThrow(new IllegalStateException("x"));
+        when(dao.guardarCabecera(argThat(c -> c != null && "6606".equals(c.orderId())), any())).thenReturn(5);
+
+        assertThrows(IllegalStateException.class, () -> s.despuesDeAplicar(lineas(t), Map.of(10, 7, 11, 8), t, AHORA));
+
+        verify(dao).guardarLinea(eq(5), argThat(l -> l.idFila() == 8), eq(""), eq(false));
+        verify(dao, never()).guardarLinea(eq(4), any(), any(), anyBoolean());
+    }
+}

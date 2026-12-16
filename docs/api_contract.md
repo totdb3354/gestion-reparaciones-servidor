@@ -10,6 +10,12 @@ de `model/` conservan su nombre.
 
 ## Convenciones que el OpenAPI no expresa
 
+- Ventas · Simulador, fase 2 (`/api/ventas/simulador`, LOGISTICA): `GET /pedidos?cerrados=` (funciona con el interruptor apagado),
+  `PUT /lineas/{idFila}/nota`, `PUT /lineas/{idFila}/ok`, `PUT /pedidos/{orderId}/espera`, `PUT /pedidos/{orderId}/nota` y
+  `POST /lineas/{idFila}/conflicto` (`{quedarse: HOJA|ERP}`; con `ERP` también devuelve a la cola una línea en error final,
+  `errorVolcado`). Las escrituras llevan `Idempotency-Key` y devuelven el pedido releído; con `ventas.simulador.escribir` apagado,
+  `409`. El IMEI se pone con `PUT /api/pedidos/filas/{id}/imei`; quitarlo quita también el OK de la línea.
+
 - Bloqueo optimista: los endpoints de edición que reciben `updatedAt` (p. ej. `PUT /api/clientes/{id}`,
   `PATCH /api/clientes/{id}/activo`, y sus equivalentes en reparaciones, componentes, usuarios,
   proveedores...) responden `409 Conflict` con `{"message": ...}` si el registro fue modificado por

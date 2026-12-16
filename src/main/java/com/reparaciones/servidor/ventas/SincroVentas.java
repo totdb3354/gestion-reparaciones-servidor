@@ -1,0 +1,322 @@
+package com.reparaciones.servidor.ventas;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.reparaciones.servidor.pedidos.ClienteSheets;
+import com.reparaciones.servidor.pedidos.LecturaSimulador;
+import com.reparaciones.servidor.pedidos.ParticipanteSimulador;
+import com.reparaciones.servidor.pedidos.SincroSimulador;
+import com.reparaciones.servidor.pedidos.TablaHoja;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/** Ventas en la lectura del Simulador (fase 2): antes de planificar, el plan ve en la L y la M lo que quiere el ERP y se apuntan
+ *  los cambios hechos en la hoja a valores del ERP («Cambiada en el Simulador»); despues de aplicar, pone al dia Venta_pedido,
+ *  Venta_linea y Venta_complemento con lo que trajo la hoja. Con {@link #fase2()} false no hace nada. */
+@Component
+public class SincroVentas implements ParticipanteSimulador {
+
+    private static final Logger log = LoggerFactory.getLogger(SincroVentas.class);
+
+    static final String ORIGEN_WEB = "WEB";
+    static final String ORIGEN_MARKETPLACE = "MARKETPLACE";
+    static final String ORIGEN_HOJA = "HOJA";
+    /** Columna S (solicitud web): sin cabecera, se lee por posicion. */
+    static final int COLUMNA_S = 18;
+    private static final Set<String> COMPLEMENTOS = Set.of("GLS24", "GLS72", "12M10", "BOXIPHONESMALL");
+
+    private final AjustesVentas ajustes;
+    private final VentasDAO dao;
+
+    private final ClienteSheets sheets;
+    private final CerrojoSimulador cerrojo;
+
+    /** Con su propio cerrojo (pruebas). */
+    public SincroVentas(AjustesVentas ajustes, VentasDAO dao, ClienteSheets sheets) {
+        this(ajustes, dao, sheets, new CerrojoSimulador());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public SincroVentas(AjustesVentas ajustes, VentasDAO dao, ClienteSheets sheets, CerrojoSimulador cerrojo) {
+        this.ajustes = ajustes;
+        this.dao = dao;
+        this.sheets = sheets;
+        this.cerrojo = cerrojo;
+    }
+
+    @Override public boolean fase2() { return ajustes.escribir(); }
+
+    /** Con la fase 2, la lectura entera con el cerrojo del {@link Volcador}: nunca a medias de una pasada suya. */
+    @Override public <T> T enExclusiva(java.util.function.Supplier<T> lectura) {
+        return fase2() ? cerrojo.con(lectura) : lectura.get();
+    }
+
+    @Override public List<String> excluidos() { return ajustes.excluidos(); }
+
+    /** Las filas con linea en un pedido sin facturar; sin fase 2, ninguna. */
+    @Override public Set<Integer> seguidas(Collection<Integer> idsFila) { return fase2() ? dao.seguidas(idsFila) : Set.of(); }
+
+    private SincroSimulador.FiltroClientes filtro() {
+        return SincroSimulador.FiltroClientes.todosMenos(ajustes.excluidos());
+    }
+
+    static boolean esComplemento(String sku) {
+        if (sku == null) return false;
+        String s = sku.strip().toUpperCase(Locale.ROOT);
+        return COMPLEMENTOS.contains(s) || s.startsWith("GLS");
+    }
+
+    private static String clave(String orderId, String sku, int ordenSku) {
+        return orderId.strip() + "#" + sku.strip().toUpperCase(Locale.ROOT) + "#" + ordenSku;
+    }
+
+    private static boolean conPedido(String orderId) {
+        return orderId != null && !orderId.isBlank();
+    }
+
+    /** Fila de la hoja → huella {@code orderId#SKU#ordenSku}, contando en orden de fila todas las lineas del mismo pedido y SKU
+     *  (tambien las anuladas en M). */
+    private static Map<Integer, String> huellas(List<SincroSimulador.Linea> lineas) {
+        List<SincroSimulador.Linea> enOrden = new ArrayList<>(lineas);
+        enOrden.sort(Comparator.comparingInt(SincroSimulador.Linea::fila));
+        Map<String, Integer> cuenta = new HashMap<>();
+        Map<Integer, String> r = new HashMap<>();
+        for (SincroSimulador.Linea l : enOrden) {
+            if (!conPedido(l.orderId()) || l.sku() == null || l.sku().isBlank()) continue;
+            int orden = cuenta.merge(l.orderId().strip() + "#" + l.sku().strip().toUpperCase(Locale.ROOT), 1, Integer::sum);
+            r.put(l.fila(), clave(l.orderId(), l.sku(), orden));
+        }
+        return r;
+    }
+
+    private boolean trabajable(SincroSimulador.Linea l, SincroSimulador.FiltroClientes filtro) {
+        return conPedido(l.orderId()) && filtro.incluye(l.cliente()) && SincroSimulador.esMovil(l.sku());
+    }
+
+    /** Pedidos «cortados» por la ventana de lectura: si la primera fila leida no es la 2, el pedido de esa fila puede seguir
+     *  por encima y solo se ve en parte (su huella contaria mal). Con la hoja entera no hay ninguno. */
+    private static Set<String> pedidosCortados(TablaHoja tabla) {
+        Set<String> r = new HashSet<>();
+        if (tabla.filas().isEmpty()) return r;
+        int primera = tabla.filas().stream().mapToInt(TablaHoja.Fila::numero).min().getAsInt();
+        if (primera <= 2) return r;
+        for (TablaHoja.Fila f : tabla.filas()) {
+            if (f.numero() != primera) continue;
+            String o = TablaHoja.texto(tabla.celda(f, "Order id"));
+            if (conPedido(o)) r.add(o.strip());
+        }
+        return r;
+    }
+
+    @Override
+    public List<SincroSimulador.Linea> antesDePlanificar(List<SincroSimulador.Linea> lineas, TablaHoja tabla, LocalDateTime ahora) {
+        if (!fase2()) return lineas;
+        SincroSimulador.FiltroClientes filtro = filtro();
+        Set<String> pedidos = new LinkedHashSet<>();
+        for (SincroSimulador.Linea l : lineas) if (trabajable(l, filtro)) pedidos.add(l.orderId().strip());
+        if (pedidos.isEmpty()) return lineas;
+        Set<String> cortados = pedidosCortados(tabla);
+        pedidos.removeAll(cortados);
+        if (pedidos.isEmpty()) return lineas;
+        Map<String, EstadoLinea> porHuella = new HashMap<>();
+        Set<String> repetidas = new HashSet<>();
+        for (EstadoLinea e : dao.estadosDePedidos(pedidos)) {
+            if (e.orderId() == null || e.sku() == null) continue;
+            String h = clave(e.orderId(), e.sku(), e.ordenSku());
+            if (porHuella.putIfAbsent(h, e) != null) repetidas.add(h);
+        }
+        if (!repetidas.isEmpty()) {
+            repetidas.forEach(porHuella::remove);
+            log.warn("Ventas: {} huella(s) repetida(s) en el Simulador; se ignoran", repetidas.size());
+        }
+        Map<Integer, String> huellas = huellas(lineas);
+        List<SincroSimulador.Linea> r = new ArrayList<>(lineas.size());
+        for (SincroSimulador.Linea l : lineas) {
+            EstadoLinea e = trabajable(l, filtro) && !cortados.contains(l.orderId().strip()) ? porHuella.get(huellas.get(l.fila())) : null;
+            if (e == null) {
+                r.add(l);
+                continue;
+            }
+            ComparadorHoja.Decision d = ComparadorHoja.decidir(e, new ComparadorHoja.Vista(l.imeiOTexto(), l.m()));
+            if (d.conflicto() != null) dao.conflicto(e.idFila(), d.conflicto(), d.conflictoHoja(), ahora);
+            String m = d.mPlan() == null || d.mPlan().isEmpty() ? null : d.mPlan();
+            r.add(new SincroSimulador.Linea(l.fila(), l.orderId(), l.fecha(), l.cliente(), l.sku(), d.lPlan(), m));
+        }
+        return r;
+    }
+
+    /** Una fila de la hoja tal como vino. */
+    private record Leida(TablaHoja.Fila fila, String orderId, String cliente, String sku) {}
+
+    @Override
+    public void despuesDeAplicar(List<SincroSimulador.Linea> lineas, Map<Integer, Integer> filaAId, TablaHoja tabla,
+                                 LocalDateTime ahora) {
+        if (!fase2()) return;
+        SincroSimulador.FiltroClientes filtro = filtro();
+        List<TablaHoja.Fila> filas = new ArrayList<>(tabla.filas());
+        filas.sort(Comparator.comparingInt(TablaHoja.Fila::numero));
+        Map<String, List<Leida>> porPedido = new LinkedHashMap<>();
+        // el orden por SKU se cuenta como en antesDePlanificar: todas las filas del pedido, sea cual sea el cliente
+        Map<String, Integer> cuenta = new HashMap<>();
+        Map<Integer, Integer> ordenSku = new HashMap<>();
+        for (TablaHoja.Fila f : filas) {
+            String orderId = TablaHoja.texto(tabla.celda(f, "Order id"));
+            String sku = TablaHoja.texto(tabla.celda(f, "SKU"));
+            if (conPedido(orderId) && sku != null)
+                ordenSku.put(f.numero(), cuenta.merge(orderId.strip() + "#" + sku.strip().toUpperCase(Locale.ROOT), 1, Integer::sum));
+        }
+        for (TablaHoja.Fila f : filas) {
+            String orderId = TablaHoja.texto(tabla.celda(f, "Order id"));
+            String cliente = TablaHoja.texto(tabla.celda(f, "Cliente"));
+            if (!conPedido(orderId) || !filtro.incluye(cliente)) continue;
+            porPedido.computeIfAbsent(orderId.strip(), k -> new ArrayList<>())
+                    .add(new Leida(f, orderId.strip(), cliente, TablaHoja.texto(tabla.celda(f, "SKU"))));
+        }
+        porPedido.keySet().removeAll(pedidosCortados(tabla));
+        // solo los pedidos que sigue el ERP: con alguna linea movil mapeada a una fila de Pedidos
+        porPedido.values().removeIf(ls -> ls.stream().noneMatch(
+                l -> l.sku() != null && SincroSimulador.esMovil(l.sku()) && filaAId.containsKey(l.fila().numero())));
+        if (porPedido.isEmpty()) return;
+        Map<Integer, String> notas = notasDeTarifa(tabla);
+        Map<Integer, EstadoLinea> antes = new HashMap<>();
+        for (EstadoLinea e : dao.estadosDePedidos(porPedido.keySet())) antes.put(e.idFila(), e);
+
+        // Pedido a pedido: uno que falla (un valor raro de la hoja) no frena a los de detras; al final se avisa.
+        int fallidos = 0;
+        for (var p : porPedido.entrySet()) {
+            try {
+                guardarPedido(p.getKey(), p.getValue(), filaAId, tabla, notas, antes, ordenSku, ahora);
+            } catch (RuntimeException e) {
+                fallidos++;
+                log.warn("Ventas: no se pudo poner al dia un pedido del Simulador ({})", e.getClass().getSimpleName());
+            }
+        }
+        if (fallidos > 0) throw new IllegalStateException(fallidos + " pedido(s) del Simulador sin poner al dia");
+    }
+
+    private void guardarPedido(String orderId, List<Leida> filasPedido, Map<Integer, Integer> filaAId, TablaHoja tabla,
+                               Map<Integer, String> notas, Map<Integer, EstadoLinea> antes, Map<Integer, Integer> ordenSku,
+                               LocalDateTime ahora) {
+        int idVenta = dao.guardarCabecera(cabecera(orderId, filasPedido, tabla), ahora);
+        List<VentasDAO.Complemento> complementos = new ArrayList<>();
+        for (Leida l : filasPedido) {
+            if (l.sku() == null) continue;
+            TablaHoja.Fila f = l.fila();
+            if (esComplemento(l.sku())) {
+                complementos.add(new VentasDAO.Complemento(f.numero(), l.sku(), entero(tabla.celda(f, "Cantidad")),
+                        importe(tabla.celda(f, "Precio"))));
+                continue;
+            }
+            if (!SincroSimulador.esMovil(l.sku())) continue;
+            Integer idFila = filaAId.get(f.numero());
+            if (idFila == null) continue;
+            String lLeida = texto(tabla.celda(f, "IMEI"));
+            String mLeida = texto(tabla.celda(f, LecturaSimulador.COLUMNA_M));
+            boolean ok = ComparadorHoja.esOk(mLeida);
+            dao.guardarLinea(idVenta, new VentasDAO.LineaLeida(idFila, l.sku(), ordenSku.get(f.numero()),
+                    importe(tabla.celda(f, "Precio")), notas.get(f.numero())), lLeida, ok);
+            EstadoLinea e = antes.get(idFila);
+            if (e != null && ComparadorHoja.decidir(e, new ComparadorHoja.Vista(lLeida, mLeida)).adoptar())
+                dao.adoptar(idFila, lLeida, ok);
+        }
+        dao.guardarComplementos(idVenta, complementos);
+    }
+
+    /** Las notas de la columna G de la ventana leida que avisan de tarifa (las pone el script de la hoja), por fila. Si falla la
+     *  lectura se sigue sin avisos: no debe romper la lectura del Simulador. */
+    private Map<Integer, String> notasDeTarifa(TablaHoja tabla) {
+        Map<Integer, String> r = new HashMap<>();
+        if (tabla.filas().isEmpty()) return r;
+        int desde = tabla.filas().stream().mapToInt(TablaHoja.Fila::numero).min().getAsInt();
+        int hasta = tabla.filas().stream().mapToInt(TablaHoja.Fila::numero).max().getAsInt();
+        try {
+            for (var n : sheets.notas(ajustes.hoja(), ajustes.pestana(), "G", desde, hasta).entrySet()) {
+                String nota = n.getValue() == null ? "" : n.getValue().strip();
+                if (!nota.toLowerCase(Locale.ROOT).contains("tarifa")) continue;
+                r.put(n.getKey(), nota.length() > 250 ? nota.substring(0, 250) : nota);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            log.warn("Ventas: no se pudieron leer las notas del Simulador: {}", e.getClass().getSimpleName());
+        } catch (IOException | RuntimeException e) {
+            log.warn("Ventas: no se pudieron leer las notas del Simulador: {}", e.getClass().getSimpleName());
+        }
+        return r;
+    }
+
+    private VentasDAO.Cabecera cabecera(String orderId, List<Leida> filas, TablaHoja t) {
+        TablaHoja.Fila primera = filas.get(0).fila();
+        String cliente = filas.get(0).cliente();
+        LocalDateTime fecha = TablaHoja.fecha(t.celda(primera, "Fecha"));
+        LocalDateTime factura = TablaHoja.fecha(t.celda(primera, "Fecha factura"));
+        String n = TablaHoja.texto(t.celda(primera, "IMPORTE ADEUDADO"));
+        String idMarketplace = n != null && !n.matches("-?[0-9.,]+") ? n : null;
+        return new VentasDAO.Cabecera(orderId, cliente, fecha == null ? null : fecha.toLocalDate(),
+                TablaHoja.texto(t.celda(primera, "Linea facturación")), TablaHoja.texto(t.celda(primera, "Forma de pago")),
+                origen(cliente, filas), idMarketplace, factura == null ? null : factura.toLocalDate());
+    }
+
+    private String origen(String cliente, List<Leida> filas) {
+        for (Leida l : filas) {
+            List<JsonNode> celdas = l.fila().celdas();
+            String s = celdas.size() > COLUMNA_S ? TablaHoja.texto(celdas.get(COLUMNA_S)) : null;
+            if (s != null && s.toUpperCase(Locale.ROOT).startsWith("WEB")) return ORIGEN_WEB;
+        }
+        String mk = ajustes.marketplace();
+        if (cliente != null && !mk.isBlank() && cliente.strip().equalsIgnoreCase(mk.strip())) return ORIGEN_MARKETPLACE;
+        return ORIGEN_HOJA;
+    }
+
+    private static String texto(JsonNode v) {
+        String s = TablaHoja.texto(v);
+        return s == null ? "" : s;
+    }
+
+    /** Un numero de la hoja (celda numerica o texto «280», «280,50»); null si esta vacia o no es un numero. */
+    static BigDecimal importe(JsonNode v) {
+        if (v == null || v.isNull() || v.isMissingNode()) return null;
+        if (v.isNumber()) return v.decimalValue();
+        String s = v.asText().strip().replace("€", "").strip();
+        if (s.isEmpty()) return null;
+        if (s.contains(",")) s = s.replace(".", "").replace(',', '.');
+        try {
+            return new BigDecimal(s);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    static Integer entero(JsonNode v) {
+        BigDecimal b = importe(v);
+        if (b == null) return null;
+        try {
+            return b.intValueExact();
+        } catch (ArithmeticException e) {
+            return null;
+        }
+    }
+
+    /** Poner el IMEI lo quiere en la L. Quitarlo deja la L vacia y quita tambien el OK: la hoja nunca queda con OK y sin IMEI. */
+    @Override
+    public void imeiPuesto(int idFila, String imei, Integer idUsu, LocalDateTime ahora) {
+        if (!fase2()) return;
+        if (imei == null || imei.isBlank()) dao.quitarImei(idFila, ahora);
+        else dao.quererL(idFila, imei, ahora);
+    }
+}

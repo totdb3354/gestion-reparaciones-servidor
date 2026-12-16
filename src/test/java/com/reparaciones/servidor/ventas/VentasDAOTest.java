@@ -1,0 +1,312 @@
+package com.reparaciones.servidor.ventas;
+
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+
+import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+@SuppressWarnings("unchecked")
+class VentasDAOTest {
+
+    private static final LocalDateTime AHORA = LocalDateTime.of(2026, 12, 14, 10, 0);
+    private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
+    private final VentasDAO dao = new VentasDAO(jdbc);
+
+    @Test void guardarCabeceraEsUnInsertConOnDuplicateQueNoTocaEsperaNiNota() {
+        when(jdbc.queryForObject(startsWith("SELECT ID_VENTA FROM Venta_pedido WHERE ORDER_ID = ?"), eq(Integer.class), eq("6605"))).thenReturn(4);
+        int id = dao.guardarCabecera(new VentasDAO.Cabecera("6605", "Cliente Uno SL", LocalDate.of(2026, 12, 14), "X", "Transferencia",
+                "HOJA", null, null), AHORA);
+        assertEquals(4, id);
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).update(sql.capture(), any(Object[].class));
+        assertTrue(sql.getValue().startsWith("INSERT INTO Venta_pedido"));
+        assertTrue(sql.getValue().contains("ON DUPLICATE KEY UPDATE"));
+        assertFalse(sql.getValue().contains("EN_ESPERA_EN ="));
+        assertFalse(sql.getValue().contains("NOTA ="));
+    }
+
+    @Test void guardarCabeceraLigaFechasComoSqlYVistoEn() {
+        when(jdbc.queryForObject(anyString(), eq(Integer.class), eq("6605"))).thenReturn(4);
+        dao.guardarCabecera(new VentasDAO.Cabecera("6605", "C", LocalDate.of(2026, 12, 14), "X", "T", "HOJA", "MP1",
+                LocalDate.of(2026, 12, 13)), AHORA);
+        verify(jdbc).update(startsWith("INSERT INTO Venta_pedido"), eq("6605"), eq("C"), eq(java.sql.Date.valueOf("2026-12-14")),
+                eq("X"), eq("T"), eq("HOJA"), eq("MP1"), eq(java.sql.Date.valueOf("2026-12-13")), eq(Timestamp.valueOf(AHORA)));
+    }
+
+    @Test void guardarComplementosBorraYReinsertaEnLote() {
+        dao.guardarComplementos(4, List.of(new VentasDAO.Complemento(1, "FUNDA", 2, new BigDecimal("9.90")),
+                new VentasDAO.Complemento(2, "CABLE", null, null)));
+        verify(jdbc).update("DELETE FROM Venta_complemento WHERE ID_VENTA = ?", 4);
+        ArgumentCaptor<List<Object[]>> lote = ArgumentCaptor.forClass(List.class);
+        verify(jdbc).batchUpdate(eq("INSERT INTO Venta_complemento (ID_VENTA, ORDEN, SKU, CANTIDAD, PRECIO) VALUES (?, ?, ?, ?, ?)"), lote.capture());
+        assertEquals(2, lote.getValue().size());
+        assertArrayEquals(new Object[]{4, 1, "FUNDA", 2, new BigDecimal("9.90")}, lote.getValue().get(0));
+        assertArrayEquals(new Object[]{4, 2, "CABLE", null, null}, lote.getValue().get(1));
+    }
+
+    @Test void guardarComplementosVacioSoloBorra() {
+        dao.guardarComplementos(4, List.of());
+        verify(jdbc).update("DELETE FROM Venta_complemento WHERE ID_VENTA = ?", 4);
+        verify(jdbc, never()).batchUpdate(anyString(), anyList());
+    }
+
+    @Test void guardarLineaUsaLosOchoParametros() {
+        dao.guardarLinea(4, new VentasDAO.LineaLeida(7, "i13128AzulA", 1, new BigDecimal("500"), "aviso"), "359", true);
+        verify(jdbc).update(startsWith("INSERT INTO Venta_linea (ID_FILA, ID_VENTA, SKU, ORDEN_SKU, L_HOJA, OK_HOJA, PRECIO, AVISO_PRECIO)"),
+                eq(7), eq(4), eq("i13128AzulA"), eq(1), eq("359"), eq(true), eq(new BigDecimal("500")), eq("aviso"));
+    }
+
+    @Test void adoptarGuardaLoDeLaHoja() {
+        dao.adoptar(7, "359", false);
+        verify(jdbc).update("UPDATE Venta_linea SET L_HOJA = ?, OK_HOJA = ? WHERE ID_FILA = ?", "359", false, 7);
+    }
+
+    @Test void quererLMarcaPendienteSinPisarLaHoraDeUnoAnteriorYVuelveAIntentarlo() {
+        dao.quererL(7, "359000000000001", AHORA);
+        verify(jdbc).update("UPDATE Venta_linea SET L_ERP = ?, INTENTOS = 0, ULTIMO_INTENTO = NULL,"
+                        + " PENDIENTE_DESDE = COALESCE(PENDIENTE_DESDE, ?) WHERE ID_FILA = ?",
+                "359000000000001", Timestamp.valueOf(AHORA), 7);
+    }
+
+    /** I2: quitar el IMEI deja la L vacia y quita el OK (si lo tenia, del ERP o de la hoja), todo en una sola escritura. */
+    @Test void quitarImeiVaciaLaLYQuitaElOk() {
+        dao.quitarImei(7, AHORA);
+        verify(jdbc).update("UPDATE Venta_linea SET L_ERP = '', OK_ERP = IF(COALESCE(OK_ERP, OK_HOJA), 0, OK_ERP), INTENTOS = 0,"
+                        + " ULTIMO_INTENTO = NULL, PENDIENTE_DESDE = COALESCE(PENDIENTE_DESDE, ?) WHERE ID_FILA = ?",
+                Timestamp.valueOf(AHORA), 7);
+    }
+
+    @Test void quererOkLigaLosParametrosEnOrden() {
+        dao.quererOk(7, true, 3, AHORA);
+        verify(jdbc).update(startsWith("UPDATE Venta_linea SET OK_ERP = ?, OK_EN = IF(? AND OK_EN IS NULL, ?, OK_EN), OK_USU = IF(?, ?, OK_USU),"
+                        + " INTENTOS = 0, ULTIMO_INTENTO = NULL,"),
+                eq(true), eq(true), eq(Timestamp.valueOf(AHORA)), eq(true), eq(3), eq(Timestamp.valueOf(AHORA)), eq(7));
+    }
+
+    @Test void quererOkFalsoNoTocaOkEnNiUsuario() {
+        dao.quererOk(7, false, 3, AHORA);
+        verify(jdbc).update(startsWith("UPDATE Venta_linea SET OK_ERP = ?"),
+                eq(false), eq(false), eq(Timestamp.valueOf(AHORA)), eq(false), eq(3), eq(Timestamp.valueOf(AHORA)), eq(7));
+    }
+
+    @Test void volcadaDejaLoEscritoComoUltimoVistoYQuitaElPendiente() {
+        dao.volcada(7, "359000000000001", true, "359000000000001", null);
+        verify(jdbc).update("UPDATE Venta_linea SET L_HOJA = ?, OK_HOJA = ?, INTENTOS = 0, ULTIMO_ERROR = NULL, ULTIMO_INTENTO = NULL,"
+                        + " PENDIENTE_DESDE = IF(L_ERP <=> ? AND OK_ERP <=> ?, NULL, PENDIENTE_DESDE) WHERE ID_FILA = ?",
+                "359000000000001", true, "359000000000001", null, 7);
+    }
+
+    @Test void falloRecortaElErrorA200YApuntaLaHoraDelIntento() {
+        dao.fallo(7, "e".repeat(300), AHORA);
+        verify(jdbc).update("UPDATE Venta_linea SET INTENTOS = INTENTOS + 1, ULTIMO_ERROR = ?, ULTIMO_INTENTO = ? WHERE ID_FILA = ?",
+                "e".repeat(200), Timestamp.valueOf(AHORA), 7);
+    }
+
+    @Test void falloConErrorNuloNoReviente() {
+        dao.fallo(7, null, AHORA);
+        verify(jdbc).update("UPDATE Venta_linea SET INTENTOS = INTENTOS + 1, ULTIMO_ERROR = ?, ULTIMO_INTENTO = ? WHERE ID_FILA = ?",
+                null, Timestamp.valueOf(AHORA), 7);
+    }
+
+    /** I5: solo las que toca intentar ya (espera creciente desde el ultimo fallo: 20 s, 40 s, 80 s... hasta 30 min) y sin las que
+     *  ya agotaron los intentos (error final, esperan a una persona). */
+    @Test void pendientesPideSoloLasQueTocaIntentarSinLasDeErrorFinal() {
+        dao.pendientes(200, AHORA);
+        verify(jdbc).query(contains("WHERE l.PENDIENTE_DESDE IS NOT NULL AND l.CONFLICTO_EN IS NULL AND l.INTENTOS < 10"
+                        + " AND (l.ULTIMO_INTENTO IS NULL OR l.ULTIMO_INTENTO <= TIMESTAMPADD(SECOND, -LEAST(20 << LEAST(GREATEST(l.INTENTOS - 1, 0), 7), 1800), ?))"
+                        + " ORDER BY l.INTENTOS, l.PENDIENTE_DESDE LIMIT ?"),
+                any(RowMapper.class), eq(Timestamp.valueOf(AHORA)), eq(200));
+    }
+
+    @Test void contarPendientesCuentaLasDeLaColaSinErrorFinal() {
+        when(jdbc.queryForObject(anyString(), eq(Integer.class))).thenReturn(4);
+        assertEquals(4, dao.contarPendientes());
+        verify(jdbc).queryForObject("SELECT COUNT(*) FROM Venta_linea WHERE PENDIENTE_DESDE IS NOT NULL AND CONFLICTO_EN IS NULL AND INTENTOS < 10",
+                Integer.class);
+    }
+
+    @Test void reintentarVuelveAPonerLaLineaEnLaCola() {
+        dao.reintentar(7, AHORA);
+        verify(jdbc).update("UPDATE Venta_linea SET INTENTOS = 0, ULTIMO_INTENTO = NULL, PENDIENTE_DESDE = COALESCE(PENDIENTE_DESDE, ?)"
+                + " WHERE ID_FILA = ?", Timestamp.valueOf(AHORA), 7);
+    }
+
+    /** I4: lo leido de la hoja se recorta al ancho de su columna (una celda larga no rompe la lectura). */
+    @Test void loLeidoDeLaHojaSeRecortaAlAnchoDeSuColumna() {
+        when(jdbc.queryForObject(anyString(), eq(Integer.class), any(Object[].class))).thenReturn(4);
+        dao.guardarCabecera(new VentasDAO.Cabecera("6".repeat(40), "c".repeat(200), null, "b".repeat(20), "f".repeat(50), "HOJA",
+                "n".repeat(80), null), AHORA);
+        verify(jdbc).update(startsWith("INSERT INTO Venta_pedido"), eq("6".repeat(30)), eq("c".repeat(150)), isNull(), eq("b".repeat(10)),
+                eq("f".repeat(40)), eq("HOJA"), eq("n".repeat(60)), isNull(), eq(Timestamp.valueOf(AHORA)));
+        verify(jdbc).queryForObject(anyString(), eq(Integer.class), eq("6".repeat(30)));
+
+        dao.guardarLinea(4, new VentasDAO.LineaLeida(7, "s".repeat(70), 1, null, "a".repeat(300)), "l".repeat(70), false);
+        verify(jdbc).update(startsWith("INSERT INTO Venta_linea"), eq(7), eq(4), eq("s".repeat(60)), eq(1), eq("l".repeat(60)), eq(false),
+                isNull(), eq("a".repeat(250)));
+
+        dao.adoptar(7, "l".repeat(70), false);
+        verify(jdbc).update("UPDATE Venta_linea SET L_HOJA = ?, OK_HOJA = ? WHERE ID_FILA = ?", "l".repeat(60), false, 7);
+
+        dao.conflicto(7, "L", "l".repeat(70), AHORA);
+        verify(jdbc).update(startsWith("UPDATE Venta_linea SET CONFLICTO_EN"), eq(Timestamp.valueOf(AHORA)), eq("l".repeat(60)), eq("L"), eq(7));
+
+        dao.guardarComplementos(4, List.of(new VentasDAO.Complemento(1, "g".repeat(70), 1, null)));
+        ArgumentCaptor<List<Object[]>> lote = ArgumentCaptor.forClass(List.class);
+        verify(jdbc).batchUpdate(startsWith("INSERT INTO Venta_complemento"), lote.capture());
+        assertEquals("g".repeat(60), lote.getValue().get(0)[2]);
+    }
+
+    @Test void conflictoSoloSeApuntaSiNoHayOtroAbierto() {
+        dao.conflicto(7, "L", "359000000000009", AHORA);
+        verify(jdbc).update("UPDATE Venta_linea SET CONFLICTO_EN = ?, CONFLICTO_HOJA = ?, CONFLICTO_COL = ? WHERE ID_FILA = ? AND CONFLICTO_EN IS NULL",
+                Timestamp.valueOf(AHORA), "359000000000009", "L", 7);
+    }
+
+    /** I3: quedarse con la hoja en una columna no borra lo que la otra columna tiene pendiente de volcar. El pendiente se decide
+     *  primero, con los valores de antes (asi no depende del orden en que MariaDB aplica las asignaciones). */
+    @Test void resolverConLaHojaPasaLaHojaAlErpYSoloQuitaElPendienteSiLaOtraColumnaNoLoTiene() {
+        dao.resolver(7, true, AHORA);
+        verify(jdbc).update("UPDATE Venta_linea SET PENDIENTE_DESDE = CASE"
+                + " WHEN CONFLICTO_COL = 'L' AND OK_ERP IS NOT NULL AND OK_ERP <> OK_HOJA THEN PENDIENTE_DESDE"
+                + " WHEN CONFLICTO_COL = 'M' AND L_ERP IS NOT NULL AND NOT (L_ERP <=> L_HOJA) THEN PENDIENTE_DESDE ELSE NULL END,"
+                + " L_ERP = CASE WHEN CONFLICTO_COL = 'L' THEN CONFLICTO_HOJA ELSE L_ERP END,"
+                + " OK_ERP = CASE WHEN CONFLICTO_COL = 'M' THEN (CONFLICTO_HOJA = 'OK') ELSE OK_ERP END,"
+                + " L_HOJA = CASE WHEN CONFLICTO_COL = 'L' THEN CONFLICTO_HOJA ELSE L_HOJA END,"
+                + " OK_HOJA = CASE WHEN CONFLICTO_COL = 'M' THEN (CONFLICTO_HOJA = 'OK') ELSE OK_HOJA END,"
+                + " CONFLICTO_EN = NULL, CONFLICTO_HOJA = NULL, CONFLICTO_COL = NULL, INTENTOS = 0, ULTIMO_ERROR = NULL, ULTIMO_INTENTO = NULL"
+                + " WHERE ID_FILA = ?", 7);
+    }
+
+    @Test void resolverConElErpDejaLaHojaComoVistaYLaVuelveAPonerDesdeCero() {
+        dao.resolver(7, false, AHORA);
+        verify(jdbc).update(startsWith("UPDATE Venta_linea SET L_HOJA = CASE WHEN CONFLICTO_COL = 'L' THEN CONFLICTO_HOJA ELSE L_HOJA END"),
+                eq(Timestamp.valueOf(AHORA)), eq(7));
+        verify(jdbc).update(contains("INTENTOS = 0, ULTIMO_INTENTO = NULL"), eq(Timestamp.valueOf(AHORA)), eq(7));
+    }
+
+    @Test void esperaTrueGuardaHoraYUsuario() {
+        dao.espera("6605", true, 3, AHORA);
+        verify(jdbc).update("UPDATE Venta_pedido SET EN_ESPERA_EN = ?, EN_ESPERA_USU = ? WHERE ORDER_ID = ?", Timestamp.valueOf(AHORA), 3, "6605");
+    }
+
+    @Test void esperaFalseLimpiaHoraYUsuario() {
+        dao.espera("6605", false, 3, AHORA);
+        verify(jdbc).update("UPDATE Venta_pedido SET EN_ESPERA_EN = ?, EN_ESPERA_USU = ? WHERE ORDER_ID = ?", null, null, "6605");
+    }
+
+    @Test void notaPedidoGuardaLaNota() {
+        dao.notaPedido("6605", "llamar");
+        verify(jdbc).update("UPDATE Venta_pedido SET NOTA = ? WHERE ORDER_ID = ?", "llamar", "6605");
+    }
+
+    @Test void estadosPartePorTandas() {
+        List<Integer> ids = new ArrayList<>();
+        for (int i = 1; i <= 1200; i++) ids.add(i);
+        when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class))).thenReturn(new ArrayList<>());
+        assertTrue(dao.estados(ids).isEmpty());
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc, atLeast(2)).query(sql.capture(), any(RowMapper.class), any(Object[].class));
+        assertTrue(sql.getAllValues().get(0).contains(" WHERE l.ID_FILA IN (?"));
+    }
+
+    @Test void estadosDePedidosFiltraPorOrderId() {
+        when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class))).thenReturn(new ArrayList<>());
+        dao.estadosDePedidos(List.of("6605", "6606"));
+        verify(jdbc).query(endsWith(" WHERE v.ORDER_ID IN (?, ?)"), any(RowMapper.class), eq("6605"), eq("6606"));
+    }
+
+    @Test void estadosVacioNoToca() {
+        assertTrue(dao.estados(List.of()).isEmpty());
+        assertTrue(dao.estadosDePedidos(List.of()).isEmpty());
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test void abiertosPideLosNoFacturadosDe14DiasYLosDelErp() {
+        when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class))).thenReturn(new ArrayList<>());
+        VentasDAO.Abiertos a = dao.abiertos(14, false, LocalDate.of(2026, 12, 15));
+        assertTrue(a.pedidos().isEmpty());
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).query(sql.capture(), any(RowMapper.class), eq(java.sql.Date.valueOf("2026-12-01")));
+        assertTrue(sql.getValue().startsWith("SELECT ID_VENTA, ORDER_ID"));
+        assertTrue(sql.getValue().contains("FROM Venta_pedido WHERE (FACTURADO_EN IS NULL AND (FECHA >= ? OR FECHA IS NULL OR ORIGEN = 'ERP'))"));
+        assertFalse(sql.getValue().contains("FACTURADO_EN >= ?"));
+        verifyNoMoreInteractions(jdbc);
+    }
+
+    @Test void abiertosConCerradosSumaLosFacturadosDe14Dias() {
+        when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class))).thenReturn(new ArrayList<>());
+        dao.abiertos(14, true, LocalDate.of(2026, 12, 15));
+        java.sql.Date desde = java.sql.Date.valueOf("2026-12-01");
+        verify(jdbc).query(contains("OR FACTURADO_EN >= ?"), any(RowMapper.class), eq(desde), eq(desde));
+    }
+
+    @Test void abiertosTraeLineasYComplementosDeEsosPedidos() {
+        VentasDAO.PedidoAbierto p = new VentasDAO.PedidoAbierto(4, "6605", "Cliente Uno SL", LocalDate.of(2026, 12, 14), "HOJA", null,
+                null, null, null, null, null);
+        when(jdbc.query(startsWith("SELECT ID_VENTA, ORDER_ID"), any(RowMapper.class), any(Object[].class))).thenReturn(new ArrayList<>(List.of(p)));
+        when(jdbc.query(contains("FROM Venta_linea"), any(RowMapper.class), any(Object[].class))).thenReturn(new ArrayList<>());
+        when(jdbc.query(contains("FROM Venta_complemento"), any(RowMapper.class), any(Object[].class))).thenReturn(new ArrayList<>());
+        VentasDAO.Abiertos a = dao.abiertos(14, false, LocalDate.of(2026, 12, 15));
+        assertEquals(List.of(p), a.pedidos());
+        verify(jdbc).query(contains("WHERE l.ID_VENTA IN (?)"), any(RowMapper.class), eq(4));
+        verify(jdbc).query(contains("WHERE ID_VENTA IN (?)"), any(RowMapper.class), eq(4));
+    }
+
+    @Test void pedidoBuscaPorOrderId() {
+        when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class))).thenReturn(new ArrayList<>());
+        assertTrue(dao.pedido("6605").pedidos().isEmpty());
+        verify(jdbc).query(contains("FROM Venta_pedido WHERE ORDER_ID = ?"), any(RowMapper.class), eq("6605"));
+    }
+
+    @Test void pendientesViejasCuentaLasPendientesSinConflictoDeAntesDelLimite() {
+        when(jdbc.queryForObject(anyString(), eq(Integer.class), any(Object[].class))).thenReturn(3);
+        assertEquals(3, dao.pendientesViejas(AHORA));
+        verify(jdbc).queryForObject("SELECT COUNT(*) FROM Venta_linea WHERE PENDIENTE_DESDE IS NOT NULL AND CONFLICTO_EN IS NULL"
+                + " AND INTENTOS < 10 AND PENDIENTE_DESDE < ?", Integer.class, Timestamp.valueOf(AHORA));
+    }
+
+    @Test void existePedidoMiraLaCabecera() {
+        when(jdbc.queryForList(anyString(), eq(Integer.class), any(Object[].class))).thenReturn(List.of(4));
+        assertTrue(dao.existePedido("6605"));
+        verify(jdbc).queryForList("SELECT ID_VENTA FROM Venta_pedido WHERE ORDER_ID = ?", Integer.class, "6605");
+    }
+
+    @Test void seguidasPideLasLineasDePedidosSinFacturarPorTandas() {
+        when(jdbc.queryForList(anyString(), eq(Integer.class), any(Object[].class))).thenReturn(List.of(7));
+        assertEquals(java.util.Set.of(7), dao.seguidas(List.of(7, 8)));
+        verify(jdbc).queryForList("SELECT l.ID_FILA FROM Venta_linea l JOIN Venta_pedido v ON v.ID_VENTA = l.ID_VENTA"
+                + " WHERE v.FACTURADO_EN IS NULL AND l.ID_FILA IN (?, ?)", Integer.class, 7, 8);
+        List<Integer> muchas = new ArrayList<>();
+        for (int i = 1; i <= 1200; i++) muchas.add(i);
+        dao.seguidas(muchas);
+        verify(jdbc, atLeast(3)).queryForList(anyString(), eq(Integer.class), any(Object[].class));
+    }
+
+    @Test void seguidasSinIdsNoConsulta() {
+        assertTrue(dao.seguidas(List.of()).isEmpty());
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test void facturadoDeFilaMiraSoloLaCabecera() {
+        String sql = "SELECT v.FACTURADO_EN FROM Venta_linea l JOIN Venta_pedido v ON v.ID_VENTA = l.ID_VENTA WHERE l.ID_FILA = ?";
+        when(jdbc.queryForList(sql, java.sql.Date.class, 7)).thenReturn(List.of(java.sql.Date.valueOf("2026-12-14")));
+        java.util.List<java.sql.Date> sinFactura = new ArrayList<>();
+        sinFactura.add(null);
+        when(jdbc.queryForList(sql, java.sql.Date.class, 8)).thenReturn(sinFactura);
+        when(jdbc.queryForList(sql, java.sql.Date.class, 9)).thenReturn(List.of());
+        assertTrue(dao.facturadoDeFila(7));
+        assertFalse(dao.facturadoDeFila(8));
+        assertFalse(dao.facturadoDeFila(9));
+    }
+}

@@ -455,6 +455,14 @@ public class FilasDAO {
         return jdbc.query(SQL_POR_ID, FilasDAO::fila, id).stream().findFirst();
     }
 
+    /** Las filas de esos ids (las que existan, sin orden fijo), en tandas. Ventas · Simulador fase 2: las filas de los pedidos. */
+    public List<FilaPedido> porIds(Collection<Integer> ids) {
+        List<FilaPedido> r = new ArrayList<>();
+        for (List<Integer> tanda : trozos(new ArrayList<>(new LinkedHashSet<>(ids))))
+            r.addAll(jdbc.query(SQL_FILAS + " WHERE ID_FILA IN (" + marcas(tanda.size()) + ")", FilasDAO::fila, tanda.toArray()));
+        return r;
+    }
+
     /** Los apuntes del historial de una fila (IMEI y marca de falta enviar), del mas reciente al mas antiguo (hasta 200), con el nombre de quien los hizo (nulo si no hay usuario). */
     public List<CambioImei> cambiosDeFila(int id) {
         return jdbc.query(SQL_CAMBIOS_DE_FILA, (rs, n) -> new CambioImei(rs.getString("NOMBRE_USUARIO"),
@@ -972,7 +980,7 @@ public class FilasDAO {
         return d == null ? null : Date.valueOf(d);
     }
 
-    static String marcas(int n) {
+    public static String marcas(int n) {
         return String.join(", ", Collections.nCopies(n, "?"));
     }
 
@@ -985,7 +993,7 @@ public class FilasDAO {
         return r;
     }
 
-    static <T> List<List<T>> trozos(List<T> lista) {
+    public static <T> List<List<T>> trozos(List<T> lista) {
         List<List<T>> trozos = new ArrayList<>();
         for (int i = 0; i < lista.size(); i += TANDA) trozos.add(lista.subList(i, Math.min(lista.size(), i + TANDA)));
         return trozos;

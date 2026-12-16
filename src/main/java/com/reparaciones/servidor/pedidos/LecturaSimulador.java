@@ -2,6 +2,8 @@ package com.reparaciones.servidor.pedidos;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
@@ -29,13 +31,20 @@ public class LecturaSimulador {
 
     private static final Logger log = LoggerFactory.getLogger(LecturaSimulador.class);
     static final String AVISO = "No se pudo leer el Simulador";
+    static final String AVISO_VENTAS = "No se pudo poner al dia Ventas";
     static final String AVISO_ALTA = "No se pudo dar de alta un pedido del Simulador";
     static final String NOTA_IMEI_REPETIDO = SincroSimulador.PREFIJO_NOTA + "IMEI repetido";
     static final String AVISO_IMEI_REPETIDO = "IMEI repetido en el Simulador";
     /** Columna M de «Registro actividad», donde se pone OK al enviar; una cancelacion ahi (el script de B2B escribe «cancelado»
      *  cuando el cliente quita el movil) cuenta como si la linea no estuviera (1.3.0). Opcional. */
-    static final String COLUMNA_M = "Rectifica a factura (si procede)";
-    static final FormatoHoja FORMATO = new FormatoHoja(List.of("Order id", "Fecha", "Cliente", "SKU", "IMEI"), List.of(COLUMNA_M));
+    public static final String COLUMNA_M = "Rectifica a factura (si procede)";
+    /** Formato de la 1.5.5 (fase 2 apagada): las mismas columnas que antes, hasta la M. */
+    static final FormatoHoja FORMATO = new FormatoHoja(List.of("Order id", "Fecha", "Cliente", "SKU", "IMEI"),
+            List.of(COLUMNA_M), 0);
+    /** Formato con la fase 2 encendida: suma las columnas de ventas, opcionales. */
+    public static final FormatoHoja FORMATO_FASE2 = new FormatoHoja(List.of("Order id", "Fecha", "Cliente", "SKU", "IMEI"),
+            List.of(COLUMNA_M, "Linea facturación", "Forma de pago", "Fecha factura", "Cantidad", "Precio", "IVA", "IMPORTE ADEUDADO"),
+            18); // la S (indice 18, solicitud web) no tiene cabecera: ventas la lee por posicion
 
     private final ClienteSheets sheets;
     private final FilasDAO dao;
@@ -45,19 +54,35 @@ public class LecturaSimulador {
     private final String cliente;
     private final int diasEntrada;
     private final int filas;
+    private final ParticipanteSimulador participante;
     /** Ids que la pasada buena anterior queria cerrar sin IMEI o quitarles el IMEI (solo en memoria: tras reiniciar, la primera
      *  pasada no aplica ninguno). Solo la usa la vuelta de lectura, que no corre dos veces a la vez. */
     private Set<Integer> desaparecidasAntes = Set.of();
     /** Si la ultima lectura buena traia la columna M (null: aun no hubo ninguna); solo para registrar los cambios. */
     private Boolean columnaMVista;
 
+    @Autowired
     public LecturaSimulador(ClienteSheets sheets, FilasDAO dao,
                             @Value("${pedidos.simulador.activo:false}") boolean activo,
                             @Value("${pedidos.simulador.hoja:}") String hoja,
                             @Value("${pedidos.simulador.pestana:Registro actividad}") String pestana,
                             @Value("${pedidos.simulador.cliente:}") String cliente,
                             @Value("${pedidos.simulador.dias-entrada:14}") int diasEntrada,
-                            @Value("${pedidos.simulador.filas:5000}") int filas) {
+                            @Value("${pedidos.simulador.filas:5000}") int filas,
+                            ObjectProvider<ParticipanteSimulador> participante) {
+        this(sheets, dao, activo, hoja, pestana, cliente, diasEntrada, filas,
+                participante.getIfAvailable(() -> ParticipanteSimulador.NINGUNO));
+    }
+
+    /** Sin participante (Pedidos solo, como la 1.5.5). */
+    LecturaSimulador(ClienteSheets sheets, FilasDAO dao, boolean activo, String hoja, String pestana, String cliente,
+                     int diasEntrada, int filas) {
+        this(sheets, dao, activo, hoja, pestana, cliente, diasEntrada, filas, ParticipanteSimulador.NINGUNO);
+    }
+
+    LecturaSimulador(ClienteSheets sheets, FilasDAO dao, boolean activo, String hoja, String pestana, String cliente,
+                     int diasEntrada, int filas, ParticipanteSimulador participante) {
+        this.participante = participante;
         this.sheets = sheets;
         this.dao = dao;
         this.hoja = hoja;
@@ -65,24 +90,42 @@ public class LecturaSimulador {
         this.cliente = cliente;
         this.diasEntrada = diasEntrada;
         this.filas = filas;
-        this.activo = activo && hoja != null && !hoja.isBlank() && cliente != null && !cliente.isBlank();
+        boolean hayHoja = hoja != null && !hoja.isBlank();
+        this.activo = activo && hayHoja && (participante.fase2() || (cliente != null && !cliente.isBlank()));
         log.info("Pedidos: lectura del Simulador {}", this.activo ? "activada" : "apagada");
     }
 
     /** Lee, planifica y aplica. Devuelve null si fue bien o esta apagada; el texto del aviso si fallo (la vuelta sigue). */
     public String pasada(LocalDateTime ahora) {
         if (!activo) return null;
+        // Fase 2: toda la pasada (leer la hoja, comparar con ventas, aplicar) sin que el volcador escriba entre medias.
+        if (participante.fase2()) return participante.enExclusiva(() -> leerYAplicar(ahora, true));
+        return leerYAplicar(ahora, false);
+    }
+
+    private String leerYAplicar(LocalDateTime ahora, boolean f2) {
         List<SincroSimulador.Linea> lineas = new ArrayList<>();
         int primeraFila = 0;
         LocalDate fechaMasAntigua = LocalDate.MIN;
+        TablaHoja t;
         try {
-            TablaHoja t = sheets.leerUltimas(hoja, pestana, FORMATO, filas);
+            t = sheets.leerUltimas(hoja, pestana, f2 ? FORMATO_FASE2 : FORMATO, filas);
             boolean conM = t.columnas().containsKey(COLUMNA_M);
             if (columnaMVista == null || columnaMVista != conM) {
                 columnaMVista = conM;
                 log.info("Pedidos: columna «{}» del Simulador {}", COLUMNA_M, conM ? "encontrada" : "no encontrada: solo se lee la L");
             }
             for (TablaHoja.Fila f : t.filas()) lineas.add(linea(t, f));
+            if (f2) {
+                try {
+                    lineas = new ArrayList<>(participante.antesDePlanificar(lineas, t, ahora));
+                } catch (RuntimeException e) {
+                    // Sin lo que quiere el ERP el plan podria deshacer sus cambios: mejor no planificar esta pasada.
+                    log.warn("Pedidos: fallo de ventas antes de planificar el Simulador: {}", e.getClass().getSimpleName());
+                    desaparecidasAntes = Set.of();
+                    return AVISO;
+                }
+            }
             // La fila 2 es la primera de datos: si se leyo, se leyo la hoja entera y no hay ventana. Sin ninguna fila no se sabe
             // que hay en la hoja: sin fecha, no se da por desaparecido ningun pedido.
             int primera = lineas.stream().mapToInt(SincroSimulador.Linea::fila).min().orElse(0);
@@ -101,7 +144,7 @@ public class LecturaSimulador {
             return AVISO;
         }
         try {
-            return aplicar(lineas, primeraFila, fechaMasAntigua, ahora);
+            return aplicar(lineas, t, f2, primeraFila, fechaMasAntigua, ahora);
         } catch (RuntimeException e) {
             log.warn("Pedidos: no se pudo aplicar el Simulador: {}", e.getClass().getSimpleName());
             desaparecidasAntes = Set.of();
@@ -118,15 +161,16 @@ public class LecturaSimulador {
                 TablaHoja.texto(t.celda(f, "SKU")), imeiTexto, TablaHoja.texto(t.celda(f, COLUMNA_M)));
     }
 
-    private String aplicar(List<SincroSimulador.Linea> lineas, int primeraFila, LocalDate fechaMasAntigua, LocalDateTime ahora) {
-        // Solo los pedidos del cliente del ajuste (los demas no se planifican: no hace falta pedir sus filas).
+    private String aplicar(List<SincroSimulador.Linea> lineas, TablaHoja t, boolean f2, int primeraFila, LocalDate fechaMasAntigua, LocalDateTime ahora) {
+        // Solo los pedidos de los clientes que entran (los demas no se planifican: no hace falta pedir sus filas).
+        SincroSimulador.FiltroClientes filtro = f2 ? SincroSimulador.FiltroClientes.todosMenos(participante.excluidos())
+                : SincroSimulador.FiltroClientes.uno(cliente);
         Set<String> pedidos = new LinkedHashSet<>();
-        String cli = cliente.strip();
         for (SincroSimulador.Linea l : lineas)
-            if (l.orderId() != null && !l.orderId().isBlank() && l.cliente() != null && l.cliente().strip().equalsIgnoreCase(cli))
+            if (l.orderId() != null && !l.orderId().isBlank() && filtro.incluye(l.cliente()))
                 pedidos.add(l.orderId().strip());
         List<FilaPedido> existentes = dao.deSimulador(pedidos);
-        SincroSimulador.Plan plan = SincroSimulador.de(lineas, existentes, cliente, ahora.toLocalDate(), diasEntrada, primeraFila,
+        SincroSimulador.Plan plan = SincroSimulador.de(lineas, existentes, filtro, ahora.toLocalDate(), diasEntrada, primeraFila,
                 fechaMasAntigua);
         Map<Integer, FilaPedido> porId = new HashMap<>();
         for (FilaPedido f : existentes) porId.put(f.id(), f);
@@ -139,6 +183,7 @@ public class LecturaSimulador {
         Set<Integer> confirmadas = new HashSet<>(desaparecidas);
         confirmadas.retainAll(desaparecidasAntes);
 
+        Map<String, Integer> ids = new HashMap<>();
         // 1. Filas nuevas SIN IMEI (SQL_INSERTAR lo escribiria antes de poder comprobar si esta repetido), pedido a pedido: uno que
         // falla no frena a los demas; 2. las que traen IMEI o marca se completan despues, con la comprobacion hecha.
         if (!plan.insertar().isEmpty()) {
@@ -154,7 +199,6 @@ public class LecturaSimulador {
                     if (!avisos.contains(AVISO_ALTA)) avisos.add(AVISO_ALTA);
                 }
             }
-            Map<String, Integer> ids = new HashMap<>();
             if (!nuevos.isEmpty())
                 for (FilaPedido f : dao.deSimulador(nuevos)) ids.putIfAbsent(f.pedido() + "#" + f.posicion(), f.id());
             for (FilaPedido f : plan.insertar()) {
@@ -192,6 +236,19 @@ public class LecturaSimulador {
             dao.notaSimulador(n.idFila(), n.marca(), n.nota(), ahora);
         }
         desaparecidasAntes = desaparecidas;
+        if (f2) {
+            Map<Integer, Integer> filaAId = new HashMap<>(plan.emparejadas());
+            for (var e : plan.filaDeNueva().entrySet()) {
+                Integer id = ids.get(e.getKey());
+                if (id != null) filaAId.put(e.getValue(), id);
+            }
+            try {
+                participante.despuesDeAplicar(lineas, filaAId, t, ahora);
+            } catch (RuntimeException e) {
+                log.warn("Pedidos: fallo de ventas tras leer el Simulador: {}", e.getClass().getSimpleName());
+                avisos.add(AVISO_VENTAS);
+            }
+        }
         return avisos.isEmpty() ? null : String.join("; ", avisos);
     }
 

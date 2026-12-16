@@ -1,0 +1,439 @@
+package com.reparaciones.servidor.ventas;
+
+import com.reparaciones.servidor.idempotencia.RegistroIdempotencia;
+import com.reparaciones.servidor.pedidos.Canal;
+import com.reparaciones.servidor.pedidos.FilaPedido;
+import com.reparaciones.servidor.pedidos.FilaVista;
+import com.reparaciones.servidor.pedidos.FilasDAO;
+import com.reparaciones.servidor.pedidos.ImeiDuplicadoException;
+import com.reparaciones.servidor.pedidos.LecturaFilas;
+import com.reparaciones.servidor.pedidos.LecturaGuardada;
+import com.reparaciones.servidor.pedidos.VistaFilas;
+import com.reparaciones.servidor.security.UsuarioPrincipal;
+import org.junit.jupiter.api.Test;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+class VentasSimuladorControllerTest {
+
+    private static final ZoneId MADRID = ZoneId.of("Europe/Madrid");
+    private static final LocalDateTime AHORA = LocalDateTime.of(2026, 12, 15, 10, 0);
+    private static final LocalDate HOY = AHORA.toLocalDate();
+    private static final String IMEI = "350000000000001";
+    private static final String PEDIDO = "6605";
+
+    private final VentasDAO dao = mock(VentasDAO.class);
+    private final FilasDAO filasDao = mock(FilasDAO.class);
+    private final VistaFilas vista = mock(VistaFilas.class);
+    private final Volcador volcador = mock(Volcador.class);
+    private final Clock clock = Clock.fixed(AHORA.atZone(MADRID).toInstant(), MADRID);
+    private final UsuarioPrincipal logistica = new UsuarioPrincipal(1, "logistica", "", "SUPERTECNICO", 3);
+
+    private VentasSimuladorController controller(boolean escribir) {
+        return new VentasSimuladorController(new AjustesVentas(escribir, "", "Marketplace B2B SL", "hoja", "Registro actividad"),
+                dao, filasDao, vista, volcador, new RegistroIdempotencia(), clock);
+    }
+
+    private final VentasSimuladorController controller = controller(true);
+
+    private static int estado(Runnable r) {
+        return assertThrows(ResponseStatusException.class, r::run).getStatusCode().value();
+    }
+
+    private static String motivo(Runnable r) {
+        return assertThrows(ResponseStatusException.class, r::run).getReason();
+    }
+
+    private static FilaPedido fila(int id, String imei, LocalDateTime cerradaEn, String marca, String marcaNota) {
+        return new FilaPedido(id, LocalDate.of(2026, 12, 14), "Cliente Uno SL", "i13128AzulA", imei, PEDIDO, null, "SIMULADOR",
+                Canal.AMAZON, 1, cerradaEn, null, null, null, null, null, null, null, null, marca, marcaNota, null, null, null, null);
+    }
+
+    private static FilaVista vistaDe(int id, String imei) {
+        return new FilaVista(id, LocalDate.of(2026, 12, 14), "Cliente Uno SL", "i13128AzulA", imei, PEDIDO, null, "PENDIENTE", true,
+                null, null, null, null, false, null, null, null, null, "AMAZON");
+    }
+
+    private static EstadoLinea linea(int id, String lHoja, boolean okHoja, String lErp, Boolean okErp) {
+        return new EstadoLinea(id, 4, PEDIDO, "i13128AzulA", 1, lHoja, okHoja, lErp, okErp, null, null, 0, null, null, null);
+    }
+
+    private static EstadoLinea enConflicto(int id, String col, String hoja, String lErp, Boolean okErp) {
+        return new EstadoLinea(id, 4, PEDIDO, "i13128AzulA", 1, null, false, lErp, okErp, null, AHORA.minusMinutes(1), 0,
+                AHORA.minusMinutes(2), hoja, col);
+    }
+
+    private static VentasDAO.PedidoAbierto cabecera(String orderId, LocalDate facturadoEn) {
+        return new VentasDAO.PedidoAbierto(4, orderId, "Cliente Uno SL", HOY, "HOJA", null, "X", "Transferencia", facturadoEn, null, null);
+    }
+
+    /** El pedido 6605 con sus lineas, para que las escrituras puedan devolverlo releido. */
+    private void pedidoConLineas(LocalDate facturadoEn, EstadoLinea... lineas) {
+        List<VentasDAO.LineaAbierta> l = new ArrayList<>();
+        for (EstadoLinea e : lineas) l.add(new VentasDAO.LineaAbierta(e, null, null, null));
+        when(dao.pedido(PEDIDO)).thenReturn(new VentasDAO.Abiertos(List.of(cabecera(PEDIDO, facturadoEn)), Map.of(4, l), Map.of()));
+        Map<Integer, EstadoLinea> porId = new java.util.HashMap<>();
+        for (EstadoLinea e : lineas) porId.put(e.idFila(), e);
+        when(dao.estados(any())).thenAnswer(inv -> {
+            Map<Integer, EstadoLinea> r = new java.util.LinkedHashMap<>();
+            for (Integer id : inv.<Collection<Integer>>getArgument(0)) if (porId.containsKey(id)) r.put(id, porId.get(id));
+            return r;
+        });
+        when(vista.vistasDe(anyList())).thenAnswer(inv -> inv.<List<FilaPedido>>getArgument(0).stream()
+                .map(f -> vistaDe(f.id(), f.imei())).toList());
+    }
+
+    private void filas(FilaPedido... f) {
+        for (FilaPedido x : f) when(filasDao.porId(x.id())).thenReturn(Optional.of(x));
+        when(filasDao.porIds(any())).thenAnswer(inv -> {
+            List<FilaPedido> r = new ArrayList<>();
+            for (Integer id : inv.<Collection<Integer>>getArgument(0))
+                for (FilaPedido x : f) if (x.id() == id) r.add(x);
+            return r;
+        });
+    }
+
+    // ---------------------------------------------------------------- fase 2 apagada
+
+    @Test void conLaFase2ApagadaTodaEscrituraEs409SinTocarNada() {
+        VentasSimuladorController apagado = controller(false);
+        String msg = "La fase 2 del Simulador está apagada";
+        assertEquals(msg, motivo(() -> apagado.nota(7, new PeticionNota("Llega 29"), logistica, null)));
+        assertEquals(msg, motivo(() -> apagado.ok(7, new PeticionOk(true), logistica, null)));
+        assertEquals(msg, motivo(() -> apagado.espera(PEDIDO, new PeticionEspera(true), logistica, null)));
+        assertEquals(msg, motivo(() -> apagado.notaPedido(PEDIDO, new PeticionNota("x"), logistica, null)));
+        assertEquals(msg, motivo(() -> apagado.conflicto(7, new PeticionConflicto("HOJA"), logistica, null)));
+        assertEquals(409, estado(() -> apagado.ok(7, new PeticionOk(true), logistica, null)));
+        verifyNoInteractions(dao, filasDao);
+    }
+
+    @Test void conLaFase2ApagadaLaListaSigueYDiceQueNoEscribe() {
+        when(dao.abiertos(14, false, HOY)).thenReturn(new VentasDAO.Abiertos(List.of(), Map.of(), Map.of()));
+        when(volcador.estado()).thenReturn(new Volcador.Estado(null, null, null, 0));
+        when(filasDao.ultimaLectura(any())).thenReturn(Optional.empty());
+        ListaPedidosVenta l = controller(false).pedidos(false);
+        assertFalse(l.estado().escribir());
+        assertEquals(List.of(), l.pedidos());
+    }
+
+    // ---------------------------------------------------------------- nota de linea
+
+    @Test void unaNotaDe15CifrasEs400() {
+        filas(fila(7, null, null, null, null));
+        pedidoConLineas(null, linea(7, null, false, null, null));
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> controller.nota(7, new PeticionNota(" " + IMEI + " "), logistica, null));
+        assertEquals(400, e.getStatusCode().value());
+        assertEquals("Para un IMEI usa la celda del IMEI", e.getReason());
+        verify(dao, never()).quererL(anyInt(), any(), any());
+    }
+
+    @Test void unaNotaDeMasDe60Es400() {
+        filas(fila(7, null, null, null, null));
+        pedidoConLineas(null, linea(7, null, false, null, null));
+        assertEquals(400, estado(() -> controller.nota(7, new PeticionNota("x".repeat(61)), logistica, null)));
+        verify(dao, never()).quererL(anyInt(), any(), any());
+    }
+
+    @Test void laNotaSeRecortaYVaciaLaQuita() {
+        filas(fila(7, null, null, null, null));
+        pedidoConLineas(null, linea(7, null, false, null, null));
+        PedidoVentaVista p = controller.nota(7, new PeticionNota("  Llega 29 "), logistica, null);
+        verify(dao).quererL(7, "Llega 29", AHORA);
+        assertEquals(PEDIDO, p.orderId());
+        controller.nota(7, new PeticionNota("   "), logistica, null);
+        verify(dao).quererL(7, "", AHORA);
+        controller.nota(7, new PeticionNota(null), logistica, null);
+        verify(dao, times(2)).quererL(7, "", AHORA);
+    }
+
+    @Test void unaNotaEnUnaFilaConImeiEs409() {
+        filas(fila(7, IMEI, null, null, null));
+        pedidoConLineas(null, linea(7, IMEI, false, null, null));
+        assertEquals("Quita el IMEI antes de poner una nota", motivo(() -> controller.nota(7, new PeticionNota("Llega 29"), logistica, null)));
+        verify(dao, never()).quererL(anyInt(), any(), any());
+    }
+
+    @Test void unaNotaEnUnaFilaQueNoExisteEs404YEnUnaQueNoEsDelSimulador409() {
+        when(filasDao.porId(99)).thenReturn(Optional.empty());
+        assertEquals(404, estado(() -> controller.nota(99, new PeticionNota("x"), logistica, null)));
+        FilaPedido shippy = new FilaPedido(8, HOY, "AMZ", "i13128AzulA", null, "402-1", null, "SHIPPYPRO", Canal.AMAZON, 1, null);
+        when(filasDao.porId(8)).thenReturn(Optional.of(shippy));
+        assertEquals(409, estado(() -> controller.nota(8, new PeticionNota("x"), logistica, null)));
+        // Del Simulador pero sin linea de venta (el ERP no sigue ese pedido).
+        filas(fila(7, null, null, null, null));
+        when(dao.estados(any())).thenReturn(Map.of());
+        assertEquals(409, estado(() -> controller.nota(7, new PeticionNota("x"), logistica, null)));
+        verify(dao, never()).quererL(anyInt(), any(), any());
+    }
+
+    // ---------------------------------------------------------------- OK
+
+    @Test void elOkSinImeiEs409ConElTexto() {
+        filas(fila(7, null, null, null, null));
+        pedidoConLineas(null, linea(7, null, false, null, null));
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> controller.ok(7, new PeticionOk(true), logistica, null));
+        assertEquals(409, e.getStatusCode().value());
+        assertEquals("Para dar el OK hace falta el IMEI", e.getReason());
+        verify(dao, never()).quererOk(anyInt(), anyBoolean(), any(), any());
+    }
+
+    @Test void elOkSinCuerpoEs400() {
+        assertEquals(400, estado(() -> controller.ok(7, new PeticionOk(null), logistica, null)));
+    }
+
+    @Test void elOkEnUnPedidoFacturadoEs409() {
+        filas(fila(7, IMEI, null, null, null));
+        pedidoConLineas(HOY, linea(7, IMEI, false, null, null));
+        when(dao.facturadoDeFila(7)).thenReturn(true);
+        assertEquals("Este pedido ya está facturado", motivo(() -> controller.ok(7, new PeticionOk(true), logistica, null)));
+        verify(dao, never()).quererOk(anyInt(), anyBoolean(), any(), any());
+        // Solo la cabecera: no se carga el pedido entero para saberlo.
+        verify(dao, never()).pedido(any());
+    }
+
+    @Test void unaNotaEnUnPedidoFacturadoEs409() {
+        filas(fila(7, null, null, null, null));
+        pedidoConLineas(HOY, linea(7, null, false, null, null));
+        when(dao.facturadoDeFila(7)).thenReturn(true);
+        assertEquals("Este pedido ya está facturado", motivo(() -> controller.nota(7, new PeticionNota("Llega 29"), logistica, null)));
+        verify(dao, never()).quererL(anyInt(), any(), any());
+    }
+
+    @Test void elOkConImeiSeQuiereYQuitarloNoPideImei() {
+        filas(fila(7, IMEI, null, null, null), fila(8, null, null, null, null));
+        pedidoConLineas(null, linea(7, IMEI, false, null, null), linea(8, null, true, null, null));
+        controller.ok(7, new PeticionOk(true), logistica, null);
+        verify(dao).quererOk(7, true, 1, AHORA);
+        controller.ok(8, new PeticionOk(false), logistica, null);
+        verify(dao).quererOk(8, false, 1, AHORA);
+    }
+
+    // ---------------------------------------------------------------- espera
+
+    @Test void laEsperaPoneEsperaStockSoloEnLasVivasSinImeiNiMarca() {
+        filas(fila(7, null, null, null, null), fila(8, IMEI, null, null, null), fila(9, null, AHORA.minusDays(1), null, null),
+                fila(10, null, null, "EN_REVISION", "mirar"));
+        when(dao.filasDe(PEDIDO)).thenReturn(List.of(7, 8, 9, 10));
+        when(dao.existePedido(PEDIDO)).thenReturn(true);
+        when(filasDao.ponerMarca(anyInt(), any(), any(), any(), any(), any())).thenReturn(FilasDAO.Resultado.PUESTO);
+        pedidoConLineas(null, linea(7, null, false, null, null));
+
+        controller.espera(PEDIDO, new PeticionEspera(true), logistica, null);
+        verify(dao).espera(PEDIDO, true, 1, AHORA);
+        verify(filasDao).ponerMarca(eq(7), eq("ESPERA_STOCK"), eq("En espera (pedido)"), eq(""), eq(1), eq(AHORA));
+        verify(filasDao, times(1)).ponerMarca(anyInt(), any(), any(), any(), any(), any());
+    }
+
+    @Test void quitarLaEsperaQuitaSoloLasEsperaStockDelPedido() {
+        filas(fila(7, null, null, "ESPERA_STOCK", "En espera (pedido)"), fila(8, null, null, "ESPERA_STOCK", "Llega el lunes"),
+                fila(9, null, null, "EN_REVISION", "En espera (pedido)"));
+        when(dao.filasDe(PEDIDO)).thenReturn(List.of(7, 8, 9));
+        when(dao.existePedido(PEDIDO)).thenReturn(true);
+        when(filasDao.ponerMarca(anyInt(), any(), any(), any(), any(), any())).thenReturn(FilasDAO.Resultado.PUESTO);
+        pedidoConLineas(null, linea(7, null, false, null, null));
+
+        controller.espera(PEDIDO, new PeticionEspera(false), logistica, null);
+        verify(dao).espera(PEDIDO, false, 1, AHORA);
+        verify(filasDao).ponerMarca(eq(7), isNull(), isNull(), eq("ESPERA_STOCK"), eq(1), eq(AHORA));
+        verify(filasDao, times(1)).ponerMarca(anyInt(), any(), any(), any(), any(), any());
+    }
+
+    @Test void laEsperaDeUnPedidoQueNoExisteEs404YSinCuerpo400() {
+        when(dao.existePedido("1")).thenReturn(false);
+        assertEquals(404, estado(() -> controller.espera("1", new PeticionEspera(true), logistica, null)));
+        assertEquals(400, estado(() -> controller.espera(PEDIDO, new PeticionEspera(null), logistica, null)));
+        verify(dao, never()).espera(any(), anyBoolean(), any(), any());
+    }
+
+    // ---------------------------------------------------------------- nota del pedido
+
+    @Test void laNotaDelPedidoSeRecortaVaciaEsNulaYMasDe200Es400() {
+        when(dao.existePedido(PEDIDO)).thenReturn(true);
+        pedidoConLineas(null);
+        filas();
+        controller.notaPedido(PEDIDO, new PeticionNota("  Llamar antes "), logistica, null);
+        verify(dao).notaPedido(PEDIDO, "Llamar antes");
+        controller.notaPedido(PEDIDO, new PeticionNota(" "), logistica, null);
+        verify(dao).notaPedido(PEDIDO, null);
+        assertEquals(400, estado(() -> controller.notaPedido(PEDIDO, new PeticionNota("x".repeat(201)), logistica, null)));
+    }
+
+    // ---------------------------------------------------------------- conflictos
+
+    @Test void quedarseConLaHojaConUnImeiLoPoneEnLaFilaYResuelve() {
+        filas(fila(7, null, null, null, null));
+        pedidoConLineas(null, enConflicto(7, "L", IMEI, "Llega 29", null));
+        when(filasDao.ponerImei(7, IMEI, null, 1, AHORA)).thenReturn(FilasDAO.Resultado.PUESTO);
+        controller.conflicto(7, new PeticionConflicto("HOJA"), logistica, null);
+        verify(filasDao).ponerImei(7, IMEI, null, 1, AHORA);
+        verify(filasDao).soltarReservasPorPuesto(7, IMEI, 1, AHORA);
+        verify(dao).resolver(7, true, AHORA);
+    }
+
+    @Test void quedarseConLaHojaConElMismoImeiDeLaFilaNoLoVuelveAPoner() {
+        filas(fila(7, IMEI, null, null, null));
+        pedidoConLineas(null, enConflicto(7, "L", IMEI, "Llega 29", null));
+        controller.conflicto(7, new PeticionConflicto("HOJA"), logistica, null);
+        verify(filasDao, never()).ponerImei(anyInt(), any(), any(), any(), any());
+        verify(filasDao, never()).soltarReservasPorPuesto(anyInt(), any(), any(), any());
+        verify(dao).resolver(7, true, AHORA);
+    }
+
+    @Test void siSoltarLasReservasFallaElConflictoSeResuelveIgual() {
+        filas(fila(7, null, null, null, null));
+        pedidoConLineas(null, enConflicto(7, "L", IMEI, null, null));
+        when(filasDao.ponerImei(7, IMEI, null, 1, AHORA)).thenReturn(FilasDAO.Resultado.PUESTO);
+        when(filasDao.soltarReservasPorPuesto(7, IMEI, 1, AHORA)).thenThrow(new IllegalStateException("x"));
+        controller.conflicto(7, new PeticionConflicto("HOJA"), logistica, null);
+        verify(dao).resolver(7, true, AHORA);
+    }
+
+    @Test void quedarseConLaHojaConUnImeiDuplicadoEs409YNoResuelve() {
+        filas(fila(7, null, null, null, null));
+        pedidoConLineas(null, enConflicto(7, "L", IMEI, null, null));
+        ImeiDuplicadoException dup = new ImeiDuplicadoException("402-1", HOY, Canal.AMAZON, false);
+        when(filasDao.ponerImei(7, IMEI, null, 1, AHORA)).thenThrow(dup);
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> controller.conflicto(7, new PeticionConflicto("HOJA"), logistica, null));
+        assertEquals(409, e.getStatusCode().value());
+        assertEquals(dup.mensaje(), e.getReason());
+        verify(dao, never()).resolver(anyInt(), anyBoolean(), any());
+    }
+
+    @Test void quedarseConElErpOConUnaNotaDeLaHojaSoloResuelve() {
+        filas(fila(7, null, null, null, null), fila(8, null, null, null, null));
+        pedidoConLineas(null, enConflicto(7, "L", IMEI, "Llega 29", null), enConflicto(8, "L", "Llega 30", null, null));
+        controller.conflicto(7, new PeticionConflicto("ERP"), logistica, null);
+        verify(dao).resolver(7, false, AHORA);
+        controller.conflicto(8, new PeticionConflicto("HOJA"), logistica, null);
+        verify(dao).resolver(8, true, AHORA);
+        verify(filasDao, never()).ponerImei(anyInt(), any(), any(), any(), any());
+    }
+
+    /** I3: quedarse con la hoja cuando su L esta vacia (o es una nota) suelta el IMEI de la fila viva: vuelve al stock y la linea
+     *  queda abierta para picar otra vez (como quitar el IMEI en Pedidos). */
+    @Test void quedarseConLaHojaVaciaSueltaElImeiDeLaFilaViva() {
+        filas(fila(7, IMEI, null, null, null));
+        pedidoConLineas(null, enConflicto(7, "L", "", IMEI, null));
+        when(filasDao.ponerImei(7, null, null, 1, AHORA)).thenReturn(FilasDAO.Resultado.PUESTO);
+        controller.conflicto(7, new PeticionConflicto("HOJA"), logistica, null);
+        verify(filasDao).ponerImei(7, null, null, 1, AHORA);
+        verify(filasDao, never()).soltarReservasPorPuesto(anyInt(), any(), any(), any());
+        verify(dao).resolver(7, true, AHORA);
+    }
+
+    /** I3: si la fila ya estaba cerrada con el IMEI, se reabre sin el (si solo se le quitara, la siguiente lectura no la
+     *  emparejaria y daria de alta la linea otra vez). */
+    @Test void quedarseConUnaNotaDeLaHojaReabreLaFilaCerradaSinImei() {
+        filas(fila(7, IMEI, AHORA.minusHours(1), null, null));
+        pedidoConLineas(null, enConflicto(7, "L", "Llega 30", IMEI, null));
+        controller.conflicto(7, new PeticionConflicto("HOJA"), logistica, null);
+        verify(filasDao).corregirSimulador(7, null, AHORA);
+        verify(filasDao, never()).ponerImei(anyInt(), any(), any(), any(), any());
+        verify(dao).resolver(7, true, AHORA);
+    }
+
+    /** I5: una linea en error final (agoto los intentos) vuelve a la cola con «Volver a escribir lo del ERP». */
+    @Test void volverAEscribirUnaLineaEnErrorFinalLaReintenta() {
+        filas(fila(7, IMEI, null, null, null));
+        EstadoLinea enError = new EstadoLinea(7, 4, PEDIDO, "i13128AzulA", 1, "", false, IMEI, null, null, AHORA.minusHours(2),
+                VentasDAO.MAX_INTENTOS, null, null, null);
+        pedidoConLineas(null, enError);
+        controller.conflicto(7, new PeticionConflicto("ERP"), logistica, null);
+        verify(dao).reintentar(7, AHORA);
+        verify(dao, never()).resolver(anyInt(), anyBoolean(), any());
+        assertEquals(409, estado(() -> controller.conflicto(7, new PeticionConflicto("HOJA"), logistica, null)));
+    }
+
+    @Test void laVistaDiceSiLaLineaEstaEnErrorFinal() {
+        EstadoLinea enError = new EstadoLinea(7, 4, PEDIDO, "i13128AzulA", 1, "", false, IMEI, null, null, AHORA.minusHours(2),
+                VentasDAO.MAX_INTENTOS, null, null, null);
+        EstadoLinea reintentando = new EstadoLinea(8, 4, PEDIDO, "i13128AzulA", 2, "", false, IMEI, null, null, AHORA.minusHours(2),
+                VentasDAO.MAX_INTENTOS - 1, null, null, null);
+        assertTrue(VentasSimuladorController.linea(vistaDe(7, IMEI), new VentasDAO.LineaAbierta(enError, "x", null, null)).errorVolcado());
+        assertFalse(VentasSimuladorController.linea(vistaDe(8, IMEI), new VentasDAO.LineaAbierta(reintentando, "x", null, null)).errorVolcado());
+    }
+
+    @Test void unConflictoQueNoHayEs409YUnaEleccionRara400() {
+        filas(fila(7, null, null, null, null));
+        pedidoConLineas(null, linea(7, null, false, null, null));
+        assertEquals(409, estado(() -> controller.conflicto(7, new PeticionConflicto("HOJA"), logistica, null)));
+        assertEquals(400, estado(() -> controller.conflicto(7, new PeticionConflicto("AMBOS"), logistica, null)));
+        assertEquals(400, estado(() -> controller.conflicto(7, new PeticionConflicto(null), logistica, null)));
+        verify(dao, never()).resolver(anyInt(), anyBoolean(), any());
+    }
+
+    // ---------------------------------------------------------------- lista
+
+    @Test void laListaJuntaPedidosLineasYFilasYOrdenaPorNumeroDePedido() {
+        VentasDAO.PedidoAbierto p1 = new VentasDAO.PedidoAbierto(4, "999", "Cliente Uno SL", HOY, "HOJA", null, "X", "Transferencia",
+                null, AHORA, "Llamar");
+        VentasDAO.PedidoAbierto p2 = new VentasDAO.PedidoAbierto(5, "1000", "Cliente Uno SL", HOY, "ERP", "MP-1", null, null, null, null, null);
+        EstadoLinea conImei = new EstadoLinea(7, 4, "999", "i13128AzulA", 1, IMEI, true, null, null, null, null, 0, null, null, null);
+        EstadoLinea conNota = new EstadoLinea(8, 4, "999", "i13128AzulA", 2, null, false, "Llega 29", true, AHORA, AHORA, 2, null, null, null);
+        EstadoLinea notaHoja = new EstadoLinea(9, 5, "1000", "i13128AzulA", 1, "Llega 30", false, null, null, null, null, 0,
+                AHORA, "OK", "M");
+        when(dao.abiertos(14, true, HOY)).thenReturn(new VentasDAO.Abiertos(List.of(p1, p2),
+                Map.of(4, List.of(new VentasDAO.LineaAbierta(conImei, null, "Tarifa", new BigDecimal("500")),
+                                new VentasDAO.LineaAbierta(conNota, "fallo", null, null)),
+                        5, List.of(new VentasDAO.LineaAbierta(notaHoja, null, null, null))),
+                Map.of(4, List.of(new VentasDAO.Complemento(3, "GLS24", 1, new BigDecimal("5"))))));
+        filas(fila(7, IMEI, null, null, null), fila(8, null, null, null, null), fila(9, null, null, null, null));
+        when(vista.vistasDe(anyList())).thenAnswer(inv -> inv.<List<FilaPedido>>getArgument(0).stream()
+                .map(f -> vistaDe(f.id(), f.imei())).toList());
+        when(volcador.estado()).thenReturn(new Volcador.Estado(AHORA, AHORA.minusMinutes(1), null, 2));
+        when(dao.pendientesViejas(AHORA.minusMinutes(15))).thenReturn(1);
+        LocalDateTime leida = AHORA.minusMinutes(3);
+        when(filasDao.ultimaLectura(Set.of(LecturaFilas.OK))).thenReturn(Optional.of(new LecturaGuardada(1, AHORA.minusMinutes(4), leida,
+                LecturaFilas.OK, 10, null, null)));
+
+        ListaPedidosVenta l = controller.pedidos(true);
+
+        assertTrue(l.estado().escribir());
+        assertEquals(leida, l.estado().ultimaLectura());
+        assertEquals(AHORA.minusMinutes(1), l.estado().ultimaPasadaBuena());
+        assertEquals(2, l.estado().pendientes());
+        assertEquals(1, l.estado().pendientesViejas());
+        assertEquals(List.of("1000", "999"), l.pedidos().stream().map(PedidoVentaVista::orderId).toList());
+        PedidoVentaVista a = l.pedidos().get(1);
+        assertTrue(a.enEspera());
+        assertFalse(a.facturado());
+        assertEquals("Llamar", a.nota());
+        assertEquals(1, a.complementos().size());
+        assertEquals("GLS24", a.complementos().get(0).sku());
+        LineaVentaVista l7 = a.lineas().get(0), l8 = a.lineas().get(1);
+        assertEquals(7, l7.fila().idFila());
+        assertNull(l7.nota(), "un IMEI no es nota");
+        assertTrue(l7.ok(), "sin OK del ERP manda el de la hoja");
+        assertEquals("Tarifa", l7.avisoPrecio());
+        assertEquals(new BigDecimal("500"), l7.precio());
+        assertEquals("Llega 29", l8.nota());
+        assertTrue(l8.ok());
+        assertTrue(l8.pendiente());
+        assertEquals(2, l8.intentos());
+        assertEquals("fallo", l8.ultimoError());
+        assertNull(l8.conflictoColumna());
+        LineaVentaVista l9 = l.pedidos().get(0).lineas().get(0);
+        assertEquals("Llega 30", l9.nota(), "sin L del ERP, la nota de la hoja");
+        assertEquals("M", l9.conflictoColumna());
+        assertEquals("OK", l9.conflictoHoja());
+        assertEquals("", l9.conflictoErp());
+    }
+}

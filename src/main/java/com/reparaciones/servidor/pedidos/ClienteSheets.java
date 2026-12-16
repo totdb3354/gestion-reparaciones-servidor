@@ -109,8 +109,8 @@ public class ClienteSheets {
         for (String o : formato.obligatorias())
             if (!columnas.containsKey(o)) throw new FormatoHojaException("Falta la columna «" + o + "» en «" + pestana + "»");
         int total = filasDeLaPestana(hoja, pestana);
-        int ancho = Stream.concat(formato.obligatorias().stream(), formato.opcionales().stream())
-                .filter(columnas::containsKey).mapToInt(columnas::get).max().orElse(0);
+        int ancho = Math.max(formato.ultimaColumnaMinima(), Stream.concat(formato.obligatorias().stream(), formato.opcionales().stream())
+                .filter(columnas::containsKey).mapToInt(columnas::get).max().orElse(0));
         String ultima = letra(ancho);
         List<TablaHoja.Fila> lista = new ArrayList<>();
         // En long: con cuantas = Integer.MAX_VALUE la resta no debe desbordar (sale negativo y la primera fila es la 2).
@@ -125,6 +125,22 @@ public class ClienteSheets {
             }
         }
         return new TablaHoja(columnas, lista);
+    }
+
+    /** Las notas de las celdas de una columna entre dos filas (incluidas): número real de fila → texto de la nota, solo las que no
+     *  están vacías. Se pide solo el campo {@code note}; basta el alcance de solo lectura. */
+    public Map<Integer, String> notas(String hoja, String pestana, String columna, int desde, int hasta)
+            throws IOException, InterruptedException {
+        String rango = "'" + pestana.replace("'", "''") + "'!" + columna + desde + ":" + columna + hasta;
+        JsonNode r = pedir(hoja, "?ranges=" + codificar(rango) + "&fields=sheets.data.rowData.values.note");
+        Map<Integer, String> notas = new HashMap<>();
+        int i = 0;
+        for (JsonNode fila : r.path("sheets").path(0).path("data").path(0).path("rowData")) {
+            String nota = fila.path("values").path(0).path("note").asText("");
+            if (!nota.isBlank()) notas.put(desde + i, nota);
+            i++;
+        }
+        return notas;
     }
 
     /** Cuántas filas tiene la pestaña en la hoja (con las vacías del final); lanza {@link FormatoHojaException} si no existe. */

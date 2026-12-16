@@ -759,4 +759,14 @@ class FilasDAOTest {
         assertEquals(LocalDateTime.of(2026, 11, 24, 9, 0), f.sinStockEn());
         assertNull(fila(1, "AMZ", null).imeiReservado(), "una fila nueva sale sin reserva");
     }
+
+    @Test void porIdsPideEnTandasYVacioNoToca() {
+        assertTrue(dao.porIds(java.util.List.of()).isEmpty());
+        verifyNoInteractions(jdbc);
+        java.util.List<Integer> ids = new java.util.ArrayList<>();
+        for (int i = 1; i <= 600; i++) ids.add(i);
+        when(jdbc.query(anyString(), any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class))).thenReturn(new java.util.ArrayList<>());
+        dao.porIds(ids);
+        verify(jdbc, times(2)).query(contains(" WHERE ID_FILA IN (?"), any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class));
+    }
 }

@@ -212,6 +212,34 @@ class VistaFilasTest {
         assertFalse(f.get(0).editable());
     }
 
+    @Test void conFase2SoloSonEditablesLasDelSimuladorQueSigueElErp() {
+        ParticipanteSimulador participante = mock(ParticipanteSimulador.class);
+        when(participante.fase2()).thenReturn(true);
+        VistaFilas conFase2 = new VistaFilas(dao, nsys, taller, Clock.fixed(AHORA.atZone(MADRID).toInstant(), MADRID), null, participante);
+        FilaPedido seguida = new FilaPedido(6, LocalDate.of(2026, 11, 5), "SIM", "i13128AzulA", null, "P-6", null,
+                "SIMULADOR", Canal.AMAZON, 1, null);
+        FilaPedido noSeguida = new FilaPedido(8, LocalDate.of(2026, 11, 5), "SIM", "i13128AzulA", null, "P-8", null,
+                "SIMULADOR", Canal.AMAZON, 1, null);
+        FilaPedido shippy = new FilaPedido(9, LocalDate.of(2026, 11, 5), "AMZ", "i13128AzulA", null, "P-9", null,
+                "SHIPPYPRO", Canal.AMAZON, 1, null);
+        when(participante.seguidas(List.of(6, 8))).thenReturn(Set.of(6));
+        List<FilaVista> v = conFase2.vistasDe(List.of(seguida, noSeguida, shippy));
+        assertTrue(v.get(0).editable());
+        assertFalse(v.get(1).editable(), "una linea del Simulador que el ERP no sigue solo se cambia en la hoja");
+        assertTrue(v.get(2).editable());
+        verify(participante, times(1)).seguidas(any());
+    }
+
+    @Test void sinFase2NingunaDelSimuladorEsEditableYNoSePreguntaAVentas() {
+        ParticipanteSimulador participante = mock(ParticipanteSimulador.class);
+        when(participante.fase2()).thenReturn(false);
+        VistaFilas sinFase2 = new VistaFilas(dao, nsys, taller, Clock.fixed(AHORA.atZone(MADRID).toInstant(), MADRID), null, participante);
+        FilaPedido sim = new FilaPedido(6, LocalDate.of(2026, 11, 5), "SIM", "i13128AzulA", null, "P-6", null,
+                "SIMULADOR", Canal.AMAZON, 1, null);
+        assertFalse(sinFase2.vistasDe(List.of(sim)).get(0).editable());
+        verify(participante, never()).seguidas(any());
+    }
+
     @Test void elEstadoLaEdicionYLosDatosDelEnvioDeCadaFila() {
         when(dao.delPeriodo(any(), any())).thenReturn(List.of(
                 fila(1, null, null), fila(2, null, AHORA.minusDays(2)), enviada(3, null),
