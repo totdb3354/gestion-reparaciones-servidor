@@ -1,5 +1,7 @@
 package com.reparaciones.servidor.estadisticas;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 import java.time.LocalDate;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -11,9 +13,10 @@ public final class Anotacion {
 
     public static final double MIN_LAVADOS_ESPERADOS = 5;
 
-    public record Fila(String ambitoId, String nombre, boolean media, int telefonos, Double lineasPorTelefono,
-                       Double pctTareaComentada, Double pctLavado, Double lavadoFrenteEsperado, Double abrirCerrarPor100,
-                       Double pctOtroSinComentario) {}
+    @Schema(name = "FilaAnotacion")
+    public record Fila(String ambitoId, String nombre, boolean media, int telefonos, @Schema(nullable = true) Double lineasPorTelefono,
+                       @Schema(nullable = true) Double pctTareaComentada, @Schema(nullable = true) Double pctLavado, @Schema(nullable = true) Double lavadoFrenteEsperado, @Schema(nullable = true) Double abrirCerrarPor100,
+                       @Schema(nullable = true) Double pctOtroSinComentario) {}
 
     /** Un teléfono-día con batería o chasis: su modelo y si se le lavó la cámara. */
     private record Td(int tec, String modelo, boolean lav) {}

@@ -1,5 +1,7 @@
 package com.reparaciones.servidor.estadisticas;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -9,6 +11,7 @@ public final class Composicion {
 
     private Composicion() {}
 
+    @Schema(name = "BarraPuntos")
     public record Barra(String ambitoId, String nombre, boolean media, double total, Map<String, Double> porCategoria) {}
 
     public static Barra de(Foto f, Ambito a, Indicadores.Seleccion s, boolean media) {

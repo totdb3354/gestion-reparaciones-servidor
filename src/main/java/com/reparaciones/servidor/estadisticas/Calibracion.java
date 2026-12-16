@@ -1,5 +1,7 @@
 package com.reparaciones.servidor.estadisticas;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 import java.time.LocalDate;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -12,7 +14,8 @@ public final class Calibracion {
     public static final int SEMANAS = 13, MIN_CASOS = 8, MIN_MEDIANA = 8, MAX_HUECO = 90, MINUTOS_PUNTO = 15;
     public static final double MAX_TANDA_PCT = 40, CRISTALES_POR_DIA = 12;
 
-    public record Fila(String tarea, double puntos, Double estandarMin, Double medidoMin, Double desviacionPct, String base,
+    @Schema(name = "FilaCalibracion")
+    public record Fila(String tarea, double puntos, @Schema(nullable = true) Double estandarMin, @Schema(nullable = true) Double medidoMin, @Schema(nullable = true) Double desviacionPct, @Schema(nullable = true) String base,
                        boolean porUnidades) {}
 
     private static final Map<Tarea, String> NOMBRES = Map.of(Tarea.BATERIA, "Batería", Tarea.CHASIS, "Chasis",

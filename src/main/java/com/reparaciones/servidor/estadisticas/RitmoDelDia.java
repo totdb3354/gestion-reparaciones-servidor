@@ -1,5 +1,7 @@
 package com.reparaciones.servidor.estadisticas;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 import com.reparaciones.servidor.util.Horario;
 
 import java.time.DayOfWeek;
@@ -17,12 +19,17 @@ public final class RitmoDelDia {
     public static final double MAX_TANDA = 0.6;
     static final int MANANA_A = 8 * 60 + 30, MANANA_B = 14 * 60, MEDIODIA_B = 15 * 60, FIN_DIA = 24 * 60;
 
+    @Schema(name = "FranjaRitmo")
     public record Franja(String hora, double puntosPorHora, double horasPresencia) {}
-    public record Fila(Integer idTec, String nombre, boolean fiable, String motivo, Double manana, Double mediodia, Double tarde,
-                       Double tardeFrenteManana, int dias) {}
-    public record Mes(String mes, Double manana, Double tarde, Double tardeFrenteManana, int dias) {}
-    public record UltimaHora(Integer idTec, String nombre, String ultimaMediana, Double pctSinCierreDesde1700,
-                             Double pctSinCierreDesde1730, Double puntosHora1718, Double puntosHora173018, Double frenteManana, int dias) {}
+    @Schema(name = "FilaRitmo")
+    public record Fila(@Schema(nullable = true) Integer idTec, String nombre, boolean fiable, @Schema(nullable = true) String motivo, @Schema(nullable = true) Double manana, @Schema(nullable = true) Double mediodia, @Schema(nullable = true) Double tarde,
+                       @Schema(nullable = true) Double tardeFrenteManana, int dias) {}
+    @Schema(name = "MesRitmo")
+    public record Mes(String mes, @Schema(nullable = true) Double manana, @Schema(nullable = true) Double tarde, @Schema(nullable = true) Double tardeFrenteManana, int dias) {}
+    @Schema(name = "UltimaHoraRitmo")
+    public record UltimaHora(@Schema(nullable = true) Integer idTec, String nombre, @Schema(nullable = true) String ultimaMediana, @Schema(nullable = true) Double pctSinCierreDesde1700,
+                             @Schema(nullable = true) Double pctSinCierreDesde1730, @Schema(nullable = true) Double puntosHora1718, @Schema(nullable = true) Double puntosHora173018, @Schema(nullable = true) Double frenteManana, int dias) {}
+    @Schema(name = "RitmoDia")
     public record Resultado(List<Franja> curva, Fila taller, List<Fila> tecnicos, List<Mes> meses, UltimaHora ultimaTaller,
                             List<UltimaHora> ultimaTecnicos) {}
 

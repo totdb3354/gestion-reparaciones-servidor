@@ -774,6 +774,21 @@ class OpenApiContractTest {
         assertNoNullable(esquemas, "CargaTecnicosRespuestaFilaCarga", "horasHoy", "horarioPropio");
     }
 
+    /** 1.12.0: Estadísticas, subproyecto 1. */
+    @Test void elContratoPublicaLasEstadisticas() throws Exception {
+        String token = jwtUtil.generateToken(new UsuarioPrincipal(1, "admin", "", "ADMIN", null));
+        var res = mvc.perform(get("/v3/api-docs").header("Authorization", "Bearer " + token)).andReturn().getResponse();
+        assertEquals(200, res.getStatus());
+        JsonNode paths = JSON.readTree(res.getContentAsString()).get("paths");
+        for (String p : List.of("/api/estadisticas/periodos", "/api/estadisticas/dia", "/api/estadisticas/equipo",
+                "/api/estadisticas/productividad", "/api/estadisticas/metodo"))
+            assertTrue(paths.path(p).has("get"), "falta GET " + p);
+        JsonNode esquemas = JSON.readTree(res.getContentAsString()).path("components").path("schemas");
+        for (String s : List.of("EstPeriodos", "EstDia", "EstEquipo", "EstProductividad", "EstMetodo", "KpiEstadisticas",
+                "FilaRitmo", "FilaCalibracion", "FilaAnotacion", "ControlDatos", "BarraPuntos", "RitmoDia"))
+            assertTrue(esquemas.has(s), "falta el esquema " + s);
+    }
+
     @Test void lasRutasRetiradasYaNoExisten() throws Exception {
         String token = jwtUtil.generateToken(new UsuarioPrincipal(1, "admin", "", "ADMIN", null));
         var res = mvc.perform(get("/v3/api-docs").header("Authorization", "Bearer " + token)).andReturn().getResponse();

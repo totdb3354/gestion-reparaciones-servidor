@@ -1,5 +1,7 @@
 package com.reparaciones.servidor.estadisticas;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -15,23 +17,31 @@ public final class Referencias {
 
     public record Objetivo(double nivel, double resto, double objetivo, boolean mantener) {}
 
-    public record Frase(String tono, String nombre, String texto) {}
+    @Schema(name = "FraseDestacable")
+    public record Frase(String tono, @Schema(nullable = true) String nombre, String texto) {}
 
+    /** Los 6 meses de un técnico, guardados en la foto (lo piden el objetivo, la fila y «lo más destacable»). */
+    public static Kpi seisMeses(Foto f, int idTec) {
+        return f.memo("k6:" + idTec, () -> Indicadores.kpi(f, Indicadores.tecnico(f, idTec),
+                Indicadores.Seleccion.de(f.calendario().seisMeses())));
+    }
+
+    /** No se guarda entero (no puede llamar a {@code memo} desde un cálculo guardado): guarda sus dos piezas pesadas. */
     public static Optional<Objetivo> objetivo(Foto f, int idTec) {
-        return f.memo("objetivo:" + idTec, () -> calcularObjetivo(f, idTec));
+        return calcularObjetivo(f, idTec);
     }
 
     private static Optional<Objetivo> calcularObjetivo(Foto f, int idTec) {
         TecnicoEst t = f.tecnicos().get(idTec);
         if (t == null || !t.papel().cuentaEnRitmo()) return Optional.empty();
-        var seis = Indicadores.Seleccion.de(f.calendario().seisMeses());
-        Kpi yo = Indicadores.kpi(f, Indicadores.tecnico(f, idTec), seis);
+        Kpi yo = seisMeses(f, idTec);
         if (yo.puntosPorJornada() == null || yo.jornadas() < Calendario.minJornadas(Calendario.Tipo.ULT6M)) return Optional.empty();
         Set<Integer> resto = f.tecnicos().values().stream()
                 .filter(x -> x.idTec() != idTec && x.papel() == t.papel())
                 .map(TecnicoEst::idTec).collect(Collectors.toSet());
         if (resto.isEmpty()) return Optional.empty();
-        Kpi r = Indicadores.kpi(f, new Ambito("resto", "", Ambito.Tipo.GRUPO, resto, t.papel().grupo()), seis);
+        Kpi r = f.memo("resto6:" + idTec, () -> Indicadores.kpi(f, new Ambito("resto", "", Ambito.Tipo.GRUPO, resto, t.papel().grupo()),
+                Indicadores.Seleccion.de(f.calendario().seisMeses())));
         if (r.puntosPorJornada() == null) return Optional.empty();
         double nivel = yo.puntosPorJornada(), media = r.puntosPorJornada();
         boolean peor = nivel < media;
@@ -60,11 +70,10 @@ public final class Referencias {
         if (p.tipo() == Calendario.Tipo.ULT6M) return List.of();
         record Caso(TecnicoEst t, double r, double ppj, double ppj6) {}
         List<Caso> malos = new ArrayList<>(), buenos = new ArrayList<>();
-        var seis = Indicadores.Seleccion.de(f.calendario().seisMeses());
         for (TecnicoEst t : f.tecnicos().values()) {
             if (!t.papel().cuentaEnRitmo()) continue;
             Kpi k = Indicadores.kpi(f, Indicadores.tecnico(f, t.idTec()), Indicadores.Seleccion.de(p));
-            Kpi k6 = Indicadores.kpi(f, Indicadores.tecnico(f, t.idTec()), seis);
+            Kpi k6 = seisMeses(f, t.idTec());
             if (k.jornadas() < MIN_JORNADAS_DESTACABLE || k.puntosPorJornada() == null || k6.puntosPorJornada() == null) continue;
             double r = k.puntosPorJornada() / k6.puntosPorJornada() - 1;
             if (r <= -DESTACA) malos.add(new Caso(t, r, k.puntosPorJornada(), k6.puntosPorJornada()));

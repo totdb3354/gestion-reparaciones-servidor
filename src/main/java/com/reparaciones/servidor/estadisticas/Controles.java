@@ -1,5 +1,7 @@
 package com.reparaciones.servidor.estadisticas;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -10,6 +12,7 @@ public final class Controles {
 
     private Controles() {}
 
+    @Schema(name = "ControlDatos")
     public record Control(String estado, String control, String valor, String umbral, String detalle) {}
 
     static final DateTimeFormatter DMY = DateTimeFormatter.ofPattern("dd-MM-yyyy");
