@@ -70,7 +70,9 @@ public final class Indicadores {
         List<Evento> sel = seleccionados(f, a, s);
         if (sel.isEmpty()) return Kpi.VACIO;
         boolean taller = a.tipo() == Ambito.Tipo.TALLER;
-        boolean porTecnico = a.tipo() == Ambito.Tipo.TECNICO || a.tipo() == Ambito.Tipo.APOYO;
+        // Como indicadores.py: col_rep = "rep" si el ámbito tiene un solo técnico (tt de len 1), si no "rep_tel".
+        // Así un grupo de una persona cuenta sus reparaciones, no las del teléfono; el taller (tecnicos null) cuenta por teléfono.
+        boolean porTecnico = a.tecnicos() != null && a.tecnicos().size() == 1;
         Set<String> tel = new HashSet<>(), total = new HashSet<>(), telX = new HashSet<>(), apoyo = new HashSet<>(), reps = new HashSet<>();
         Set<LocalDate> diasTrabajo = new HashSet<>(), diasExtra = new HashSet<>();
         double pts = 0, ptsX = 0;
@@ -97,6 +99,7 @@ public final class Indicadores {
         Set<LocalDate> diasJ = new HashSet<>();
         for (Jornadas.DiaJornada d : Jornadas.jornadas(ritmo, f.horarios())) {
             double h = d.horas();
+            // Con corte, cada día seleccionado cuenta solo hasta esa hora (para «hoy» y los mismos días de la semana con que se compara).
             if (s.corte() != null) {
                 Horario.Franja fr = f.horarios().de(d.idTec(), d.dia()).franjaDe(d.dia().getDayOfWeek());
                 h *= fr == null ? 0 : Jornadas.fraccionHasta(fr, s.corte());

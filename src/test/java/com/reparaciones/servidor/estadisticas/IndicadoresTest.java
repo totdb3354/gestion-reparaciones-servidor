@@ -65,6 +65,16 @@ class IndicadoresTest {
         assertEquals(2.25, t.jornadas(), 1e-9);
     }
 
+    @Test void unGrupoDeUnaPersonaCuentaComoUnTecnico() {
+        String t = imeiNuevo();
+        // Dos cierres de C con más de unionDias (3) de hueco, en días laborables; A cierra en medio y une el teléfono.
+        LocalDate d1 = LocalDate.of(2026, 12, 1), d7 = LocalDate.of(2026, 12, 7);
+        var f = foto(AHORA, TODOS, List.of(fila('G', 6, t, d1.atTime(10, 0), "gi14negra", null),
+                fila('G', 6, t, d7.atTime(10, 0), "gi14negra", null), r(1, t, LocalDate.of(2026, 12, 4).atTime(10, 0), "bati13")));
+        assertEquals(2, Indicadores.kpi(f, Indicadores.grupo(f, "cristal"), dias(d1, d7)).telefonos());   // por técnico, como el programa externo
+        assertEquals(1, Indicadores.kpi(f, Indicadores.taller(), dias(d1, d7)).telefonos());              // por teléfono
+    }
+
     @Test void noCuentaNoEntraEnNada() {
         var f = foto(AHORA, TODOS, List.of(r(5, imeiNuevo(), LUN.atTime(10, 0), "bati13")));
         assertEquals(0, Indicadores.kpi(f, Indicadores.taller(), dias(LUN, LUN)).telefonosTotal());

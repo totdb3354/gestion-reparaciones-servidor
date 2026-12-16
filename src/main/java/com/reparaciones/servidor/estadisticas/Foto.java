@@ -65,6 +65,11 @@ public record Foto(LocalDateTime calculadoA, Valores valores, Map<Integer, Tecni
         return n;
     }
 
+    /**
+     * Devuelve el valor guardado para {@code clave} o lo calcula con {@code calculo}. El cálculo no puede llamar a
+     * {@code memo} (ni a nada que lo llame): {@code ConcurrentHashMap.computeIfAbsent} prohíbe las actualizaciones
+     * recursivas y mantiene el bloqueo del bin mientras calcula.
+     */
     @SuppressWarnings("unchecked")
     public <T> T memo(String clave, Supplier<T> calculo) {
         return (T) memo.computeIfAbsent(clave, k -> calculo.get());
