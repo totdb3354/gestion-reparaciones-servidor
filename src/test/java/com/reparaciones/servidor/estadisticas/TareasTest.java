@@ -77,6 +77,27 @@ class TareasTest {
         assertEquals(1, res.pulirRepetidos());
     }
 
+    @Test void piezaEscritaALaManoSeLeeComoSuTarea() {
+        var e = ev(r("maq laser", null), r("abrir tapa", null), r("lavado cam", null), r("pulir x", null),
+                g("abrir tapa", null));
+        assertEquals(List.of(Tarea.LASER, Tarea.ABRIR, Tarea.OTRO, Tarea.PULIDO, Tarea.ABRIR),
+                e.stream().map(Evento::tarea).toList());
+        assertEquals("lavado/limpieza", e.get(2).detalle());
+    }
+
+    @Test void unOtroQueSoloAnotaPantallaRotaNoCuentaComoIMEIMalo() {
+        var res = Tareas.eventos(List.of(new FilaTrabajo("R1", 1, "123", L10, "otroi13", "pantalla rota")));
+        assertTrue(res.eventos().isEmpty());
+        assertTrue(res.imeiNoValido().isEmpty());
+    }
+
+    @Test void lamismaPiezaEnDosDiasOEnDosTecnicosCuentaDos() {
+        var dosDias = ev(r("bati13", null), new FilaTrabajo("R2", 1, IMEI, L10.plusDays(1), "bati13", null));
+        assertEquals(2, dosDias.size());
+        var dosTecnicos = ev(r("bati13", null), new FilaTrabajo("R2", 2, IMEI, L10, "bati13", null));
+        assertEquals(2, dosTecnicos.size());
+    }
+
     @Test void piezasDeDosCaracteresOMenosNoCuentan() {
         assertTrue(ev(r("ab", null)).isEmpty());
     }

@@ -58,11 +58,9 @@ public final class Tareas {
                 || ROTA_PANT.matcher(textoNorm).find();
     }
 
-    /** Tarea y detalle de un «otro» de reparación, o null si solo anota una pantalla rota. */
-    private static Object[] deOtro(String texto) {
-        String cat = categoriaOtro(texto);
-        boolean sinTarea = cat.startsWith("otro: ") || cat.equals("sin comentario");
-        if (anotaPantallaRota(texto) && sinTarea) return null;
+    /** Tarea y detalle de una categoría ya leída (programa externo, _categoria_otro): las tareas con nombre, o OTRO con la
+     *  categoría como detalle (lavado/limpieza, altavoz…). Lo usan los «otro» y las piezas escritas a mano. */
+    private static Object[] deCategoria(String cat) {
         return switch (cat) {
             case "sin comentario" -> new Object[]{Tarea.SIN_COMENTARIO, null};
             case "abrir" -> new Object[]{Tarea.ABRIR, null};
@@ -72,6 +70,14 @@ public final class Tareas {
             case "pulir" -> new Object[]{Tarea.PULIR, null};
             default -> new Object[]{Tarea.OTRO, cat};
         };
+    }
+
+    /** Tarea y detalle de un «otro» de reparación, o null si solo anota una pantalla rota. */
+    private static Object[] deOtro(String texto) {
+        String cat = categoriaOtro(texto);
+        boolean sinTarea = cat.startsWith("otro: ") || cat.equals("sin comentario");
+        if (anotaPantallaRota(texto) && sinTarea) return null;
+        return deCategoria(cat);
     }
 
     /** Pieza con código (no «otro») → tarea y detalle (programa externo, _tarea_pieza). */
@@ -84,10 +90,11 @@ public final class Tareas {
         if (p.startsWith("carg")) return new Object[]{Tarea.PUERTO_CARGA, null};
         if (p.startsWith("dg")) return new Object[]{Tarea.DIGITALIZADOR, null};
         if (p.startsWith("tapa")) return new Object[]{Tarea.TAPA, null};
-        // tarea escrita a mano en vez de un código: se lee como un comentario
+        // tarea escrita a mano en vez de un código: es la tarea que dice, o un comentario
         if (p.contains(" ") || !CON_MODELO.matcher(p).find()) {
             String cat = categoriaOtro(norm(p));
-            return new Object[]{Tarea.OTRO, cat.startsWith("otro: ") ? "pieza desconocida" : cat};
+            if (cat.startsWith("otro: ")) return new Object[]{Tarea.OTRO, "pieza desconocida"};
+            return deCategoria(cat);
         }
         return new Object[]{Tarea.OTRO, "pieza desconocida"};
     }
@@ -114,7 +121,6 @@ public final class Tareas {
             if (f.tipo() == null) { sinPiezas.add(f); continue; }
             String p = f.tipo().strip().toLowerCase(Locale.ROOT);
             if (p.length() <= 2) continue;
-            if (!IMEI.matcher(imei).matches()) { malos.add(f); continue; }
             String texto = norm(f.observaciones());
             Object[] td;
             if (clase == 'G') {
@@ -132,8 +138,9 @@ public final class Tareas {
                 } else td = dePieza(p);
             } else {
                 td = p.startsWith("otro") ? deOtro(texto) : dePieza(p);
-                if (td == null) continue;                       // solo anota una pantalla rota
+                if (td == null) continue;                       // solo anota una pantalla rota (antes del IMEI, como el programa externo)
             }
+            if (!IMEI.matcher(imei).matches()) { malos.add(f); continue; }
             crudos.add(new Evento(f.idTec(), imei, f.cierre(), (Tarea) td[0], (String) td[1], p, clase, modelo(p),
                     null, null, false, 0));
         }
