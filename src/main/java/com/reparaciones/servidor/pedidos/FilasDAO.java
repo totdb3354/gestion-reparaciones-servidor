@@ -20,6 +20,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
@@ -198,6 +199,9 @@ public class FilasDAO {
             + " AND CERRADA_EN IS NULL AND MARCA IS NULL AND (IMEI IS NULL OR IMEI = '')"
             + " AND EXISTS (SELECT 1 FROM Pedido_fila b WHERE b.ID_FILA = ? AND b.IMEI = ? AND b.CERRADA_EN IS NULL"
             + " AND (b.MARCA IS NULL OR b.MARCA <> 'CANCELADO')) ORDER BY ID_FILA";
+    /** 1.8.0: los apuntes RESERVADO de las filas {@code (%s)}, del mas antiguo al mas reciente (el ultimo manda). */
+    static final String SQL_RESERVADO_DE_FILAS = "SELECT ID_FILA, IMEI_NUEVO, DETALLE FROM Pedido_fila_cambio WHERE TIPO = 'RESERVADO'"
+            + " AND ID_FILA IN (%s) ORDER BY ID_CAMBIO";
     /** Ancho de Pedido_fila.IMEI_RESERVADO: un IMEI/SN mas largo no se reserva (cortarlo lo haria otro movil). */
     static final int ANCHO_RESERVADO = 20;
     /** Ancho de Pedido_fila_cambio.DETALLE. */
@@ -850,6 +854,11 @@ public class FilasDAO {
         boolean esperando() {
             return ("SHIPPYPRO".equals(origen) || SincroSimulador.ORIGEN.equals(origen)) && cerradaEn == null && marca == null && sinImei() && reservado == null;
         }
+
+        /** 1.8.0: viva, de ShippyPro o del Simulador, sin marca, sin IMEI y con reserva: la que puede cambiar a un puesto mejor. */
+        boolean mejorable() {
+            return ("SHIPPYPRO".equals(origen) || SincroSimulador.ORIGEN.equals(origen)) && cerradaEn == null && marca == null && sinImei() && reservado != null;
+        }
     }
 
     /** La fila bloqueada para la reserva (READ COMMITTED en el metodo que llama, como {@link #ponerImei}); vacio si no existe. */
@@ -872,6 +881,45 @@ public class FilasDAO {
         jdbc.update(SQL_RESERVAR, limpio, t, idFila);
         jdbc.update(SQL_CAMBIO_RESERVA, idFila, null, t, null, limpio, CambioImei.RESERVADO, AnchosNsys.corta(porque, ANCHO_DETALLE));
         return true;
+    }
+
+    /** 1.8.0: cambia la reserva de la fila de {@code imeiViejo} a {@code imeiNuevo} (un movil de un puesto mejor; lo decide
+     *  {@link Reservas}). Solo si, con la fila bloqueada, sigue viva, de ShippyPro o del Simulador, sin marca, sin IMEI y con
+     *  {@code imeiViejo} reservado (por {@link NsysDAO#claveCruce}), y el nuevo cabe en la columna. En una transaccion: apunta
+     *  RESERVA_QUITADA del viejo con {@link Reservas#MEJOR_PUESTO}, pone el nuevo en IMEI_RESERVADO y RESERVADA_EN, y apunta RESERVADO
+     *  con el porque. Sin usuario: lo hace la pasada. true si cambio. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public boolean mejorarReserva(int idFila, String imeiViejo, String imeiNuevo, String porque, LocalDateTime ahora) {
+        String nuevo = imeiNuevo == null ? "" : imeiNuevo.strip();
+        if (imeiViejo == null || nuevo.isEmpty() || nuevo.length() > ANCHO_RESERVADO) return false;
+        Optional<BloqueadaReserva> f = bloquearParaReserva(idFila);
+        if (f.isEmpty() || !f.get().mejorable()) return false;
+        if (!NsysDAO.claveCruce(f.get().reservado()).equals(NsysDAO.claveCruce(imeiViejo))) return false;
+        Timestamp t = Timestamp.valueOf(ahora);
+        jdbc.update(SQL_CAMBIO_RESERVA, idFila, null, t, f.get().reservado(), null, CambioImei.RESERVA_QUITADA, Reservas.MEJOR_PUESTO);
+        jdbc.update(SQL_RESERVAR, nuevo, t, idFila);
+        jdbc.update(SQL_CAMBIO_RESERVA, idFila, null, t, null, nuevo, CambioImei.RESERVADO, AnchosNsys.corta(porque, ANCHO_DETALLE));
+        return true;
+    }
+
+    /** 1.8.0: el puesto con el que se reservo cada fila de {@code reservadoPorFila} (id → IMEI reservado de hoy): el «Puesto N» del
+     *  porque de su ultimo apunte RESERVADO con ese IMEI (por {@link NsysDAO#claveCruce}). No salen las filas sin ese apunte ni
+     *  aquellas cuyo ultimo apunte no empieza por «Puesto N». Sin filas, no consulta. */
+    public Map<Integer, Integer> puestosReservados(Map<Integer, String> reservadoPorFila) {
+        Map<Integer, Integer> r = new HashMap<>();
+        if (reservadoPorFila.isEmpty()) return r;
+        record Apunte(int idFila, String imei, String detalle) {}
+        List<Integer> ids = new ArrayList<>(new TreeSet<>(reservadoPorFila.keySet()));
+        List<Apunte> apuntes = jdbc.query(String.format(SQL_RESERVADO_DE_FILAS, marcas(ids.size())),
+                (rs, n) -> new Apunte(rs.getInt("ID_FILA"), rs.getString("IMEI_NUEVO"), rs.getString("DETALLE")), ids.toArray());
+        for (Apunte a : apuntes) {
+            String reservado = reservadoPorFila.get(a.idFila());
+            if (reservado == null || a.imei() == null || !NsysDAO.claveCruce(a.imei()).equals(NsysDAO.claveCruce(reservado))) continue;
+            Integer puesto = Reparto.puestoDelPorque(a.detalle());
+            if (puesto == null) r.remove(a.idFila());
+            else r.put(a.idFila(), puesto);
+        }
+        return r;
     }
 
     /** Suelta la reserva de la fila sin poner IMEI: borra IMEI_RESERVADO y RESERVADA_EN y apunta RESERVA_QUITADA (IMEI_ANTERIOR = el

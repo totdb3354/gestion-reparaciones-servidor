@@ -325,6 +325,7 @@ de `model/` conservan su nombre.
 - Chasis por SKU: al completar con una pieza cuyo SKU empieza por `cha`, o al pedirla (agotado o solicitud dentro de
   `completa`), la asignación queda con `esChasis = true`. El servidor nunca lo quita por sí solo; el cambio manual
   (`PATCH /api/reparaciones/asignaciones/{idRep}/chasis`) sigue igual.
+- Cambiar el tipo (1.7.0): `PATCH /api/reparaciones/asignaciones/{idRep}/tipo` (LOGISTICA), cuerpo `{ tipo: REPARACION | GLASS, updatedAt }` → `{ idRep }` (el ID nuevo). Cambia una asignación abierta de reparación a glass o al revés. 404 pulido/cerrada/inexistente; 409 mismo tipo, dato modificado o bloqueo (por cerrar, solicitud de pieza, glass entregada, ya hay una del otro tipo, viene de incidencia); 422 tipo no válido.
 - Bloques de pedidos (0.9.9): `GET /api/compras` trae en cada línea su bloque (`idBloque`, `fechaBloque`, `notaBloque`,
   `bloqueUpdatedAt`, `bloqueAntiguo`). `POST /api/bloques-compra/{idBloque}/confirmar|recibir|cancelar|borrar|separar` y
   `…/juntar` reciben la lista exacta de líneas que vio el cliente (`lineas: [{idCompra, updatedAt}]`) y son todo o nada:

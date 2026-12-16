@@ -18,14 +18,22 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Qué teléfono reserva cada fila que espera IMEI (spec reserva de IMEI §2-§4): el orden de las filas, los teléfonos que se
  *  pueden reservar y el puesto de cada uno según el canal (tablas 4.1 y 4.2), y dentro del puesto la caja, el grado y la
- *  antigüedad (4.3). Una reserva no cambia de fila: aquí solo entran las filas que esperan. Es puro. */
+ *  antigüedad (4.3). Una reserva no pasa a otra fila: entran las filas que esperan y, desde la 1.8.0, las que pueden mejorar su reserva, con su
+ *  puesto como tope (solo un puesto mejor). Es puro. */
 public final class Reparto {
 
-    /** Una fila que espera teléfono. */
-    public record Fila(int id, Canal canal, String pais, LocalDate fechaPedido, Aceptacion aceptacion) {}
+    /** Una fila que espera teléfono. {@code puestoTope} (1.8.0): para mejorar una reserva, el puesto que ya tiene; solo vale un
+     *  candidato de un puesto menor. Null: sin tope (una fila que espera). */
+    public record Fila(int id, Canal canal, String pais, LocalDate fechaPedido, Aceptacion aceptacion, Integer puestoTope) {
+        public Fila(int id, Canal canal, String pais, LocalDate fechaPedido, Aceptacion aceptacion) {
+            this(id, canal, pais, fechaPedido, aceptacion, null);
+        }
+    }
 
     /** Lo que sale: la reserva de una fila, con su puesto y el porqué («Puesto 1 · Caja · Listos · A-»), o sin stock (imei,
      *  puesto y porqué null). */
@@ -86,6 +94,9 @@ public final class Reparto {
             for (Elegible e : k == null ? List.<Elegible>of() : porModelo.getOrDefault(k, List.of())) {
                 if (usados.contains(e.clave())) continue;
                 Candidato c = candidato(f, pide, e);
+                // 1.8.0: con tope, solo un puesto estrictamente mejor. Se descarta antes de comparar: un móvil que no mejora a esta
+                // fila no queda «usado» y sigue libre para la siguiente.
+                if (c != null && f.puestoTope() != null && c.puesto() >= f.puestoTope()) continue;
                 if (c != null && (mejor == null || ORDEN_CANDIDATOS.compare(c, mejor) < 0)) {
                     mejor = c;
                     deMejor = e;
@@ -290,6 +301,15 @@ public final class Reparto {
         String grade = v.grade() == null || v.grade().isBlank() ? "N/A" : v.grade().strip();
         String grado = g.naPorCaja() && !SkuNa.esNa(v.grade()) ? "N/A (es " + grade + ")" : g.na() ? "N/A" : grade;
         return "Puesto " + puesto + " · " + caja.nombre() + " · " + grado;
+    }
+
+    private static final Pattern PUESTO_DEL_PORQUE = Pattern.compile("^Puesto (\\d{1,4}) ·");
+
+    /** 1.8.0: el puesto de un porqué de {@link #porque} («Puesto 3 · Caja · Pulir · C» → 3); null si no empieza por «Puesto N ·». */
+    static Integer puestoDelPorque(String porque) {
+        if (porque == null) return null;
+        Matcher m = PUESTO_DEL_PORQUE.matcher(porque.strip());
+        return m.find() ? Integer.valueOf(m.group(1)) : null;
     }
 
     /** Clave de agrupar por modelo (sin «eSIM», como {@link #mismoModelo}: el físico y el eSIM van juntos) y capacidad,
