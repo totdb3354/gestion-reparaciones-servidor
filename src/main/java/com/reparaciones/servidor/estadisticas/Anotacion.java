@@ -36,9 +36,14 @@ public final class Anotacion {
         Map<String, List<Evento>> porTd = x.stream().collect(Collectors.groupingBy(e -> e.idTec() + "|" + e.dia() + "|" + e.imei()));
         List<Td> tds = new ArrayList<>();
         porTd.values().forEach(l -> {
-            if (l.stream().noneMatch(e -> e.tarea() == Tarea.BATERIA || e.tarea() == Tarea.CHASIS)) return;
-            String modelo = l.stream().map(Evento::modelo).filter(Objects::nonNull).findFirst().orElse("");
-            tds.add(new Td(l.get(0).idTec(), modelo, l.stream().anyMatch(Anotacion::lavado)));
+            boolean conBateriaOChasis = false, lav = false;
+            String modelo = null;
+            for (Evento e : l) {
+                conBateriaOChasis |= e.tarea() == Tarea.BATERIA || e.tarea() == Tarea.CHASIS;
+                lav |= lavado(e);
+                if (modelo == null) modelo = e.modelo();
+            }
+            if (conBateriaOChasis) tds.add(new Td(l.get(0).idTec(), modelo == null ? "" : modelo, lav));
         });
         Map<String, Double> tasaModelo = tds.stream().filter(t -> f.papel(t.tec()) != Papel.APOYO)
                 .collect(Collectors.groupingBy(Td::modelo, Collectors.averagingDouble(t -> t.lav() ? 1 : 0)));
@@ -54,29 +59,43 @@ public final class Anotacion {
         return out;
     }
 
+    private record TelDia(int tec, LocalDate dia, String imei) {}
+
     private static Fila fila(String id, String nombre, boolean media, Set<Integer> tecs, List<Evento> x,
                              List<Td> tds, Map<String, Double> tasaModelo) {
-        List<Evento> g = x.stream().filter(e -> tecs.contains(e.idTec())).toList();
-        if (g.isEmpty()) return null;
-        Map<String, List<Evento>> porRep = g.stream().collect(Collectors.groupingBy(Evento::repTec));
-        int ntd = porRep.size();
-        long conComentada = porRep.values().stream().filter(l -> l.stream().anyMatch(e -> e.tarea().categoria().equals("Tareas con comentario"))).count();
-        long conLavado = porRep.values().stream().filter(l -> l.stream().anyMatch(Anotacion::lavado)).count();
-        List<Evento> otros = g.stream().filter(e -> e.tarea().categoria().equals("Tareas con comentario")).toList();
-        long sinCom = otros.stream().filter(e -> e.tarea() == Tarea.SIN_COMENTARIO
-                || (e.tarea() == Tarea.OTRO && "pieza desconocida".equals(e.detalle()))).count();
-        long reparaciones = g.stream().filter(e -> e.tarea() == Tarea.BATERIA || e.tarea() == Tarea.CHASIS)
-                .map(e -> e.idTec() + "|" + e.dia() + "|" + e.imei()).distinct().count();
-        long abrirCerrar = g.stream().filter(e -> e.tarea() == Tarea.ABRIR || e.tarea() == Tarea.CERRAR || e.tarea() == Tarea.ABRIR_CERRAR).count();
+        int lineas = 0, otros = 0, sinCom = 0, abrirCerrar = 0;
+        Map<String, boolean[]> porRep = new HashMap<>();        // por reparación: {con tarea comentada, con lavado}
+        Set<TelDia> reparaciones = new HashSet<>();             // teléfono-día con batería o chasis
+        for (Evento e : x) {
+            if (!tecs.contains(e.idTec())) continue;
+            lineas++;
+            boolean comentada = e.tarea().categoria().equals("Tareas con comentario");
+            boolean[] r = porRep.computeIfAbsent(e.repTec(), k -> new boolean[2]);
+            r[0] |= comentada;
+            r[1] |= lavado(e);
+            if (comentada) {
+                otros++;
+                if (e.tarea() == Tarea.SIN_COMENTARIO || (e.tarea() == Tarea.OTRO && "pieza desconocida".equals(e.detalle()))) sinCom++;
+            }
+            if (e.tarea() == Tarea.BATERIA || e.tarea() == Tarea.CHASIS) reparaciones.add(new TelDia(e.idTec(), e.dia(), e.imei()));
+            if (e.tarea() == Tarea.ABRIR || e.tarea() == Tarea.CERRAR || e.tarea() == Tarea.ABRIR_CERRAR) abrirCerrar++;
+        }
+        if (lineas == 0) return null;
+        int ntd = porRep.size(), conComentada = 0, conLavado = 0;
+        for (boolean[] r : porRep.values()) {
+            if (r[0]) conComentada++;
+            if (r[1]) conLavado++;
+        }
         double lav = 0, esperado = 0;
         for (Td t : tds) {
             if (!tecs.contains(t.tec())) continue;
             lav += t.lav() ? 1 : 0;
             esperado += tasaModelo.getOrDefault(t.modelo(), 0.0);
         }
-        return new Fila(id, nombre, media, ntd, g.size() / (double) ntd, conComentada * 100.0 / ntd, conLavado * 100.0 / ntd,
+        int nRep = reparaciones.size();
+        return new Fila(id, nombre, media, ntd, lineas / (double) ntd, conComentada * 100.0 / ntd, conLavado * 100.0 / ntd,
                 esperado >= MIN_LAVADOS_ESPERADOS ? lav / esperado : null,
-                reparaciones > 0 ? abrirCerrar * 100.0 / reparaciones : null,
-                otros.isEmpty() ? null : sinCom * 100.0 / otros.size());
+                nRep > 0 ? abrirCerrar * 100.0 / nRep : null,
+                otros == 0 ? null : sinCom * 100.0 / otros);
     }
 }

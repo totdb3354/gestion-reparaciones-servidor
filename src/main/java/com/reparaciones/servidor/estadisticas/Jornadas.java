@@ -38,6 +38,13 @@ public final class Jornadas {
 
     public record HorasExtra(int idTec, LocalDate dia, double horas) {}
 
+    /** Clave técnico y día. hashCode y equals a mano: los de los record van por MethodHandle y son lentos hasta que la
+     *  JVM los compila, y aquí se llaman por cada evento de cada indicador. */
+    private record TecDia(int idTec, LocalDate dia) {
+        @Override public int hashCode() { return 31 * idTec + dia.hashCode(); }
+        @Override public boolean equals(Object o) { return o instanceof TecDia t && t.idTec == idTec && t.dia.equals(dia); }
+    }
+
     private static int minuto(LocalTime t) { return t.getHour() * 60 + t.getMinute(); }
 
     public static boolean esExtra(LocalDateTime cierre, Horario h, Set<LocalDate> festivos) {
@@ -55,10 +62,10 @@ public final class Jornadas {
 
     /** Un día de un técnico es jornada si tiene algún cierre en horario normal; vale las horas de su horario ese día. */
     public static List<DiaJornada> jornadas(List<Evento> marcados, Horarios horarios) {
-        Map<String, DiaJornada> out = new LinkedHashMap<>();
+        Map<TecDia, DiaJornada> out = new LinkedHashMap<>();
         for (Evento e : marcados) {
             if (e.extra()) continue;
-            out.computeIfAbsent(e.idTec() + "|" + e.dia(), k ->
+            out.computeIfAbsent(new TecDia(e.idTec(), e.dia()), k ->
                     new DiaJornada(e.idTec(), e.dia(), horarios.de(e.idTec(), e.dia()).horasDe(e.dia().getDayOfWeek())));
         }
         return List.copyOf(out.values());
@@ -66,11 +73,11 @@ public final class Jornadas {
 
     /** Horas extra por técnico y día, por la hora de su último cierre (decisión de dirección en el programa externo). */
     public static List<HorasExtra> horasExtra(List<Evento> marcados, Horarios horarios, Set<LocalDate> festivos) {
-        Map<String, int[]> minMax = new LinkedHashMap<>();
-        Map<String, Evento> primero = new HashMap<>();
+        Map<TecDia, int[]> minMax = new LinkedHashMap<>();
+        Map<TecDia, Evento> primero = new HashMap<>();
         for (Evento e : marcados) {
             if (!e.extra()) continue;
-            String k = e.idTec() + "|" + e.dia();
+            TecDia k = new TecDia(e.idTec(), e.dia());
             int m = minuto(e.cierre().toLocalTime());
             minMax.merge(k, new int[]{m, m}, (a, b) -> new int[]{Math.min(a[0], b[0]), Math.max(a[1], b[1])});
             primero.putIfAbsent(k, e);

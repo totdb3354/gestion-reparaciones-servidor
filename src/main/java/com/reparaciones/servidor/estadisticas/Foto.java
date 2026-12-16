@@ -6,17 +6,22 @@ import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 /**
  * Todo lo calculado para las estadísticas en un momento (spec §6.1): los eventos ya con reparación, puntos y hora
- * extra, por día. Lo que no depende del periodo (ritmo del día, calibración, controles, objetivos) se guarda en
+ * extra, por día y, para no recorrer todo el taller por cada persona, por técnico y día. Lo que no depende del periodo (ritmo del día, calibración, controles, objetivos) se guarda en
  * {@code memo} la primera vez que se pide.
  */
 public record Foto(LocalDateTime calculadoA, Valores valores, Map<Integer, TecnicoEst> tecnicos, Map<LocalDate, String> festivos,
                    Jornadas.Horarios horarios, Calendario calendario, NavigableMap<LocalDate, List<Evento>> porDia,
+                   Map<Integer, NavigableMap<LocalDate, List<Evento>>> porTecnico,
                    Tareas.Resultado limpieza, List<FilaTrabajo> deNoCuenta, Map<String, Object> memo) {
+
+    private static final NavigableMap<LocalDate, List<Evento>> SIN_EVENTOS = Collections.emptyNavigableMap();
 
     public static Foto construir(LocalDateTime ahora, List<FilaTrabajo> filas, List<TecnicoEst> tecnicos,
                                  Map<LocalDate, String> festivos, Map<Integer, Periodos> periodos, Valores v) {
@@ -32,11 +37,27 @@ public record Foto(LocalDateTime calculadoA, Valores valores, Map<Integer, Tecni
         Jornadas.Horarios h = Jornadas.desde(periodos);
         List<Evento> ev = Jornadas.marcar(Puntos.calcular(Reparaciones.asignar(r.eventos(), v.unionDias()), v), h, festivos.keySet());
         TreeMap<LocalDate, List<Evento>> porDia = new TreeMap<>();
-        for (Evento e : ev) porDia.computeIfAbsent(e.dia(), k -> new ArrayList<>()).add(e);
+        // Los mismos eventos por técnico y día, en el mismo orden que en porDia (para los indicadores de una persona).
+        Map<Integer, TreeMap<LocalDate, List<Evento>>> porTec = new HashMap<>();
+        for (Evento e : ev) {
+            porDia.computeIfAbsent(e.dia(), k -> new ArrayList<>()).add(e);
+            porTec.computeIfAbsent(e.idTec(), k -> new TreeMap<>()).computeIfAbsent(e.dia(), k -> new ArrayList<>()).add(e);
+        }
         porDia.replaceAll((k, l) -> List.copyOf(l));
+        Map<Integer, NavigableMap<LocalDate, List<Evento>>> porTecnico = new HashMap<>();
+        porTec.forEach((id, m) -> {
+            m.replaceAll((k, l) -> List.copyOf(l));
+            porTecnico.put(id, Collections.unmodifiableNavigableMap(m));
+        });
         Calendario cal = new Calendario(ahora.toLocalDate(), porDia.keySet());
         return new Foto(ahora, v, Collections.unmodifiableMap(tec), Map.copyOf(festivos), h, cal,
-                Collections.unmodifiableNavigableMap(porDia), r, List.copyOf(noCuenta), new ConcurrentHashMap<>());
+                Collections.unmodifiableNavigableMap(porDia), Collections.unmodifiableMap(porTecnico), r, List.copyOf(noCuenta),
+                new ConcurrentHashMap<>());
+    }
+
+    /** Los eventos de un técnico por día (vacío si no tiene). */
+    public NavigableMap<LocalDate, List<Evento>> deTecnico(int idTec) {
+        return porTecnico.getOrDefault(idTec, SIN_EVENTOS);
     }
 
     public LocalDate hoy() { return calculadoA.toLocalDate(); }
@@ -66,12 +87,34 @@ public record Foto(LocalDateTime calculadoA, Valores valores, Map<Integer, Tecni
     }
 
     /**
-     * Devuelve el valor guardado para {@code clave} o lo calcula con {@code calculo}. El cálculo no puede llamar a
-     * {@code memo} (ni a nada que lo llame): {@code ConcurrentHashMap.computeIfAbsent} prohíbe las actualizaciones
-     * recursivas y mantiene el bloqueo del bin mientras calcula.
+     * Devuelve el valor guardado para {@code clave} o lo calcula con {@code calculo}. Se calcula fuera del bloqueo del
+     * mapa: dos hilos que piden la misma clave la calculan una vez (el segundo espera) y los que piden claves distintas
+     * no se esperan. El cálculo no puede pedir su propia clave. Si falla, no se guarda y el error llega a quien espera.
      */
     @SuppressWarnings("unchecked")
     public <T> T memo(String clave, Supplier<T> calculo) {
-        return (T) memo.computeIfAbsent(clave, k -> calculo.get());
+        CompletableFuture<Object> nuevo = new CompletableFuture<>();
+        Object hecho = memo.putIfAbsent(clave, nuevo);
+        if (hecho != null) return (T) esperar((CompletableFuture<Object>) hecho);
+        try {
+            T valor = calculo.get();
+            nuevo.complete(valor);
+            return valor;
+        } catch (RuntimeException | Error e) {
+            memo.remove(clave, nuevo);
+            nuevo.completeExceptionally(e);
+            throw e;
+        }
+    }
+
+    /** El resultado de un cálculo de otro hilo, con su error tal cual si falló. */
+    private static <T> T esperar(CompletableFuture<T> c) {
+        try {
+            return c.join();
+        } catch (CompletionException e) {
+            if (e.getCause() instanceof RuntimeException r) throw r;
+            if (e.getCause() instanceof Error r) throw r;
+            throw e;
+        }
     }
 }

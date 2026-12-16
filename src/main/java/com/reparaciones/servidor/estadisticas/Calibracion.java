@@ -44,20 +44,23 @@ public final class Calibracion {
                 .map(TecnicoEst::idTec).collect(Collectors.toSet());
         // teléfono por técnico y día: primer cierre y tareas
         record Tel(int tec, LocalDate dia, int t, Set<Tarea> tareas) {}
-        Map<String, Tel> tels = new LinkedHashMap<>();
+        record Clave(int tec, LocalDate dia, String imei) {}
+        Map<Clave, Tel> tels = new LinkedHashMap<>();
         for (List<Evento> l : f.porDia().subMap(desde, false, hoy, true).values())
             for (Evento e : l) {
                 if (e.extra() || e.clase() != 'R' || !tecs.contains(e.idTec())) continue;
                 int m = e.cierre().getHour() * 60 + e.cierre().getMinute();
                 if (m == 0) continue;
-                tels.merge(e.idTec() + "|" + e.dia() + "|" + e.imei(), new Tel(e.idTec(), e.dia(), m, EnumSet.of(e.tarea())),
+                tels.merge(new Clave(e.idTec(), e.dia(), e.imei()), new Tel(e.idTec(), e.dia(), m, EnumSet.of(e.tarea())),
                         (a, b) -> { Set<Tarea> s = EnumSet.copyOf(a.tareas()); s.addAll(b.tareas());
                             return new Tel(a.tec(), a.dia(), Math.min(a.t(), b.t()), s); });
             }
         record Hueco(int tec, String combo, int gap) {}
         List<Hueco> huecos = new ArrayList<>();
         Map<Integer, int[]> tanda = new HashMap<>();
-        tels.values().stream().collect(Collectors.groupingBy(x -> x.tec() + "|" + x.dia())).values().forEach(l -> {
+        Map<Set<Tarea>, String> combos = new HashMap<>();       // pocas combinaciones distintas: se nombran una vez
+        record TecDia(int tec, LocalDate dia) {}
+        tels.values().stream().collect(Collectors.groupingBy(x -> new TecDia(x.tec(), x.dia()))).values().forEach(l -> {
             List<Tel> s = new ArrayList<>(l);
             s.sort(Comparator.comparingInt(Tel::t));
             for (int i = 1; i < s.size(); i++) {
@@ -65,7 +68,7 @@ public final class Calibracion {
                 int[] c = tanda.computeIfAbsent(s.get(i).tec(), k -> new int[2]);
                 c[1]++;
                 if (gap <= 2) c[0]++;
-                huecos.add(new Hueco(s.get(i).tec(), combo(s.get(i).tareas()), gap));
+                huecos.add(new Hueco(s.get(i).tec(), combos.computeIfAbsent(s.get(i).tareas(), Calibracion::combo), gap));
             }
         });
         Set<Integer> fiables = tanda.entrySet().stream()

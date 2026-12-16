@@ -26,7 +26,7 @@ public final class Referencias {
                 Indicadores.Seleccion.de(f.calendario().seisMeses())));
     }
 
-    /** No se guarda entero (no puede llamar a {@code memo} desde un cálculo guardado): guarda sus dos piezas pesadas. */
+    /** Guarda sus dos piezas pesadas: los 6 meses del técnico y los puntos por jornada del resto de su papel. */
     public static Optional<Objetivo> objetivo(Foto f, int idTec) {
         return calcularObjetivo(f, idTec);
     }
@@ -40,10 +40,10 @@ public final class Referencias {
                 .filter(x -> x.idTec() != idTec && x.papel() == t.papel())
                 .map(TecnicoEst::idTec).collect(Collectors.toSet());
         if (resto.isEmpty()) return Optional.empty();
-        Kpi r = f.memo("resto6:" + idTec, () -> Indicadores.kpi(f, new Ambito("resto", "", Ambito.Tipo.GRUPO, resto, t.papel().grupo()),
-                Indicadores.Seleccion.de(f.calendario().seisMeses())));
-        if (r.puntosPorJornada() == null) return Optional.empty();
-        double nivel = yo.puntosPorJornada(), media = r.puntosPorJornada();
+        Optional<Double> r = f.memo("resto6:" + idTec, () -> Optional.ofNullable(Indicadores.puntosPorJornada(f,
+                new Ambito("resto", "", Ambito.Tipo.GRUPO, resto, t.papel().grupo()), Indicadores.Seleccion.de(f.calendario().seisMeses()))));
+        if (r.isEmpty()) return Optional.empty();
+        double nivel = yo.puntosPorJornada(), media = r.get();
         boolean peor = nivel < media;
         return Optional.of(new Objetivo(nivel, media, peor ? (nivel + media) / 2 : nivel, !peor));
     }

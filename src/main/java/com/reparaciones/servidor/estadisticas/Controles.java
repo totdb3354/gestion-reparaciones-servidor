@@ -35,14 +35,15 @@ public final class Controles {
     private static List<Control> calcularSinMemo(Foto f) {
         LocalDate hoy = f.hoy();
         List<Control> out = new ArrayList<>();
-        List<Evento> todos = entre(f, Calendario.INICIO, hoy);
+        Collection<List<Evento>> todos = f.porDia().subMap(Calendario.INICIO, true, hoy, true).values();
         List<Evento> semana = entre(f, hoy.minusDays(6), hoy);
 
         // 1. Piezas sin IMEI válido
         List<FilaTrabajo> malos = f.limpieza().imeiNoValido().stream().filter(x -> x.tipo() != null
                 && (x.tipo().toLowerCase().startsWith("bat") || x.tipo().toLowerCase().startsWith("cha")
                 || x.tipo().toLowerCase().startsWith("lcd"))).toList();
-        long buenos = todos.stream().filter(e -> CON_IMEI.contains(e.tarea())).count();
+        long buenos = 0;
+        for (List<Evento> l : todos) for (Evento e : l) if (CON_IMEI.contains(e.tarea())) buenos++;
         double pct = malos.size() * 100.0 / Math.max(1, malos.size() + buenos);
         out.add(fila("Piezas sin IMEI válido (pantalla, batería, chasis)", String.format(Referencias.ES, "%.2f %%", pct), "< 2 %",
                 pct < 2, malos.stream().map(FilaTrabajo::imei).distinct().limit(10).collect(Collectors.joining(", "))));
@@ -55,15 +56,15 @@ public final class Controles {
         int habituales = 0;
         for (TecnicoEst t : f.tecnicos().values().stream().sorted(Comparator.comparing(TecnicoEst::nombre)).toList()) {
             if (t.papel() == Papel.APOYO || t.papel() == Papel.NO_CUENTA) continue;
-            Map<Long, Set<LocalDate>> porSemana = new HashMap<>();
-            for (Evento e : entre(f, hoy.minusDays(62), hoy.minusDays(7)))
-                if (e.idTec() == t.idTec())
-                    porSemana.computeIfAbsent(java.time.temporal.ChronoUnit.DAYS.between(e.dia(), hoy) / 7, k -> new HashSet<>()).add(e.dia());
+            // días con trabajo de cada semana hacia atrás (en el índice por técnico solo hay días con algún evento)
+            Map<Long, Integer> porSemana = new HashMap<>();
+            for (LocalDate d : f.deTecnico(t.idTec()).subMap(hoy.minusDays(62), true, hoy.minusDays(7), true).keySet())
+                porSemana.merge(java.time.temporal.ChronoUnit.DAYS.between(d, hoy) / 7, 1, Integer::sum);
             if (porSemana.isEmpty()) continue;
-            double normal = Calibracion.mediana(porSemana.values().stream().map(s -> (double) s.size()).toList());
+            double normal = Calibracion.mediana(porSemana.values().stream().map(n -> (double) n).toList());
             if (normal < 3) continue;
             habituales++;
-            long dias = semana.stream().filter(e -> e.idTec() == t.idTec()).map(Evento::dia).distinct().count();
+            long dias = f.deTecnico(t.idTec()).subMap(hoy.minusDays(6), true, hoy, true).size();
             if (dias <= normal / 2) pocos.add(String.format(Referencias.ES, "%s: %d días (lo normal, %.0f)", t.nombre(), dias, normal));
         }
         String detPocos = pocos.isEmpty() ? "" : habituales > 0 && pocos.size() >= 0.75 * habituales
@@ -83,16 +84,21 @@ public final class Controles {
                 semana.stream().filter(e -> e.tarea() == Tarea.OTRO_REFURBISH).count(), "informativo", true, ""));
 
         // 6. Teléfonos abiertos sin movimiento posterior (15 a 180 días)
-        Map<String, LocalDate> ultimo = new HashMap<>();
-        for (Evento e : todos) ultimo.merge(e.imei(), e.dia(), (a, b) -> a.isAfter(b) ? a : b);
-        Map<String, Set<Tarea>> ultimoDia = new HashMap<>();
-        for (Evento e : todos) if (e.dia().equals(ultimo.get(e.imei()))) ultimoDia.computeIfAbsent(e.imei(), k -> EnumSet.noneOf(Tarea.class)).add(e.tarea());
+        // último día de cada teléfono y sus tareas de ese día (los días van en orden: un día nuevo sustituye al anterior)
+        record UltimoDia(LocalDate dia, Set<Tarea> tareas) {}
+        Map<String, UltimoDia> ultimoDia = new HashMap<>();
+        for (List<Evento> l : todos)
+            for (Evento e : l) {
+                UltimoDia u = ultimoDia.get(e.imei());
+                if (u == null || e.dia().isAfter(u.dia())) ultimoDia.put(e.imei(), new UltimoDia(e.dia(), EnumSet.of(e.tarea())));
+                else u.tareas().add(e.tarea());
+            }
         Set<Tarea> soloAbrir = EnumSet.of(Tarea.ABRIR, Tarea.LASER, Tarea.OTRO_REFURBISH);
-        List<Map.Entry<String, LocalDate>> parados = ultimo.entrySet().stream().filter(en -> {
-            Set<Tarea> s = ultimoDia.get(en.getKey());
-            long edad = java.time.temporal.ChronoUnit.DAYS.between(en.getValue(), hoy);
+        List<Map.Entry<String, LocalDate>> parados = ultimoDia.entrySet().stream().filter(en -> {
+            Set<Tarea> s = en.getValue().tareas();
+            long edad = java.time.temporal.ChronoUnit.DAYS.between(en.getValue().dia(), hoy);
             return soloAbrir.containsAll(s) && s.contains(Tarea.ABRIR) && edad > 14 && edad <= 180;
-        }).sorted(Map.Entry.comparingByValue()).toList();
+        }).map(en -> Map.entry(en.getKey(), en.getValue().dia())).sorted(Map.Entry.comparingByValue()).toList();
         out.add(fila("Teléfonos abiertos sin ningún movimiento posterior (15 a 180 días)", parados.size(), "< 10", parados.size() < 10,
                 parados.stream().limit(30).map(en -> en.getKey() + " (" + java.time.temporal.ChronoUnit.DAYS.between(en.getValue(), hoy) + " d)")
                         .collect(Collectors.joining("; "))));
@@ -120,7 +126,9 @@ public final class Controles {
 
         // 10. Días laborables sin trabajo que no son festivo (8 semanas, hasta ayer)
         LocalDate desde8 = hoy.minusWeeks(8).isBefore(Calendario.INICIO) ? Calendario.INICIO : hoy.minusWeeks(8);
-        Set<LocalDate> conTrabajo = todos.stream().filter(e -> !e.extra()).map(Evento::dia).collect(Collectors.toSet());
+        Set<LocalDate> conTrabajo = new HashSet<>();
+        for (var en : f.porDia().subMap(desde8, true, hoy, false).entrySet())
+            if (en.getValue().stream().anyMatch(e -> !e.extra())) conTrabajo.add(en.getKey());
         List<LocalDate> sin = new ArrayList<>();
         for (LocalDate d = desde8; d.isBefore(hoy); d = d.plusDays(1))
             if (d.getDayOfWeek().getValue() <= 5 && !conTrabajo.contains(d) && !f.festivos().containsKey(d)) sin.add(d);

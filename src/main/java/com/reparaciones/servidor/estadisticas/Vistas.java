@@ -6,6 +6,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 import java.util.stream.IntStream;
 
@@ -136,6 +137,19 @@ public final class Vistas {
         return new Evolucion(agrupacion, ps.stream().map(Vistas::etiquetaCorta).toList(), series);
     }
 
+    /**
+     * Pone a calcular a la vez, cada una en otro hilo, las piezas que no dependen del periodo (controles, ritmo del día,
+     * calibración, anotación y el objetivo de cada técnico). Las piden «Método» y «Productividad»: cada pestaña recoge
+     * después las suyas como siempre (si una está a medias, {@link Foto#memo} espera) y la siguiente las encuentra hechas.
+     */
+    private static void empezarPiezas(Foto f) {
+        List<Runnable> piezas = new ArrayList<>(List.of(() -> Controles.calcular(f), () -> RitmoDelDia.calcular(f),
+                () -> Calibracion.calcular(f), () -> Anotacion.calcular(f)));
+        for (TecnicoEst t : f.tecnicos().values())
+            if (t.papel().cuentaEnRitmo()) piezas.add(() -> Referencias.objetivo(f, t.idTec()));
+        piezas.forEach(CompletableFuture::runAsync);
+    }
+
     // ── pestañas ─────────────────────────────────────────────────────────────
 
     public static Periodos periodos(Foto f) {
@@ -233,6 +247,7 @@ public final class Vistas {
         Optional<Calendario.Periodo> op = periodo(f, periodoId);
         if (op.isEmpty()) return Optional.empty();
         Calendario.Periodo p = op.get();
+        empezarPiezas(f);
         Optional<Calendario.Periodo> ant = f.calendario().anterior(p);
         List<Composicion.Barra> barras = new ArrayList<>();
         for (String g : Indicadores.ORDEN_GRUPOS) {
@@ -261,6 +276,7 @@ public final class Vistas {
     }
 
     public static Metodo metodo(Foto f) {
+        empezarPiezas(f);
         List<FilaObjetivo> obj = new ArrayList<>();
         for (String g : Indicadores.ORDEN_GRUPOS)
             for (TecnicoEst t : deGrupo(f, g))

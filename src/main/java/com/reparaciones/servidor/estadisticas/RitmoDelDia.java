@@ -33,7 +33,12 @@ public final class RitmoDelDia {
     public record Resultado(List<Franja> curva, Fila taller, List<Fila> tecnicos, List<Mes> meses, UltimaHora ultimaTaller,
                             List<UltimaHora> ultimaTecnicos) {}
 
-    private record Clave(int idTec, LocalDate dia) {}
+    /** hashCode y equals a mano (el mismo hash que el del record): los de los record van por MethodHandle y son lentos
+     *  hasta que la JVM los compila, y aquí se llaman por cada evento. */
+    private record Clave(int idTec, LocalDate dia) {
+        @Override public int hashCode() { return 31 * idTec + dia.hashCode(); }
+        @Override public boolean equals(Object o) { return o instanceof Clave c && c.idTec == idTec && c.dia.equals(dia); }
+    }
     private record Dia(int ini, double[] puntos, double[] trabajo, int ultimo) {}
 
     private static int minuto(java.time.LocalTime t) { return t.getHour() * 60 + t.getMinute(); }
@@ -49,14 +54,16 @@ public final class RitmoDelDia {
                 .map(TecnicoEst::idTec).collect(Collectors.toSet());
         // primer cierre y puntos de cada teléfono, por técnico y día
         Map<Clave, Map<String, double[]>> tel = new HashMap<>();
-        for (List<Evento> l : f.porDia().headMap(hoy, true).values())
-            for (Evento e : l) {
-                if (e.extra() || !tecs.contains(e.idTec()) || e.dia().getDayOfWeek().getValue() > 4) continue;
+        for (var dia : f.porDia().headMap(hoy, true).entrySet()) {
+            if (dia.getKey().getDayOfWeek().getValue() > 4) continue;    // de lunes a jueves
+            for (Evento e : dia.getValue()) {
+                if (e.extra() || !tecs.contains(e.idTec())) continue;
                 int m = minuto(e.cierre().toLocalTime());
                 if (m == 0) continue;
                 tel.computeIfAbsent(new Clave(e.idTec(), e.dia()), k -> new HashMap<>())
                         .merge(e.imei(), new double[]{m, e.puntos()}, (a, b) -> new double[]{Math.min(a[0], b[0]), a[1] + b[1]});
             }
+        }
         Map<Integer, int[]> tanda = new HashMap<>();                 // {mismo minuto que el anterior, teléfonos}
         Map<Clave, TreeMap<Integer, Double>> porMinuto = new HashMap<>();
         for (var en : tel.entrySet()) {

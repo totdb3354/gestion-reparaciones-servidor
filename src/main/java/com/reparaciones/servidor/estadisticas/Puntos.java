@@ -27,9 +27,10 @@ public final class Puntos {
             porRep.computeIfAbsent(e.repTec(), k -> new ArrayList<>()).add(i);
         }
         double abrir = v.de("abrir"), cerrar = v.de("cerrar");
+        double topeOtro = v.de("comb_tope_otro"), topeTelefono = v.de("comb_tope_telefono");
         for (List<Integer> idx : porRep.values()) {
             pagarAbrirCerrar(eventos, idx, p, abrir, cerrar);
-            combinar(eventos, idx, p, v);
+            combinar(eventos, idx, p, v, topeOtro, topeTelefono);
         }
         List<Evento> out = new ArrayList<>(n);
         for (int i = 0; i < n; i++) out.add(eventos.get(i).conPuntos(p[i]));
@@ -37,10 +38,11 @@ public final class Puntos {
     }
 
     private static void pagarAbrirCerrar(List<Evento> ev, List<Integer> idx, double[] p, double abrir, double cerrar) {
-        boolean otroTrabajo = idx.stream().anyMatch(i -> !ABRIR_CERRAR.contains(ev.get(i).tarea())
-                && ev.get(i).tarea() != Tarea.LASER && p[i] > 0);
-        boolean pantalla = idx.stream().anyMatch(i -> ev.get(i).tarea() == Tarea.PANTALLA);
-        if (otroTrabajo || pantalla) return;
+        for (int i : idx) {
+            Tarea t = ev.get(i).tarea();
+            boolean otroTrabajo = !ABRIR_CERRAR.contains(t) && t != Tarea.LASER && p[i] > 0;
+            if (otroTrabajo || t == Tarea.PANTALLA) return;
+        }
         double suma = 0;
         for (int i : idx) {
             switch (ev.get(i).tarea()) {
@@ -55,11 +57,11 @@ public final class Puntos {
         if (suma > tope) for (int i : idx) if (ABRIR_CERRAR.contains(ev.get(i).tarea())) p[i] = p[i] * tope / suma;
     }
 
-    private static void combinar(List<Evento> ev, List<Integer> idx, double[] p, Valores v) {
-        List<Integer> principales = new ArrayList<>(idx.stream()
-                .filter(i -> ev.get(i).tarea().principal() && p[i] > 0).toList());
-        principales.sort((a, b) -> Double.compare(p[b], p[a]));      // estable: a igual valor, el orden de llegada
+    private static void combinar(List<Evento> ev, List<Integer> idx, double[] p, Valores v, double topeOtro, double tope) {
+        List<Integer> principales = new ArrayList<>(idx.size());
+        for (int i : idx) if (ev.get(i).tarea().principal() && p[i] > 0) principales.add(i);
         if (principales.size() > 1) {
+            principales.sort((a, b) -> Double.compare(p[b], p[a]));  // estable: a igual valor, el orden de llegada
             Tarea top = ev.get(principales.get(0)).tarea();
             for (int k = 1; k < principales.size(); k++) {
                 int i = principales.get(k);
@@ -70,11 +72,9 @@ public final class Puntos {
         }
         double otros = 0;
         for (int i : idx) if (ev.get(i).tarea() == Tarea.OTRO && p[i] > 0) otros += p[i];
-        double topeOtro = v.de("comb_tope_otro");
         if (otros > topeOtro) for (int i : idx) if (ev.get(i).tarea() == Tarea.OTRO && p[i] > 0) p[i] = p[i] * topeOtro / otros;
         double total = 0;
         for (int i : idx) total += p[i];
-        double tope = v.de("comb_tope_telefono");
         if (total > tope) for (int i : idx) p[i] = p[i] * tope / total;
     }
 }

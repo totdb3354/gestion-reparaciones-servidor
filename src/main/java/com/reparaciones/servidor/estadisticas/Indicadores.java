@@ -48,7 +48,10 @@ public final class Indicadores {
     private static List<Evento> seleccionados(Foto f, Ambito a, Seleccion s) {
         List<Evento> out = new ArrayList<>();
         if (s.desde().isAfter(s.hasta())) return out;
-        for (var en : f.porDia().subMap(s.desde(), true, s.hasta(), true).entrySet()) {
+        // Un solo técnico: sus días (el mismo orden que porDia filtrado), sin recorrer los del resto del taller.
+        NavigableMap<LocalDate, List<Evento>> dias = a.tecnicos() != null && a.tecnicos().size() == 1
+                ? f.deTecnico(a.tecnicos().iterator().next()) : f.porDia();
+        for (var en : dias.subMap(s.desde(), true, s.hasta(), true).entrySet()) {
             if (s.dias() != null && !s.dias().contains(en.getKey())) continue;
             for (Evento e : en.getValue()) {
                 if (a.tecnicos() != null && !a.tecnicos().contains(e.idTec())) continue;
@@ -66,6 +69,32 @@ public final class Indicadores {
                 .filter(e -> !e.extra() && !(taller && f.papel(e.idTec()) == Papel.APOYO)).toList();
     }
 
+    /** Horas de las jornadas de los eventos de ritmo; apunta en {@code dias} los días con jornada. */
+    private static double horasOrdinarias(Foto f, List<Evento> ritmo, Seleccion s, Set<LocalDate> dias) {
+        double horasO = 0;
+        for (Jornadas.DiaJornada d : Jornadas.jornadas(ritmo, f.horarios())) {
+            double h = d.horas();
+            // Con corte, cada día seleccionado cuenta solo hasta esa hora (para «hoy» y los mismos días de la semana con que se compara).
+            if (s.corte() != null) {
+                Horario.Franja fr = f.horarios().de(d.idTec(), d.dia()).franjaDe(d.dia().getDayOfWeek());
+                h *= fr == null ? 0 : Jornadas.fraccionHasta(fr, s.corte());
+            }
+            horasO += h;
+            dias.add(d.dia());
+        }
+        return horasO;
+    }
+
+    /** Solo los puntos por jornada: lo mismo que {@code kpi(f, a, s).puntosPorJornada()} (mismas sumas en el mismo
+     *  orden) sin contar teléfonos ni horas extra. Para el objetivo, que lo pide del resto del grupo de cada técnico. */
+    public static Double puntosPorJornada(Foto f, Ambito a, Seleccion s) {
+        List<Evento> ritmo = ritmo(f, a, s);
+        double pts = 0;
+        for (Evento e : ritmo) pts += e.puntos();
+        double jor = horasOrdinarias(f, ritmo, s, new HashSet<>()) / Jornadas.HORAS_JORNADA;
+        return jor > 0 ? pts / jor : null;
+    }
+
     public static Kpi kpi(Foto f, Ambito a, Seleccion s) {
         List<Evento> sel = seleccionados(f, a, s);
         if (sel.isEmpty()) return Kpi.VACIO;
@@ -73,7 +102,9 @@ public final class Indicadores {
         // Como indicadores.py: col_rep = "rep" si el ámbito tiene un solo técnico (tt de len 1), si no "rep_tel".
         // Así un grupo de una persona cuenta sus reparaciones, no las del teléfono; el taller (tecnicos null) cuenta por teléfono.
         boolean porTecnico = a.tecnicos() != null && a.tecnicos().size() == 1;
-        Set<String> tel = new HashSet<>(), total = new HashSet<>(), telX = new HashSet<>(), apoyo = new HashSet<>(), reps = new HashSet<>();
+        int cap = sel.size() * 4 / 3 + 1;                      // como mucho un teléfono por evento: sin crecer por el camino
+        Set<String> tel = new HashSet<>(cap), total = new HashSet<>(cap), telX = new HashSet<>(), apoyo = new HashSet<>(),
+                reps = new HashSet<>(cap);
         Set<LocalDate> diasTrabajo = new HashSet<>(), diasExtra = new HashSet<>();
         double pts = 0, ptsX = 0;
         List<Evento> ritmo = new ArrayList<>();
@@ -95,18 +126,8 @@ public final class Indicadores {
             reps.add(e.repTec());
             pts += e.puntos();
         }
-        double horasO = 0;
         Set<LocalDate> diasJ = new HashSet<>();
-        for (Jornadas.DiaJornada d : Jornadas.jornadas(ritmo, f.horarios())) {
-            double h = d.horas();
-            // Con corte, cada día seleccionado cuenta solo hasta esa hora (para «hoy» y los mismos días de la semana con que se compara).
-            if (s.corte() != null) {
-                Horario.Franja fr = f.horarios().de(d.idTec(), d.dia()).franjaDe(d.dia().getDayOfWeek());
-                h *= fr == null ? 0 : Jornadas.fraccionHasta(fr, s.corte());
-            }
-            horasO += h;
-            diasJ.add(d.dia());
-        }
+        double horasO = horasOrdinarias(f, ritmo, s, diasJ);
         List<Jornadas.HorasExtra> hx = Jornadas.horasExtra(sel, f.horarios(), f.festivos().keySet());
         double horasX = hx.stream().mapToDouble(Jornadas.HorasExtra::horas).sum();
         int tecX = (int) hx.stream().map(Jornadas.HorasExtra::idTec).distinct().count();
