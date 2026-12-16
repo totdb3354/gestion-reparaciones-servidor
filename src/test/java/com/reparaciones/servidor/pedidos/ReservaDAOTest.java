@@ -8,7 +8,9 @@ import java.sql.ResultSet;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -22,6 +24,7 @@ class ReservaDAOTest {
     private static final Timestamp T = Timestamp.valueOf(AHORA);
     private static final String IMEI_1 = "350000000000001";
     private static final String IMEI_2 = "350000000000002";
+    private static final String IMEI_3 = "350000000000003";
     private static final String BLOQUEO = "SELECT ORIGEN, IMEI, MARCA, CERRADA_EN, IMEI_RESERVADO, SIN_STOCK_EN FROM Pedido_fila"
             + " WHERE ID_FILA = ? FOR UPDATE";
     private static final String RESERVAR = "UPDATE Pedido_fila SET IMEI_RESERVADO = ?, RESERVADA_EN = ?, SIN_STOCK_EN = NULL WHERE ID_FILA = ?";
@@ -212,6 +215,115 @@ class ReservaDAOTest {
 
     @Test void soltarPorPuestoVaEnReadCommitted() throws Exception {
         var m = FilasDAO.class.getMethod("soltarReservasPorPuesto", int.class, String.class, Integer.class, LocalDateTime.class);
+        var t = m.getAnnotation(org.springframework.transaction.annotation.Transactional.class);
+        assertNotNull(t);
+        assertEquals(org.springframework.transaction.annotation.Isolation.READ_COMMITTED, t.isolation());
+    }
+
+    // ---------------------------------------------------------------- puestosReservados (1.8.0)
+
+    private static final String RESERVADO_DE_FILAS = "SELECT ID_FILA, IMEI_NUEVO, DETALLE FROM Pedido_fila_cambio WHERE TIPO = 'RESERVADO'"
+            + " AND ID_FILA IN (?, ?) ORDER BY ID_CAMBIO";
+
+    /** Lo que da la consulta para las filas 5 y 6, en orden de ID_CAMBIO: cada apunte es {idFila, IMEI_NUEVO, DETALLE}. */
+    private void apuntesReservado(Object[]... apuntes) {
+        when(jdbc.query(eq(RESERVADO_DE_FILAS), any(RowMapper.class), eq(5), eq(6))).thenAnswer(inv -> {
+            List<Object> r = new ArrayList<>();
+            for (Object[] a : apuntes) {
+                ResultSet rs = mock(ResultSet.class);
+                when(rs.getInt("ID_FILA")).thenReturn((Integer) a[0]);
+                when(rs.getString("IMEI_NUEVO")).thenReturn((String) a[1]);
+                when(rs.getString("DETALLE")).thenReturn((String) a[2]);
+                r.add(inv.<RowMapper<Object>>getArgument(1).mapRow(rs, 0));
+            }
+            return r;
+        });
+    }
+
+    /** Las filas 6 y 5 (desordenadas a proposito: la consulta va por id) con sus reservados de hoy. */
+    private static Map<Integer, String> reservadosDeHoy() {
+        Map<Integer, String> m = new LinkedHashMap<>();
+        m.put(6, IMEI_2);
+        m.put(5, IMEI_1);
+        return m;
+    }
+
+    @Test void puestosReservadosDaElPuestoDelUltimoReservadoDelImeiDeHoy() {
+        apuntesReservado(
+                new Object[] {5, IMEI_3, "Puesto 1 · Caja · Listos · A"},        // una reserva anterior de otro IMEI: no cuenta
+                new Object[] {5, IMEI_1, "Puesto 3 · Caja · Pulir · C"},
+                new Object[] {6, " " + IMEI_2 + " ", "Puesto 2 · Caja · Listos · B"}); // por clave de cruce
+        assertEquals(Map.of(5, 3, 6, 2), dao.puestosReservados(reservadosDeHoy()));
+    }
+
+    @Test void puestosReservadosElUltimoApunteManda() {
+        apuntesReservado(
+                new Object[] {5, IMEI_1, "Puesto 3 · Caja · Pulir · C"},
+                new Object[] {5, IMEI_1, "Puesto 1 · Caja · Listos · A (antes puesto 3)"},
+                new Object[] {6, IMEI_2, "Puesto 2 · Caja · Listos · B"},
+                new Object[] {6, IMEI_2, "sin puesto"});
+        assertEquals(Map.of(5, 1), dao.puestosReservados(reservadosDeHoy()));
+    }
+
+    @Test void puestosReservadosSinPuestoLegibleOSinImeiNoCuenta() {
+        apuntesReservado(new Object[] {5, IMEI_1, null}, new Object[] {6, null, "Puesto 2 · Caja · Listos · B"});
+        assertEquals(Map.of(), dao.puestosReservados(reservadosDeHoy()));
+    }
+
+    @Test void puestosReservadosSinFilasNoConsulta() {
+        assertEquals(Map.of(), dao.puestosReservados(Map.of()));
+        verifyNoInteractions(jdbc);
+    }
+
+    // ---------------------------------------------------------------- mejorarReserva (1.8.0)
+
+    private static final String PORQUE_MEJOR = "Puesto 1 · Caja · Listos · A (antes puesto 3)";
+
+    @Test void mejorarApuntaLaQuitadaPoneElNuevoYApuntaElReservado() {
+        bloqueada("SHIPPYPRO", null, null, null, IMEI_1, null);
+        assertTrue(dao.mejorarReserva(5, IMEI_1, IMEI_2, PORQUE_MEJOR, AHORA));
+        var orden = inOrder(jdbc);
+        orden.verify(jdbc).query(eq(BLOQUEO), any(RowMapper.class), eq(5));
+        orden.verify(jdbc).update(APUNTE, 5, null, T, IMEI_1, null, CambioImei.RESERVA_QUITADA, "MEJOR_PUESTO");
+        orden.verify(jdbc).update(RESERVAR, IMEI_2, T, 5);
+        orden.verify(jdbc).update(APUNTE, 5, null, T, null, IMEI_2, CambioImei.RESERVADO, PORQUE_MEJOR);
+    }
+
+    @Test void mejorarTambienEnUnaFilaDelSimuladorConLosImeiRecortados() {
+        bloqueada("SIMULADOR", "", null, null, IMEI_1, null);
+        assertTrue(dao.mejorarReserva(5, " " + IMEI_1 + " ", " " + IMEI_2 + " ", PORQUE_MEJOR, AHORA));
+        verify(jdbc).update(RESERVAR, IMEI_2, T, 5);
+        verify(jdbc).update(APUNTE, 5, null, T, null, IMEI_2, CambioImei.RESERVADO, PORQUE_MEJOR);
+    }
+
+    @Test void mejorarNoHaceNadaSiConElBloqueoLaFilaYaNoEsComoSeVio() {
+        bloqueada("SHIPPYPRO", null, null, null, IMEI_3, null);          // su reserva ya es otra
+        assertFalse(dao.mejorarReserva(5, IMEI_1, IMEI_2, PORQUE_MEJOR, AHORA));
+        bloqueada("SHIPPYPRO", null, null, null, null, null);            // ya no tiene reserva
+        assertFalse(dao.mejorarReserva(5, IMEI_1, IMEI_2, PORQUE_MEJOR, AHORA));
+        bloqueada("SHIPPYPRO", IMEI_3, null, null, IMEI_1, null);        // alguien pico a la vez
+        assertFalse(dao.mejorarReserva(5, IMEI_1, IMEI_2, PORQUE_MEJOR, AHORA));
+        bloqueada("SHIPPYPRO", null, "EN_REVISION", null, IMEI_1, null); // con marca
+        assertFalse(dao.mejorarReserva(5, IMEI_1, IMEI_2, PORQUE_MEJOR, AHORA));
+        bloqueada("SHIPPYPRO", null, null, AHORA, IMEI_1, null);         // cerrada
+        assertFalse(dao.mejorarReserva(5, IMEI_1, IMEI_2, PORQUE_MEJOR, AHORA));
+        bloqueada("HISTORICO", null, null, null, IMEI_1, null);          // ni de ShippyPro ni del Simulador
+        assertFalse(dao.mejorarReserva(5, IMEI_1, IMEI_2, PORQUE_MEJOR, AHORA));
+        assertFalse(dao.mejorarReserva(6, IMEI_1, IMEI_2, PORQUE_MEJOR, AHORA)); // no existe
+        noEscribe();
+    }
+
+    @Test void mejorarNoAdmiteUnNuevoVacioOQueNoCabe() {
+        bloqueada("SHIPPYPRO", null, null, null, IMEI_1, null);
+        assertFalse(dao.mejorarReserva(5, IMEI_1, " ", PORQUE_MEJOR, AHORA));
+        assertFalse(dao.mejorarReserva(5, IMEI_1, null, PORQUE_MEJOR, AHORA));
+        assertFalse(dao.mejorarReserva(5, IMEI_1, "1".repeat(FilasDAO.ANCHO_RESERVADO + 1), PORQUE_MEJOR, AHORA));
+        assertFalse(dao.mejorarReserva(5, null, IMEI_2, PORQUE_MEJOR, AHORA));
+        noEscribe();
+    }
+
+    @Test void mejorarVaEnReadCommitted() throws Exception {
+        var m = FilasDAO.class.getMethod("mejorarReserva", int.class, String.class, String.class, String.class, LocalDateTime.class);
         var t = m.getAnnotation(org.springframework.transaction.annotation.Transactional.class);
         assertNotNull(t);
         assertEquals(org.springframework.transaction.annotation.Isolation.READ_COMMITTED, t.isolation());

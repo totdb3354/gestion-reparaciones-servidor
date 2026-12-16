@@ -219,6 +219,23 @@ class DevolucionesTest {
         verify(dao).apuntar(12, AHORA, C, "SIN_DESTINO", ReglaDevoluciones.MOTIVO_YA_NO_ESTA);
     }
 
+    /** 1.8.0: el par que escribe FilasDAO.mejorarReserva (RESERVA_QUITADA/MEJOR_PUESTO del de antes + RESERVADO del nuevo, misma FECHA). */
+    @Test void unaReservaCambiadaAUnPuestoMejorDevuelveElDeAntesYNoElNuevo() {
+        tresCandidatos();
+        LocalDateTime reservaX = LocalDateTime.of(2026, 11, 23, 9, 0), cambio = LocalDateTime.of(2026, 11, 24, 10, 30);
+        // A (X) estaba reservado en la fila 10; a las 10:30 la reserva pasa a B (Y); C queda fuera de la lista.
+        when(dao.apuntes(List.of(A, B, C))).thenReturn(List.of(
+                new BotDAO.Apunte(10, reservaX, null, A, "RESERVADO", "Puesto 3 · Caja · Pulir · C", null),
+                new BotDAO.Apunte(10, cambio, A, null, "RESERVA_QUITADA", "MEJOR_PUESTO", null),
+                new BotDAO.Apunte(10, cambio, null, B, "RESERVADO", "Puesto 1 · Caja · Listos · A (antes puesto 3)", null)));
+        // Y (B) esta reservado hoy en una fila viva: vender gana a devolver.
+        when(dao.filasConImei(List.of(A, B, C))).thenReturn(Map.of(
+                B, List.of(new FilaConImei(10, null, null, null, null, false, null, null, cambio, false))));
+        ListaDevoluciones lista = servicio.lista();
+        assertEquals(List.of(new ListaDevoluciones.Grupo("CAJA LISTOS", List.of(new ListaDevoluciones.ImeiADevolver(A, "RESERVA_LIBERADA")))),
+                lista.grupos().stream().filter(g -> g.destino().equals("CAJA LISTOS")).toList());
+    }
+
     @Test void unReservadoQueSalioConLaEtiquetaOSinTeclearNoSeDevuelve() {
         tresCandidatos();
         when(dao.apuntes(List.of(A, B, C))).thenReturn(List.of(
