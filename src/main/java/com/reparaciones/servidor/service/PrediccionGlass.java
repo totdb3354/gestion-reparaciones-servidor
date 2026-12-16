@@ -2,11 +2,13 @@ package com.reparaciones.servidor.service;
 
 import com.reparaciones.servidor.model.ReparacionResumen;
 import com.reparaciones.servidor.model.Tecnico;
+import com.reparaciones.servidor.util.Horario;
 
 import java.time.LocalDateTime;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.ToDoubleFunction;
 
 /**
  * Elige al técnico de la glass automática (spec 2026-09-05-glass-prediccion, §4). Puro: sin UI ni red.
@@ -16,7 +18,8 @@ import java.util.Set;
  * comparar el % de pantalla mandaría siempre la glass al primero por alfabeto. La carga suma lo hecho hoy,
  * lo pendiente en BD y las entradas verdes del modal que ya le tocaron (reparación 1/20, chasis 1/8, glass
  * 1/17), con el alcance de la carga diaria: IMEI con cliente → solo lo que tiene cliente (Pedidos); sin
- * cliente → todo (Total). Empate → alfabético por nombre.</p>
+ * cliente → todo (Total). Empate → alfabético por nombre. Desde la 1.11.0 la carga de cada candidato se pondera
+ * por sus horas de la semana (×40/horas).</p>
  */
 public final class PrediccionGlass {
 
@@ -53,9 +56,23 @@ public final class PrediccionGlass {
         return elegir(tecnicos, abiertas, cerradasHoy, verdesModal, imei, conCliente, null);
     }
 
+    /** Con el horario del taller para todos (el reparto de antes de la 1.11.0). */
     public static Tecnico elegir(List<Tecnico> tecnicos, List<ReparacionResumen> abiertas,
                                  List<ReparacionResumen> cerradasHoy, List<VerdeEnModal> verdesModal,
                                  String imei, boolean conCliente, LocalDateTime inicioHoy) {
+        return elegir(tecnicos, abiertas, cerradasHoy, verdesModal, imei, conCliente, inicioHoy,
+                id -> Horario.HORAS_SEMANA_TALLER);
+    }
+
+    /**
+     * @param horasSemana horas de la semana de cada técnico con su horario vigente hoy (spec 2026-12-15-horario-por-tecnico):
+     *                    la carga se multiplica por 40 / sus horas, así que con el horario del taller el reparto no cambia y
+     *                    alguien de 30 h cuenta con 4/3 de su carga. Un técnico con 0 h no es candidato.
+     */
+    public static Tecnico elegir(List<Tecnico> tecnicos, List<ReparacionResumen> abiertas,
+                                 List<ReparacionResumen> cerradasHoy, List<VerdeEnModal> verdesModal,
+                                 String imei, boolean conCliente, LocalDateTime inicioHoy,
+                                 ToDoubleFunction<Integer> horasSemana) {
         Set<Integer> ocupados = new HashSet<>();
         for (ReparacionResumen r : abiertas)
             if (imei.equals(r.getImei()) && TipoTrabajo.desde(r.getIdRep()) == TipoTrabajo.GLASS) ocupados.add(r.getIdTec());
@@ -66,8 +83,12 @@ public final class PrediccionGlass {
         long mejorClave = Long.MAX_VALUE;
         for (Tecnico t : tecnicos) {
             if (!t.isActivo() || !t.isEsGlass() || ocupados.contains(t.getIdTec())) continue;
+            double horas = horasSemana.applyAsDouble(t.getIdTec());
+            if (horas <= 0) continue;
+            double relativa = carga(t.getIdTec(), abiertas, cerradasHoy, verdesModal, conCliente, inicioHoy)
+                    * Horario.HORAS_SEMANA_TALLER / horas;
             // Redondeo a 1e-9 para que dos sumas iguales en distinto orden empaten de verdad (y el orden sea transitivo).
-            long clave = Math.round(carga(t.getIdTec(), abiertas, cerradasHoy, verdesModal, conCliente, inicioHoy) * 1e9);
+            long clave = Math.round(relativa * 1e9);
             if (mejor == null || clave < mejorClave
                     || (clave == mejorClave && t.getNombre().compareToIgnoreCase(mejor.getNombre()) < 0)) {
                 mejor = t;
