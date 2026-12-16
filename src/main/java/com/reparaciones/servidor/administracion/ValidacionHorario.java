@@ -73,8 +73,10 @@ final class ValidacionHorario {
     static List<DiaHorario> diasDe(Horario h) {
         if (!h.propio()) return List.of();
         List<DiaHorario> out = new ArrayList<>();
-        new EnumMap<>(h.dias()).forEach((dia, f) ->
-                out.add(new DiaHorario(dia.getValue(), f.entrada().format(HH_MM), f.salida().format(HH_MM))));
+        for (DayOfWeek dia : DayOfWeek.values()) {
+            Horario.Franja f = h.franjaDe(dia);
+            if (f != null) out.add(new DiaHorario(dia.getValue(), f.entrada().format(HH_MM), f.salida().format(HH_MM)));
+        }
         return out;
     }
 

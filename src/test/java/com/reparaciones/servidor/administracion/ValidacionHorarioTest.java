@@ -26,6 +26,16 @@ class ValidacionHorarioTest {
         assertEquals(LocalTime.of(14, 30), m.get(DayOfWeek.FRIDAY).salida());
     }
 
+    @Test void diasDeUnPropioSinDiasNoFallaYSaleVacio() {
+        assertEquals(List.of(), ValidacionHorario.diasDe(new Horario(Map.of(), true)));
+    }
+
+    @Test void diasDeSaleDeLunesADomingo() {
+        Horario h = new Horario(Map.of(DayOfWeek.FRIDAY, new Horario.Franja(LocalTime.of(8, 30), LocalTime.of(14, 30)),
+                DayOfWeek.MONDAY, new Horario.Franja(LocalTime.of(9, 0), LocalTime.of(13, 0))), true);
+        assertEquals(List.of(new DiaHorario(1, "09:00", "13:00"), new DiaHorario(5, "08:30", "14:30")), ValidacionHorario.diasDe(h));
+    }
+
     @Test void cadaRechazoConSuMensaje() {
         assertEquals(ValidacionHorario.MSG_SIN_DIAS, rechazo(() -> ValidacionHorario.dias(List.of())));
         assertEquals(ValidacionHorario.MSG_SIN_DIAS, rechazo(() -> ValidacionHorario.dias(null)));
