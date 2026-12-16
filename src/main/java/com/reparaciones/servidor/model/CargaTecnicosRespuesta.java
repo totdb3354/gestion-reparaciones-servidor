@@ -9,7 +9,7 @@ import java.util.List;
 public record CargaTecnicosRespuesta(List<FilaCarga> pedidos, List<FilaCarga> total) {
 
     /** Una fila: el técnico y sus porcentajes del día ya escalados a SU jornada de hoy. horasHoy: esas horas (0 = no
-     *  trabaja hoy); horarioPropio: si hoy tiene un horario propio en vez del del taller (1.9.0). */
+     *  trabaja hoy); horarioPropio: si hoy tiene un horario propio en vez del del taller (1.11.0). */
     public record FilaCarga(int idTec, String nombre, double pctHecho, double pctPendiente,
                             DesgloseDto hecho, DesgloseDto pendiente, boolean sinJornada,
                             double horasHoy, boolean horarioPropio) {}

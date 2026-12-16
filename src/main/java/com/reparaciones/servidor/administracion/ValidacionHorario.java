@@ -14,7 +14,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 
-/** Validación del horario de Gestión › Usuarios (1.9.0) y sus textos (API y log). Puro. */
+/** Validación del horario de Gestión › Usuarios (1.11.0) y sus textos (API y log). Puro. */
 final class ValidacionHorario {
 
     private ValidacionHorario() {}

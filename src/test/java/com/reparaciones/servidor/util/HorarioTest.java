@@ -7,7 +7,7 @@ import java.time.LocalTime;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Horario por técnico (1.9.0): la regla de la comida y el horario del taller como única fuente. */
+/** Horario por técnico (1.11.0): la regla de la comida y el horario del taller como única fuente. */
 class HorarioTest {
 
     private static Horario.Franja f(String entrada, String salida) {

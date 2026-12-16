@@ -11,7 +11,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Periodos con fecha «desde» (1.9.0): el horario en una fecha y el «hasta» deducido. */
+/** Periodos con fecha «desde» (1.11.0): el horario en una fecha y el «hasta» deducido. */
 class PeriodosTest {
 
     private static Horario manana() {

@@ -152,7 +152,7 @@ public class ReparacionController {
                 filas(CargaTecnicos.calcularDia(abiertas, cerradasHoy, horasHoy, false, estado.inicioHoy()), estado, dia, tecnicos));
     }
 
-    /** Una fila por técnico ACTIVO, con ceros para quien no aparezca en el mapa, cada una con sus horas de hoy (1.9.0). */
+    /** Una fila por técnico ACTIVO, con ceros para quien no aparezca en el mapa, cada una con sus horas de hoy (1.11.0). */
     private List<CargaTecnicosRespuesta.FilaCarga> filas(Map<Integer, CargaTecnicos.DiaTecnico> mapa,
                                                           CargaAsignacionesService.Estado estado,
                                                           DayOfWeek dia, List<Tecnico> tecnicos) {

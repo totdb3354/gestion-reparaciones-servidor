@@ -115,7 +115,7 @@ class PrediccionGlassControllerTest {
         predecir(supertecnico(), CUERPO).andExpect(status().isOk()).andExpect(jsonPath("$.idTec").value(2));
     }
 
-    /** 1.9.0: con la misma carga, la glass va a quien tiene más horas a la semana aunque el alfabeto diga otra cosa. */
+    /** 1.11.0: con la misma carga, la glass va a quien tiene más horas a la semana aunque el alfabeto diga otra cosa. */
     @Test void laGlassVaAQuienTieneMasHorasConLaMismaCarga() throws Exception {
         dosHabilitados();
         java.util.Map<java.time.DayOfWeek, com.reparaciones.servidor.util.Horario.Franja> manana = new java.util.EnumMap<>(java.time.DayOfWeek.class);

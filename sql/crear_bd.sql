@@ -79,7 +79,7 @@ CREATE TABLE Tecnico (
     PRIMARY KEY (ID_TEC)
 );
 
--- Horario por técnico (1.9.0): periodos con fecha «desde»; sin periodos, el del taller.
+-- Horario por técnico (1.11.0): periodos con fecha «desde»; sin periodos, el del taller.
 CREATE TABLE Horario_Periodo (
     ID_PERIODO INT     NOT NULL AUTO_INCREMENT,
     ID_TEC     INT     NOT NULL,
