@@ -1,0 +1,121 @@
+package com.reparaciones.servidor.estadisticas;
+
+import com.reparaciones.servidor.util.Horario;
+
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.*;
+import java.util.stream.Collectors;
+
+/** Indicadores de un ámbito en un periodo (spec §5.6; programa externo indicadores.kpi). */
+public final class Indicadores {
+
+    private Indicadores() {}
+
+    public static final Map<String, String> GRUPOS = Map.of(
+            "cristal", "Línea de cristal",
+            "reparacion", "Reparación (batería, chasis y posventa)");
+    /** Orden en que salen los grupos. */
+    public static final List<String> ORDEN_GRUPOS = List.of("cristal", "reparacion");
+
+    public record Seleccion(LocalDate desde, LocalDate hasta, Set<LocalDate> dias, LocalTime corte) {
+        public static Seleccion de(Calendario.Periodo p) { return new Seleccion(p.desde(), p.hasta(), null, null); }
+
+        public static Seleccion lista(Collection<LocalDate> dias, LocalTime corte) {
+            if (dias.isEmpty()) return new Seleccion(Calendario.INICIO, Calendario.INICIO, Set.of(), corte);
+            return new Seleccion(Collections.min(dias), Collections.max(dias), Set.copyOf(dias), corte);
+        }
+    }
+
+    public static Ambito tecnico(Foto f, int idTec) {
+        TecnicoEst t = f.tecnicos().get(idTec);
+        Papel p = t == null ? Papel.NO_CUENTA : t.papel();
+        return new Ambito("tec:" + idTec, f.nombre(idTec), p == Papel.APOYO ? Ambito.Tipo.APOYO : Ambito.Tipo.TECNICO,
+                Set.of(idTec), p.grupo());
+    }
+
+    /** Un grupo para el ritmo: sin la posventa (programa externo: técnicos del grupo menos excluir_de_ritmo). */
+    public static Ambito grupo(Foto f, String grupo) {
+        Set<Integer> ids = f.tecnicos().values().stream()
+                .filter(t -> grupo.equals(t.papel().grupo()) && t.papel().cuentaEnRitmo())
+                .map(TecnicoEst::idTec).collect(Collectors.toUnmodifiableSet());
+        return new Ambito("grupo:" + grupo, GRUPOS.get(grupo), Ambito.Tipo.GRUPO, ids, grupo);
+    }
+
+    public static Ambito taller() { return new Ambito("TALLER", "Todo el taller", Ambito.Tipo.TALLER, null, null); }
+
+    /** Los eventos del ámbito y la selección, en orden. */
+    private static List<Evento> seleccionados(Foto f, Ambito a, Seleccion s) {
+        List<Evento> out = new ArrayList<>();
+        if (s.desde().isAfter(s.hasta())) return out;
+        for (var en : f.porDia().subMap(s.desde(), true, s.hasta(), true).entrySet()) {
+            if (s.dias() != null && !s.dias().contains(en.getKey())) continue;
+            for (Evento e : en.getValue()) {
+                if (a.tecnicos() != null && !a.tecnicos().contains(e.idTec())) continue;
+                if (s.corte() != null && e.cierre().toLocalTime().isAfter(s.corte())) continue;
+                out.add(e);
+            }
+        }
+        return out;
+    }
+
+    /** Los eventos de horario normal que cuentan en el ritmo (en el taller, sin el apoyo). */
+    public static List<Evento> ritmo(Foto f, Ambito a, Seleccion s) {
+        boolean taller = a.tipo() == Ambito.Tipo.TALLER;
+        return seleccionados(f, a, s).stream()
+                .filter(e -> !e.extra() && !(taller && f.papel(e.idTec()) == Papel.APOYO)).toList();
+    }
+
+    public static Kpi kpi(Foto f, Ambito a, Seleccion s) {
+        List<Evento> sel = seleccionados(f, a, s);
+        if (sel.isEmpty()) return Kpi.VACIO;
+        boolean taller = a.tipo() == Ambito.Tipo.TALLER;
+        boolean porTecnico = a.tipo() == Ambito.Tipo.TECNICO || a.tipo() == Ambito.Tipo.APOYO;
+        Set<String> tel = new HashSet<>(), total = new HashSet<>(), telX = new HashSet<>(), apoyo = new HashSet<>(), reps = new HashSet<>();
+        Set<LocalDate> diasTrabajo = new HashSet<>(), diasExtra = new HashSet<>();
+        double pts = 0, ptsX = 0;
+        List<Evento> ritmo = new ArrayList<>();
+        for (Evento e : sel) {
+            boolean esApoyo = f.papel(e.idTec()) == Papel.APOYO;
+            String rep = porTecnico ? e.repTec() : e.repTel();
+            total.add(rep);
+            diasTrabajo.add(e.dia());
+            if (taller && esApoyo) apoyo.add(e.repTel());
+            if (e.extra()) {
+                telX.add(rep);
+                diasExtra.add(e.dia());
+                ptsX += e.puntos();
+                continue;
+            }
+            tel.add(rep);
+            if (taller && esApoyo) continue;
+            ritmo.add(e);
+            reps.add(e.repTec());
+            pts += e.puntos();
+        }
+        double horasO = 0;
+        Set<LocalDate> diasJ = new HashSet<>();
+        for (Jornadas.DiaJornada d : Jornadas.jornadas(ritmo, f.horarios())) {
+            double h = d.horas();
+            if (s.corte() != null) {
+                Horario.Franja fr = f.horarios().de(d.idTec(), d.dia()).franjaDe(d.dia().getDayOfWeek());
+                h *= fr == null ? 0 : Jornadas.fraccionHasta(fr, s.corte());
+            }
+            horasO += h;
+            diasJ.add(d.dia());
+        }
+        List<Jornadas.HorasExtra> hx = Jornadas.horasExtra(sel, f.horarios(), f.festivos().keySet());
+        double horasX = hx.stream().mapToDouble(Jornadas.HorasExtra::horas).sum();
+        int tecX = (int) hx.stream().map(Jornadas.HorasExtra::idTec).distinct().count();
+        double jor = horasO / Jornadas.HORAS_JORNADA;
+        int imd = reps.size();
+        return new Kpi(tel.size(), total.size(), total.size() - tel.size(), telX.size(), apoyo.size(),
+                jor, horasO, pts, ptsX, horasX, tecX, diasJ.size(), diasTrabajo.size(), diasExtra.size(),
+                jor > 0 ? imd / jor : null,
+                imd > 0 ? pts / imd : null,
+                jor > 0 ? pts / jor : null,
+                horasO > 0 ? pts / horasO : null,
+                horasX >= 1 ? ptsX / horasX : null,
+                pts + ptsX > 0 ? ptsX / (pts + ptsX) * 100 : null);
+    }
+}
