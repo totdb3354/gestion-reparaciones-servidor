@@ -4,9 +4,11 @@ import com.reparaciones.servidor.dao.DificultadPuntosDAO;
 import com.reparaciones.servidor.dao.LogDAO;
 import com.reparaciones.servidor.model.ValorDificultad;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
+import com.reparaciones.servidor.rendimiento.RendimientoService;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
@@ -17,8 +19,11 @@ class DificultadControllerTest {
 
     private final DificultadPuntosDAO dao = mock(DificultadPuntosDAO.class);
     private final LogDAO logDao = mock(LogDAO.class);
-    private final DificultadController ctl = new DificultadController(dao, logDao);
+    private final RendimientoService rendimiento = mock(RendimientoService.class);
+    private final DificultadController ctl = new DificultadController(dao, logDao, rendimiento);
     private final UsuarioPrincipal admin = new UsuarioPrincipal(1, "admin", "x", "ADMIN", null);
+
+    @org.junit.jupiter.api.BeforeEach void hoy() { when(rendimiento.hoy()).thenReturn(LocalDate.of(2026, 12, 16)); }
 
     @Test void getDevuelveLaTabla() {
         when(dao.getAll()).thenReturn(List.of(new ValorDificultad("bateria", 1.0)));
@@ -27,12 +32,13 @@ class DificultadControllerTest {
 
     @Test void putActualizaYLogueaSoloLosCambios() {
         when(dao.getValores()).thenReturn(Map.of("bateria", 1.0, "chasis", 2.0));
-        when(dao.actualizar("chasis", 3.0)).thenReturn(1);
+        when(dao.fijarAMano("chasis", 3.0)).thenReturn(1);
         ctl.actualizarValores(List.of(
                 new ValorDificultad("bateria", 1.0),   // sin cambio → ni update ni log
                 new ValorDificultad("chasis", 3.0)), admin);
-        verify(dao, never()).actualizar("bateria", 1.0);
-        verify(dao).actualizar("chasis", 3.0);
+        verify(dao, never()).fijarAMano("bateria", 1.0);
+        verify(dao, never()).actualizar(anyString(), anyDouble());
+        verify(dao).fijarAMano("chasis", 3.0);
         verify(logDao).insertar(eq(1), eq("EDITAR_PUNTOS"), contains("chasis: 2,0 -> 3,0"));
     }
 
@@ -62,8 +68,25 @@ class DificultadControllerTest {
 
     @Test void putConservaDosDecimalesEnElLog() {
         when(dao.getValores()).thenReturn(Map.of("pulido", 0.25));
-        when(dao.actualizar("pulido", 0.75)).thenReturn(1);
+        when(dao.fijarAMano("pulido", 0.75)).thenReturn(1);
         ctl.actualizarValores(List.of(new ValorDificultad("pulido", 0.75)), admin);
         verify(logDao).insertar(eq(1), eq("EDITAR_PUNTOS"), contains("pulido: 0,25 -> 0,75"));
+    }
+
+    @Test void unaClaveMedibleSeFijaAManoYUnaNoMedibleSeActualizaSinMarca() {
+        when(dao.getValores()).thenReturn(Map.of("bateria", 1.0, "glass", 0.5));
+        when(rendimiento.hoy()).thenReturn(LocalDate.of(2026, 12, 16));
+        ctl.actualizarValores(List.of(new ValorDificultad("bateria", 2.0), new ValorDificultad("glass", 0.75)), admin);
+        verify(dao).fijarAMano("bateria", 2.0);
+        verify(dao, never()).fijarAMano(eq("glass"), anyDouble());
+        verify(dao).actualizar("glass", 0.75);
+        verify(dao, never()).actualizar(eq("bateria"), anyDouble());
+        verify(rendimiento).rehacerMes(java.time.YearMonth.of(2026, 12));
+    }
+
+    @Test void sinCambiosNoRehaceElMes() {
+        when(dao.getValores()).thenReturn(Map.of("bateria", 1.0));
+        ctl.actualizarValores(List.of(new ValorDificultad("bateria", 1.0)), admin);
+        verifyNoInteractions(rendimiento);
     }
 }

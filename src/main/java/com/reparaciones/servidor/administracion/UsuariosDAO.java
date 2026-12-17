@@ -27,7 +27,7 @@ public class UsuariosDAO {
     public record Estado(int idUsu, String nombre, Set<Rol> marcados, boolean activo, Integer idTec) {}
 
     private static final String SELECT_VISTA = """
-            SELECT u.ID_USU, u.NOMBRE, u.NOMBRE_USUARIO, u.ACTIVO, u.ID_TEC, t.ES_GLASS, t.ES_ESTADISTICA,
+            SELECT u.ID_USU, u.NOMBRE, u.NOMBRE_USUARIO, u.ACTIVO, u.ID_TEC, t.ES_GLASS, t.ES_ESTADISTICA, t.PAPEL_ESTADISTICA,
                    (SELECT GROUP_CONCAT(r.ROL) FROM Usuario_Rol r WHERE r.ID_USU = u.ID_USU) AS ROLES
             FROM Usuario u
             LEFT JOIN Tecnico t ON t.ID_TEC = u.ID_TEC
@@ -49,8 +49,17 @@ public class UsuariosDAO {
             return new UsuarioVista(rs.getInt("ID_USU"), rs.getString("NOMBRE"), rs.getString("NOMBRE_USUARIO"),
                     textos(marcados(rs.getString("ROLES"))), rs.getBoolean("ACTIVO"), idTec,
                     idTec == null ? null : rs.getBoolean("ES_GLASS"),
-                    idTec == null ? null : rs.getBoolean("ES_ESTADISTICA"), null, null);
+                    idTec == null ? null : rs.getBoolean("ES_ESTADISTICA"),
+                    idTec == null ? null : rs.getString("PAPEL_ESTADISTICA"), null, null);
         });
+    }
+
+    public String papel(int idTec) {
+        return jdbc.queryForObject("SELECT PAPEL_ESTADISTICA FROM Tecnico WHERE ID_TEC = ?", String.class, idTec);
+    }
+
+    public void cambiarPapel(int idTec, com.reparaciones.servidor.estadisticas.Papel papel) {
+        jdbc.update("UPDATE Tecnico SET PAPEL_ESTADISTICA = ? WHERE ID_TEC = ?", papel.name(), idTec);
     }
 
     public Optional<Estado> estado(int idUsu) {

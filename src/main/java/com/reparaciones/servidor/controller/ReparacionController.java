@@ -1,7 +1,6 @@
 package com.reparaciones.servidor.controller;
 
 import com.reparaciones.servidor.dao.ComponenteDAO;
-import com.reparaciones.servidor.dao.DificultadPuntosDAO;
 import com.reparaciones.servidor.dao.LogDAO;
 import com.reparaciones.servidor.dao.ReparacionComponenteDAO;
 import com.reparaciones.servidor.dao.ReparacionDAO;
@@ -46,7 +45,6 @@ public class ReparacionController {
     private final LogDAO                logDao;
     private final com.reparaciones.servidor.dao.BorradorDAO borradorDao;
     private final ComponenteDAO         componenteDao;
-    private final DificultadPuntosDAO   dificultadDao;
     private final TecnicoDAO            tecnicoDao;
     private final RegistroIdempotencia  idempotencia;
     private final CargaAsignacionesService cargaAsignaciones;
@@ -59,7 +57,7 @@ public class ReparacionController {
 
     public ReparacionController(ReparacionDAO dao, ReparacionComponenteDAO rcDao, LogDAO logDao,
                                 com.reparaciones.servidor.dao.BorradorDAO borradorDao, ComponenteDAO componenteDao,
-                                DificultadPuntosDAO dificultadDao, TecnicoDAO tecnicoDao, RegistroIdempotencia idempotencia,
+                                TecnicoDAO tecnicoDao, RegistroIdempotencia idempotencia,
                                 CargaAsignacionesService cargaAsignaciones, EntregaGlassService entregaGlass, GuardadoReparacion guardado,
                                 DescripcionMovil descripcion, RendimientoService rendimiento) {
         this.dao         = dao;
@@ -67,7 +65,6 @@ public class ReparacionController {
         this.logDao      = logDao;
         this.borradorDao = borradorDao;
         this.componenteDao = componenteDao;
-        this.dificultadDao = dificultadDao;
         this.tecnicoDao   = tecnicoDao;
         this.idempotencia = idempotencia;
         this.cargaAsignaciones = cargaAsignaciones;
@@ -293,14 +290,6 @@ public class ReparacionController {
     @GetMapping("/imei/{imei}/asignaciones-activas")
     public List<ReparacionDAO.AsignacionActiva> getAsignacionesActivasPorImei(@PathVariable String imei) {
         return dao.getAsignacionesActivasPorImei(imei);
-    }
-
-    @GetMapping("/estadisticas/puntos")
-    public List<PuntoEstadisticaPuntos> getEstadisticasPuntos(
-            @RequestParam String granularidad,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate desde,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate hasta) {
-        return dao.getEstadisticasPuntos(granularidad, desde, hasta, dificultadDao.getValores());
     }
 
     // ── escritura ─────────────────────────────────────────────────────────────

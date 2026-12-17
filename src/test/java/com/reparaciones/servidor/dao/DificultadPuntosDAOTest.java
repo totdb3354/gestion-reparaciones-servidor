@@ -22,6 +22,11 @@ class DificultadPuntosDAOTest {
         verify(jdbc).update(contains("A_MANO = TRUE"), eq(0.75), eq("otro"));
     }
 
+    @Test void aManoNoTocaCalculadoAt() {
+        dao.fijarAMano("otro", 0.75);
+        verify(jdbc).update(argThat((String q) -> !q.contains("CALCULADO_AT")), eq(0.75), eq("otro"));
+    }
+
     @Test void quitarAManoVuelveAlDelErp() {
         dao.quitarAMano("otro");
         verify(jdbc).update(contains("PUNTOS = COALESCE(PUNTOS_ERP, PUNTOS)"), eq("otro"));

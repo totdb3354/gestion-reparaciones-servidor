@@ -3,6 +3,8 @@ package com.reparaciones.servidor.controller;
 import com.reparaciones.servidor.dao.DificultadPuntosDAO;
 import com.reparaciones.servidor.dao.LogDAO;
 import com.reparaciones.servidor.model.ValorDificultad;
+import com.reparaciones.servidor.rendimiento.CalibracionFilas;
+import com.reparaciones.servidor.rendimiento.RendimientoService;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -20,10 +22,12 @@ public class DificultadController {
 
     private final DificultadPuntosDAO dao;
     private final LogDAO logDao;
+    private final RendimientoService rendimiento;
 
-    public DificultadController(DificultadPuntosDAO dao, LogDAO logDao) {
+    public DificultadController(DificultadPuntosDAO dao, LogDAO logDao, RendimientoService rendimiento) {
         this.dao = dao;
         this.logDao = logDao;
+        this.rendimiento = rendimiento;
     }
 
     // El modal que los muestra es solo del administrador (spec sp7b §4.3).
@@ -52,13 +56,17 @@ public class DificultadController {
         for (ValorDificultad v : valores) {
             double antes = actuales.get(v.getClave());
             if (Math.abs(antes - v.getPuntos()) < 0.001) continue;
-            dao.actualizar(v.getClave(), v.getPuntos());
+            // Las que se miden por tiempo quedan a mano: si no, la calibración mensual pisaría el cambio.
+            if (CalibracionFilas.MEDIBLES.containsKey(v.getClave())) dao.fijarAMano(v.getClave(), v.getPuntos());
+            else dao.actualizar(v.getClave(), v.getPuntos());
             if (detalle.length() > 0) detalle.append(", ");
             detalle.append(v.getClave()).append(": ")
                    .append(formatear(antes)).append(" -> ").append(formatear(v.getPuntos()));
         }
-        if (detalle.length() > 0)
-            logDao.insertar(principal.getIdUsu(), "EDITAR_PUNTOS", detalle.toString());
+        if (detalle.length() == 0) return;
+        logDao.insertar(principal.getIdUsu(), "EDITAR_PUNTOS", detalle.toString());
+        // Dentro de la misma transacción: si no se puede rehacer el mes, los puntos tampoco se guardan (todo o nada).
+        rendimiento.rehacerMes(java.time.YearMonth.from(rendimiento.hoy()));
     }
 
     private static String formatear(double v) {

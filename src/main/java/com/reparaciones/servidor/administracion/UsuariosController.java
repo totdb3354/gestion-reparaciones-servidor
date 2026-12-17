@@ -4,9 +4,11 @@ import com.reparaciones.servidor.controller.ValidacionUsuarios;
 import com.reparaciones.servidor.dao.LogDAO;
 import com.reparaciones.servidor.dao.ReparacionDAO;
 import com.reparaciones.servidor.dao.UsuarioDAO;
+import com.reparaciones.servidor.estadisticas.Papel;
 import com.reparaciones.servidor.idempotencia.RegistroIdempotencia;
 import com.reparaciones.servidor.model.ContadoresPendientes;
 import com.reparaciones.servidor.model.ValorTexto;
+import com.reparaciones.servidor.rendimiento.RendimientoService;
 import com.reparaciones.servidor.security.EstadoUsuarioService;
 import com.reparaciones.servidor.security.PasswordTemporal;
 import com.reparaciones.servidor.security.Rol;
@@ -55,6 +57,7 @@ public class UsuariosController {
 
     public record AltaUsuarioRequest(String nombre, String nombreUsuario, List<String> roles) {}
     public record CambiarRolesRequest(List<String> roles) {}
+    public record PapelRequest(String papel) {}
 
     private final UsuariosDAO           dao;
     private final UsuarioDAO            usuarioDao;
@@ -64,10 +67,12 @@ public class UsuariosController {
     private final EstadoUsuarioService  estadoUsuario;
     private final PasswordEncoder       passwordEncoder;
     private final com.reparaciones.servidor.dao.HorarioDAO horarioDao;
+    private final RendimientoService rendimiento;
 
     public UsuariosController(UsuariosDAO dao, UsuarioDAO usuarioDao, ReparacionDAO reparacionDao, LogDAO logDao,
                               RegistroIdempotencia idempotencia, EstadoUsuarioService estadoUsuario,
-                              PasswordEncoder passwordEncoder, com.reparaciones.servidor.dao.HorarioDAO horarioDao) {
+                              PasswordEncoder passwordEncoder, com.reparaciones.servidor.dao.HorarioDAO horarioDao,
+                              RendimientoService rendimiento) {
         this.dao             = dao;
         this.usuarioDao      = usuarioDao;
         this.reparacionDao   = reparacionDao;
@@ -76,6 +81,40 @@ public class UsuariosController {
         this.estadoUsuario   = estadoUsuario;
         this.passwordEncoder = passwordEncoder;
         this.horarioDao      = horarioDao;
+        this.rendimiento     = rendimiento;
+    }
+
+    static final String MSG_PAPEL_SIN_TECNICO = "Solo las personas con el rol Técnico tienen grupo.";
+    static final String MSG_PAPEL_NO_VALIDO = "Grupo no válido.";
+
+    @PutMapping("/{idUsu}/papel-estadistica")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @ApiResponses({
+        @ApiResponse(responseCode = "204", content = @Content),
+        @ApiResponse(responseCode = "404", content = @Content),
+        @ApiResponse(responseCode = "422", content = @Content)
+    })
+    public void cambiarPapel(@PathVariable int idUsu, @RequestBody PapelRequest req,
+                             @AuthenticationPrincipal UsuarioPrincipal principal) {
+        UsuariosDAO.Estado e = exigir(idUsu);
+        if (e.idTec() == null || !e.marcados().contains(Rol.TECNICO)) throw ValidacionUsuarios.regla(MSG_PAPEL_SIN_TECNICO);
+        Papel nuevo;
+        try {
+            nuevo = Papel.valueOf(req.papel());
+        } catch (RuntimeException x) {
+            throw ValidacionUsuarios.regla(MSG_PAPEL_NO_VALIDO);
+        }
+        String antes = dao.papel(e.idTec());
+        if (nuevo.name().equals(antes)) return;
+        dao.cambiarPapel(e.idTec(), nuevo);
+        logDao.insertar(principal.getIdUsu(), "PAPEL_ESTADISTICA", "ID_USU: " + idUsu + ", NOMBRE: " + e.nombre()
+                + ", ANTES: " + antes + ", DESPUES: " + nuevo.name());
+        try {
+            rendimiento.rehacerMes(java.time.YearMonth.from(rendimiento.hoy()));
+        } catch (RuntimeException x) {
+            // el papel ya está guardado; el mes se rehará el día 1 o al siguiente cambio
+            org.slf4j.LoggerFactory.getLogger(UsuariosController.class).warn("No se pudo rehacer el mes tras cambiar el papel", x);
+        }
     }
 
     @GetMapping

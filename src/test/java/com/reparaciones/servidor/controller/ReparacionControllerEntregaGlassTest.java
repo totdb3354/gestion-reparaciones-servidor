@@ -28,7 +28,7 @@ class ReparacionControllerEntregaGlassTest {
     private final EntregaGlassService servicio = mock(EntregaGlassService.class);
     private final ReparacionController ctl = new ReparacionController(
             dao, mock(ReparacionComponenteDAO.class), logDao, mock(BorradorDAO.class), mock(ComponenteDAO.class),
-            mock(DificultadPuntosDAO.class), mock(TecnicoDAO.class), new RegistroIdempotencia(),
+            mock(TecnicoDAO.class), new RegistroIdempotencia(),
             mock(CargaAsignacionesService.class), servicio, new GuardadoReparacion(dao, mock(TallerReparaciones.class)), mock(DescripcionMovil.class), mock(com.reparaciones.servidor.rendimiento.RendimientoService.class));
     private final UsuarioPrincipal tecnico = new UsuarioPrincipal(42, "tecnico_j", "x", "TECNICO", 7);
 

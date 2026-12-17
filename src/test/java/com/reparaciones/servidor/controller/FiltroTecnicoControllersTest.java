@@ -28,7 +28,7 @@ class FiltroTecnicoControllersTest {
     private final DescripcionMovil descripcion = mock(DescripcionMovil.class);
     private final ReparacionController rep = new ReparacionController(
             dao, mock(ReparacionComponenteDAO.class), mock(LogDAO.class), mock(BorradorDAO.class),
-            mock(ComponenteDAO.class), mock(DificultadPuntosDAO.class), mock(TecnicoDAO.class), new RegistroIdempotencia(),
+            mock(ComponenteDAO.class), mock(TecnicoDAO.class), new RegistroIdempotencia(),
             mock(CargaAsignacionesService.class), mock(EntregaGlassService.class), new GuardadoReparacion(dao, mock(TallerReparaciones.class)),
             descripcion, mock(com.reparaciones.servidor.rendimiento.RendimientoService.class));
     private final GlassController glass = new GlassController(dao, mock(LogDAO.class), mock(TelefonoDAO.class),

@@ -365,3 +365,16 @@ de `model/` conservan su nombre.
   no hay token, y `401` como sesión caducada.
 - Regenerar el snapshot: `mvn test -Dtest='OpenApiContractTest'` deja el contrato en
   `target/openapi.json`; la web lo copia a `api/openapi.json` y ejecuta `npm run api:types:offline`.
+
+## Carga por puntos y rendimiento (1.13.0)
+
+- `GET /api/reparaciones/estadisticas/puntos` ya no existe: las estadísticas en puntos salen de `/api/rendimiento`.
+- `/api/rendimiento/**` (solo RENDIMIENTO): `GET /tecnicos`, `GET` y `PUT /puntos-fila`, `GET` y `PUT /estimacion`,
+  `GET` y `PUT /objetivos`, `POST /objetivos/previa` y `POST /calculadora`.
+- `PUT /api/usuarios/{idUsu}/papel-estadistica` (solo ADMIN), cuerpo `{ "papel": "POSVENTA" }`: `204`, `404` o `422` (sin rol
+  Técnico o grupo no válido). Queda en el registro como `PAPEL_ESTADISTICA` y rehace los niveles del mes en curso.
+- `GET /api/usuarios`: cada técnico trae `papelEstadistica` (REPARACION, CRISTAL, POSVENTA, APOYO o NO_CUENTA).
+- `GET /api/reparaciones/carga-tecnicos`: LOGISTICA o RENDIMIENTO; los porcentajes van en puntos; los campos `puntos*`,
+  `objetivoDia` y `usaMediana` solo llegan con RENDIMIENTO.
+- `PUT /api/valores-dificultad` (ADMIN): las claves que se miden por tiempo quedan «a mano» (la calibración mensual no las pisa)
+  y, si algo cambia, se rehace el mes en curso.

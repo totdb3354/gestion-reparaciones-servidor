@@ -169,6 +169,12 @@ class OpenApiContractTest {
         assertTrue(paths.has("/api/reparaciones/imei/{imei}/cerrados"), "falta GET /imei/{imei}/cerrados (0.9.8)");
         assertTrue(paths.path("/api/reparaciones/cliente").has("patch"), "falta PATCH /api/reparaciones/cliente (0.9.8)");
         assertTrue(esquemas.has("TrabajoCerrado"), "falta el esquema TrabajoCerrado (0.9.8)");
+        assertTrue(paths.path("/api/usuarios/{idUsu}/papel-estadistica").has("put"), "falta PUT …/papel-estadistica");
+        assertTrue(paths.path("/api/rendimiento/tecnicos").has("get"), "falta GET /api/rendimiento/tecnicos");
+        assertTrue(paths.path("/api/rendimiento/puntos-fila").has("put"), "falta PUT /api/rendimiento/puntos-fila");
+        assertFalse(paths.has("/api/reparaciones/estadisticas/puntos"), "sigue el endpoint de puntos antiguo");
+        assertTrue(esquemas.path("UsuarioVista").path("properties").has("papelEstadistica"));
+        assertTrue(esquemas.path("CargaTecnicosRespuestaFilaCarga").path("properties").has("puntosCien"));
 
         // Fix tras revisión (spec §5.3): comentario/motivo genuinamente opcionales en los cuerpos
         // de petición, verificado contra el DAO caso a caso (ver task-3-report.md).
