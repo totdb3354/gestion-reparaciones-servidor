@@ -68,8 +68,10 @@ public class DificultadController {
         });
         if (cambios.isEmpty()) return;
         dao.actualizarVarios(cambios);          // transacción propia, ya confirmada al volver
+        // Justo después de confirmar (la foto nueva ya verá los valores nuevos) y antes del registro: si el registro
+        // falla, los valores ya están cambiados y la foto tiene que enterarse igual.
+        estadisticas.invalidar();
         logDao.insertar(principal.getIdUsu(), "EDITAR_PUNTOS", detalle.toString());
-        estadisticas.invalidar();               // después de confirmar: la foto nueva ya verá los valores nuevos
     }
 
     private static BigDecimal tresDecimales(double v) {

@@ -7,7 +7,8 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
-import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.function.Function;
 import java.util.stream.IntStream;
 
@@ -153,16 +154,35 @@ public final class Vistas {
     }
 
     /**
-     * Pone a calcular a la vez, cada una en otro hilo, las piezas que no dependen del periodo (controles, ritmo del día,
-     * calibración, anotación y el objetivo de cada técnico). Las piden «Método» y «Productividad»: cada pestaña recoge
-     * después las suyas como siempre (si una está a medias, {@link Foto#memo} espera) y la siguiente las encuentra hechas.
+     * Pone a calcular a la vez, en los {@link HilosEstadisticas}, las piezas que no dependen del periodo (controles, ritmo
+     * del día, calibración, anotación y el objetivo de cada técnico). Las piden «Método» y «Productividad»: cada pestaña
+     * recoge después las suyas como siempre (si una está a medias, {@link Foto#memo} espera; si no ha empezado, la
+     * calcula ella) y la siguiente las encuentra hechas.
+     * <ul>
+     *   <li>No manda las que ya están en la memoria de la foto, hechas o a medias.</li>
+     *   <li>Cada tarea, al empezar, se salta si la foto ya no es la que se sirve o si otro hilo ya ha empezado esa pieza.</li>
+     *   <li>Un error se queda en la tarea: la pieza no se guarda y quien la pida la vuelve a calcular y lo ve.</li>
+     * </ul>
+     * Devuelve las tareas mandadas (para las pruebas).
      */
-    private static void empezarPiezas(Foto f) {
-        List<Runnable> piezas = new ArrayList<>(List.of(() -> Controles.calcular(f), () -> RitmoDelDia.calcular(f),
-                () -> Calibracion.calcular(f), () -> Anotacion.calcular(f)));
+    static List<Future<?>> empezarPiezas(Foto f) {
+        Map<String, Runnable> piezas = new LinkedHashMap<>();
+        piezas.put(Controles.CLAVE, () -> Controles.calcular(f));
+        piezas.put(RitmoDelDia.CLAVE, () -> RitmoDelDia.calcular(f));
+        piezas.put(Calibracion.CLAVE, () -> Calibracion.calcular(f));
+        piezas.put(Anotacion.CLAVE, () -> Anotacion.calcular(f));
         for (TecnicoEst t : f.tecnicos().values())
-            if (t.papel().cuentaEnRitmo()) piezas.add(() -> Referencias.objetivo(f, t.idTec()));
-        piezas.forEach(CompletableFuture::runAsync);
+            if (t.papel().cuentaEnRitmo()) piezas.put(Referencias.claveObjetivo(t.idTec()), () -> Referencias.objetivo(f, t.idTec()));
+        List<Future<?>> mandadas = new ArrayList<>();
+        piezas.forEach((clave, calculo) -> {
+            if (f.memo().containsKey(clave)) return;
+            FutureTask<Void> tarea = new FutureTask<>(() -> {
+                if (f.vigente() && !f.memo().containsKey(clave)) calculo.run();
+            }, null);
+            HilosEstadisticas.mandar(tarea);
+            mandadas.add(tarea);
+        });
+        return mandadas;
     }
 
     // ── pestañas ─────────────────────────────────────────────────────────────

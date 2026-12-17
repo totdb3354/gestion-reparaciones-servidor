@@ -3,7 +3,8 @@ package com.reparaciones.servidor.estadisticas;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
-import java.util.concurrent.ForkJoinTask;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 
 /**
  * Una reparación es todo lo que un técnico hace al mismo IMEI con un hueco de {@code unionDias} días como mucho
@@ -15,14 +16,30 @@ public final class Reparaciones {
     private Reparaciones() {}
 
     public static List<Evento> asignar(List<Evento> eventos, int unionDias) {
-        // Las dos agrupaciones no dependen una de otra: la del teléfono, en otro hilo (si ninguno la ha empezado cuando
-        // acaba la del técnico, join la hace aquí mismo).
-        ForkJoinTask<String[]> deTelefono = ForkJoinTask.adapt(() -> marcar(eventos, false, unionDias)).fork();
+        // Las dos agrupaciones no dependen una de otra: la del teléfono se manda a otro hilo. Cuando acaba la del técnico,
+        // run() la hace aquí mismo si ningún hilo la ha empezado (FutureTask solo deja correrla una vez; también si la
+        // cola estaba llena y se descartó); si otro la está haciendo, get() espera a que acabe.
+        FutureTask<String[]> deTelefono = new FutureTask<>(() -> marcar(eventos, false, unionDias));
+        HilosEstadisticas.mandar(deTelefono);
         String[] porTec = marcar(eventos, true, unionDias);
-        String[] porTel = deTelefono.join();
+        deTelefono.run();
+        String[] porTel = resultado(deTelefono);
         List<Evento> out = new ArrayList<>(eventos.size());
         for (int i = 0; i < eventos.size(); i++) out.add(eventos.get(i).conReparacion(porTec[i], porTel[i]));
         return out;
+    }
+
+    private static String[] resultado(FutureTask<String[]> t) {
+        try {
+            return t.get();
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof RuntimeException r) throw r;
+            if (e.getCause() instanceof Error r) throw r;
+            throw new IllegalStateException(e.getCause());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrumpido mientras se agrupaban las reparaciones por teléfono", e);
+        }
     }
 
     /**

@@ -28,8 +28,11 @@ public final class Controles {
         return out;
     }
 
+    /** Su clave en la memoria de la foto. */
+    static final String CLAVE = "controles";
+
     public static List<Control> calcular(Foto f) {
-        return f.memo("controles", () -> calcularSinMemo(f));
+        return f.memo(CLAVE, () -> calcularSinMemo(f));
     }
 
     private static List<Control> calcularSinMemo(Foto f) {

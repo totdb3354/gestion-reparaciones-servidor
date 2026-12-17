@@ -9,19 +9,24 @@ import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
 /**
  * Todo lo calculado para las estadísticas en un momento (spec §6.1): los eventos ya con reparación, puntos y hora
  * extra, por día y, para no recorrer todo el taller por cada persona, por técnico y día. Lo que no depende del periodo (ritmo del día, calibración, controles, objetivos) se guarda en
- * {@code memo} la primera vez que se pide.
+ * {@code memo} la primera vez que se pide. {@code retirada}: ya hay otra (o la invalidaron); lo que se esté adelantando
+ * para esta en otros hilos se salta.
  */
 public record Foto(LocalDateTime calculadoA, Valores valores, Map<Integer, TecnicoEst> tecnicos, Map<LocalDate, String> festivos,
                    Jornadas.Horarios horarios, Calendario calendario, NavigableMap<LocalDate, List<Evento>> porDia,
                    Map<Integer, NavigableMap<LocalDate, List<Evento>>> porTecnico,
-                   Tareas.Resultado limpieza, List<FilaTrabajo> deNoCuenta, Map<String, Object> memo) {
+                   Tareas.Resultado limpieza, List<FilaTrabajo> deNoCuenta, Map<String, Object> memo,
+                   AtomicBoolean retirada) {
 
     private static final NavigableMap<LocalDate, List<Evento>> SIN_EVENTOS = Collections.emptyNavigableMap();
+    /** Lo que cada hilo está calculando en {@link #memo} (para no esperarse a sí mismo). */
+    private static final ThreadLocal<Set<CompletableFuture<Object>>> CALCULANDO = ThreadLocal.withInitial(HashSet::new);
 
     public static Foto construir(LocalDateTime ahora, List<FilaTrabajo> filas, List<TecnicoEst> tecnicos,
                                  Map<LocalDate, String> festivos, Map<Integer, Periodos> periodos, Valores v) {
@@ -52,8 +57,13 @@ public record Foto(LocalDateTime calculadoA, Valores valores, Map<Integer, Tecni
         Calendario cal = new Calendario(ahora.toLocalDate(), porDia.keySet());
         return new Foto(ahora, v, Collections.unmodifiableMap(tec), Map.copyOf(festivos), h, cal,
                 Collections.unmodifiableNavigableMap(porDia), Collections.unmodifiableMap(porTecnico), r, List.copyOf(noCuenta),
-                new ConcurrentHashMap<>());
+                new ConcurrentHashMap<>(), new AtomicBoolean());
     }
+
+    /** Ya no es la foto que se sirve. Solo sirve para que no se adelante trabajo para ella; lo que se pida se calcula igual. */
+    public void retirar() { retirada.set(true); }
+
+    public boolean vigente() { return !retirada.get(); }
 
     /** Los eventos de un técnico por día (vacío si no tiene). */
     public NavigableMap<LocalDate, List<Evento>> deTecnico(int idTec) {
@@ -89,13 +99,22 @@ public record Foto(LocalDateTime calculadoA, Valores valores, Map<Integer, Tecni
     /**
      * Devuelve el valor guardado para {@code clave} o lo calcula con {@code calculo}. Se calcula fuera del bloqueo del
      * mapa: dos hilos que piden la misma clave la calculan una vez (el segundo espera) y los que piden claves distintas
-     * no se esperan. El cálculo no puede pedir su propia clave. Si falla, no se guarda y el error llega a quien espera.
+     * no se esperan. Si falla, no se guarda y el error llega a quien espera. El cálculo no puede pedir su propia clave
+     * (ni directamente ni a través de otro cálculo en el mismo hilo): en vez de esperarse a sí mismo para siempre, lanza
+     * {@link IllegalStateException}.
      */
     @SuppressWarnings("unchecked")
     public <T> T memo(String clave, Supplier<T> calculo) {
         CompletableFuture<Object> nuevo = new CompletableFuture<>();
         Object hecho = memo.putIfAbsent(clave, nuevo);
-        if (hecho != null) return (T) esperar((CompletableFuture<Object>) hecho);
+        Set<CompletableFuture<Object>> mios = CALCULANDO.get();
+        if (hecho != null) {
+            if (mios.contains(hecho))
+                throw new IllegalStateException("El cálculo de «" + clave + "» pide su propia clave en la memoria de la foto: "
+                        + "se quedaría esperándose a sí mismo");
+            return (T) esperar((CompletableFuture<Object>) hecho);
+        }
+        mios.add(nuevo);
         try {
             T valor = calculo.get();
             nuevo.complete(valor);
@@ -104,6 +123,8 @@ public record Foto(LocalDateTime calculadoA, Valores valores, Map<Integer, Tecni
             memo.remove(clave, nuevo);
             nuevo.completeExceptionally(e);
             throw e;
+        } finally {
+            mios.remove(nuevo);
         }
     }
 

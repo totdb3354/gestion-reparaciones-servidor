@@ -47,4 +47,27 @@ class EstadisticasServiceTest {
         assertNotSame(b, s.foto());
         verify(dao, times(3)).trabajos();
     }
+
+    @SuppressWarnings("unchecked")
+    @Test void siLaFotoNuevaFallaNoSirveLaViejaYLaSiguienteLoVuelveAIntentar() {
+        List<FilaTrabajo> rota = mock(List.class);
+        when(rota.iterator()).thenThrow(new IllegalStateException("fallo al construir"));
+        EstadisticasDAO dao = mock(EstadisticasDAO.class);
+        when(dao.trabajos()).thenReturn(List.of(), rota, List.of());
+        when(dao.tecnicos()).thenReturn(List.of());
+        when(dao.festivos()).thenReturn(Map.of());
+        DificultadPuntosDAO valores = mock(DificultadPuntosDAO.class);
+        when(valores.getValores()).thenReturn(Valores.v7().mapa());
+        HorarioDAO horarios = mock(HorarioDAO.class);
+        when(horarios.todos()).thenReturn(Map.of());
+        EstadisticasService s = new EstadisticasService(dao, valores, horarios, new Reloj(Instant.parse("2026-12-15T10:00:00Z")));
+
+        Foto a = s.foto();
+        s.invalidar();
+        assertThrows(IllegalStateException.class, s::foto);        // Foto.construir falla
+        Foto b = s.foto();                                          // no la vieja: vuelve a construir
+        assertNotSame(a, b);
+        assertSame(b, s.foto());
+        verify(dao, times(3)).trabajos();
+    }
 }

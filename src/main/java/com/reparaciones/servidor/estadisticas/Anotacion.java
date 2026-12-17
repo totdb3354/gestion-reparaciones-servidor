@@ -23,8 +23,11 @@ public final class Anotacion {
 
     private static boolean lavado(Evento e) { return e.tarea() == Tarea.OTRO && "lavado/limpieza".equals(e.detalle()); }
 
+    /** Su clave en la memoria de la foto. */
+    static final String CLAVE = "anotacion";
+
     public static List<Fila> calcular(Foto f) {
-        return f.memo("anotacion", () -> calcularSinMemo(f));
+        return f.memo(CLAVE, () -> calcularSinMemo(f));
     }
 
     private static List<Fila> calcularSinMemo(Foto f) {

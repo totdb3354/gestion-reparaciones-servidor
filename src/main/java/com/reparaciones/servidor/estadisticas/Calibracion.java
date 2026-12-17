@@ -33,8 +33,11 @@ public final class Calibracion {
         return s.contains(Tarea.PULIDO) ? "Pulido" : "solo abrir";
     }
 
+    /** Su clave en la memoria de la foto. */
+    static final String CLAVE = "calibracion";
+
     public static List<Fila> calcular(Foto f) {
-        return f.memo("calibracion", () -> calcularSinMemo(f));
+        return f.memo(CLAVE, () -> calcularSinMemo(f));
     }
 
     private static List<Fila> calcularSinMemo(Foto f) {

@@ -26,10 +26,14 @@ public final class Referencias {
                 Indicadores.Seleccion.de(f.calendario().seisMeses())));
     }
 
-    /** Guarda sus dos piezas pesadas: los 6 meses del técnico y los puntos por jornada del resto de su papel. */
+    /** Guardado en la foto, y también sus dos piezas pesadas: los 6 meses del técnico y los puntos por jornada del resto
+     *  de su papel. */
     public static Optional<Objetivo> objetivo(Foto f, int idTec) {
-        return calcularObjetivo(f, idTec);
+        return f.memo(claveObjetivo(idTec), () -> calcularObjetivo(f, idTec));
     }
+
+    /** La clave del objetivo de un técnico en la memoria de la foto. */
+    static String claveObjetivo(int idTec) { return "objetivo:" + idTec; }
 
     private static Optional<Objetivo> calcularObjetivo(Foto f, int idTec) {
         TecnicoEst t = f.tecnicos().get(idTec);

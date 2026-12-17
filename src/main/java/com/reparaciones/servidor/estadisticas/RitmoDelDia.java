@@ -43,8 +43,11 @@ public final class RitmoDelDia {
 
     private static int minuto(java.time.LocalTime t) { return t.getHour() * 60 + t.getMinute(); }
 
+    /** Su clave en la memoria de la foto. */
+    static final String CLAVE = "ritmo";
+
     public static Resultado calcular(Foto f) {
-        return f.memo("ritmo", () -> calcularSinMemo(f));
+        return f.memo(CLAVE, () -> calcularSinMemo(f));
     }
 
     private static Resultado calcularSinMemo(Foto f) {

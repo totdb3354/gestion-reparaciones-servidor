@@ -103,6 +103,14 @@ class DificultadControllerTest {
         orden.verify(est).invalidar();
     }
 
+    @Test void siElRegistroFallaDespuesDeEscribirAvisaIgualALaFoto() {
+        when(dao.getValores()).thenReturn(Map.of("glass", 0.5));
+        doThrow(new RuntimeException("fallo del registro")).when(logDao).insertar(anyInt(), anyString(), anyString());
+        assertThrows(RuntimeException.class, () -> ctl.actualizarValores(List.of(new ValorDificultad("glass", 0.625)), admin));
+        verify(dao).actualizarVarios(Map.of("glass", 0.625));
+        verify(est).invalidar();
+    }
+
     @Test void siLaEscrituraFallaNoAvisaALaFoto() {
         when(dao.getValores()).thenReturn(Map.of("glass", 0.5));
         doThrow(new RuntimeException("fallo")).when(dao).actualizarVarios(any());

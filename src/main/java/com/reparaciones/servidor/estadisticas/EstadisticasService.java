@@ -3,6 +3,7 @@ package com.reparaciones.servidor.estadisticas;
 import com.reparaciones.servidor.dao.DificultadPuntosDAO;
 import com.reparaciones.servidor.dao.HorarioDAO;
 import com.reparaciones.servidor.util.Jornada;
+import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -47,14 +48,29 @@ public class EstadisticasService {
         if (vale(f)) return f;
         synchronized (this) {
             if (vale(foto)) return foto;
+            if (foto != null) foto.retirar();          // ya no vale: lo que quede adelantando para ella se salta
             invalidada = false;
-            LocalDateTime ahora = LocalDateTime.now(clock);
-            foto = Foto.construir(ahora, dao.trabajos(), dao.tecnicos(), dao.festivos(), horarioDao.todos(),
-                    new Valores(valoresDao.getValores()));
+            try {
+                LocalDateTime ahora = LocalDateTime.now(clock);
+                foto = Foto.construir(ahora, dao.trabajos(), dao.tecnicos(), dao.festivos(), horarioDao.todos(),
+                        new Valores(valoresDao.getValores()));
+            } catch (RuntimeException | Error e) {
+                // Sin esto la vieja volvería a valer hasta sus 5 minutos: la siguiente petición vuelve a intentarlo.
+                invalidada = true;
+                throw e;
+            }
             return foto;
         }
     }
 
     /** La próxima petición recalcula. Si llega mientras se calcula, la foto que sale ya se recalculará en la siguiente. */
-    public void invalidar() { invalidada = true; }
+    public void invalidar() {
+        invalidada = true;
+        Foto f = foto;
+        if (f != null) f.retirar();
+    }
+
+    /** Al cerrar el contexto, para los hilos que adelantan las piezas de la foto (y los de la agrupación por teléfono). */
+    @PreDestroy
+    public void cerrar() { HilosEstadisticas.apagar(); }
 }
