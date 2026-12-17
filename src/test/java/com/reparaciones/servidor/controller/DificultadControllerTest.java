@@ -2,6 +2,7 @@ package com.reparaciones.servidor.controller;
 
 import com.reparaciones.servidor.dao.DificultadPuntosDAO;
 import com.reparaciones.servidor.dao.LogDAO;
+import com.reparaciones.servidor.estadisticas.EstadisticasService;
 import com.reparaciones.servidor.model.ValorDificultad;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
 import org.junit.jupiter.api.Test;
@@ -17,7 +18,8 @@ class DificultadControllerTest {
 
     private final DificultadPuntosDAO dao = mock(DificultadPuntosDAO.class);
     private final LogDAO logDao = mock(LogDAO.class);
-    private final DificultadController ctl = new DificultadController(dao, logDao);
+    private final EstadisticasService est = mock(EstadisticasService.class);
+    private final DificultadController ctl = new DificultadController(dao, logDao, est);
     private final UsuarioPrincipal admin = new UsuarioPrincipal(1, "admin", "x", "ADMIN", null);
 
     @Test void getDevuelveLaTabla() {
@@ -34,6 +36,20 @@ class DificultadControllerTest {
         verify(dao, never()).actualizar("bateria", 1.0);
         verify(dao).actualizar("chasis", 3.0);
         verify(logDao).insertar(eq(1), eq("EDITAR_PUNTOS"), contains("chasis: 2,0 -> 3,0"));
+    }
+
+    @Test void putConservaTresDecimalesYAvisaALasEstadisticas() {
+        when(dao.getValores()).thenReturn(Map.of("glass", 0.5));
+        when(dao.actualizar("glass", 0.625)).thenReturn(1);
+        ctl.actualizarValores(List.of(new ValorDificultad("glass", 0.625)), admin);
+        verify(logDao).insertar(eq(1), eq("EDITAR_PUNTOS"), contains("glass: 0,5 -> 0,625"));
+        verify(est).invalidar();
+    }
+
+    @Test void sinCambiosNoAvisa() {
+        when(dao.getValores()).thenReturn(Map.of("glass", 0.625));
+        ctl.actualizarValores(List.of(new ValorDificultad("glass", 0.625)), admin);
+        verifyNoInteractions(est);
     }
 
     @Test void putRechazaNegativosYNoEscribe() {

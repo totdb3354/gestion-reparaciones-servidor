@@ -3,8 +3,6 @@ package com.reparaciones.servidor.dao;
 import com.reparaciones.servidor.service.CambioTipo;
 import com.reparaciones.servidor.service.TipoTrabajo;
 import com.reparaciones.servidor.model.*;
-import com.reparaciones.servidor.util.Jornada;
-import com.reparaciones.servidor.util.PuntosCalculo;
 import io.swagger.v3.oas.annotations.media.Schema;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -15,14 +13,11 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.sql.Timestamp;
-import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
-import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
-import java.time.temporal.WeekFields;
 import java.util.*;
 
 @Repository
@@ -427,49 +422,6 @@ public class ReparacionDAO {
                 " WHERE r.IMEI = ? AND r.ID_REP LIKE 'A%' AND r.FECHA_FIN IS NULL",
                 (rs, row) -> new AsignacionActiva(rs.getString("ID_REP"), rs.getString("NOMBRE"), rs.getInt("ID_TEC")),
                 imei);
-    }
-
-    /**
-     * Estadísticas por puntos de dificultad (spec 2026-09-01). Una fila por pieza usada
-     * (ES_SOLICITUD = 0; reutilizadas e incidencias SÍ puntúan — pieza puesta es trabajo
-     * hecho, criterio distinto al descuento de stock que excluye reutilizadas).
-     * Reparación sin piezas llega como una única fila con TIPO/CANTIDAD null.
-     */
-    public List<PuntoEstadisticaPuntos> getEstadisticasPuntos(
-            String granularidad, LocalDate desde, LocalDate hasta, Map<String, Double> valores) {
-        // La BD y la JVM del contenedor van en UTC (plan 2026-06-19-timezone-madrid: el cliente
-        // convierte con FechaUtils; misma premisa que cutoffInicioDeHoyMadrid y el "hecho hoy" de
-        // la carga). Invariante: la zona por defecto de la JVM debe ser la misma en la que NOW()
-        // escribe FECHA_FIN; con las dos en UTC, getTimestamp().toInstant() es el instante real.
-        // El rango se pide por instante (días de Madrid completos) y la fecha del punto y el
-        // "en jornada" salen de la hora de cierre en Madrid (spec 2026-09-08 §5). Antes
-        // DATE(FECHA_FIN) usaba la fecha UTC: un cierre entre las 00:00 y las 02:00 de verano
-        // caía en el día anterior.
-        Timestamp desdeUtc = Timestamp.from(desde.atStartOfDay(Jornada.MADRID).toInstant());
-        Timestamp hastaUtc = Timestamp.from(hasta.plusDays(1).atStartOfDay(Jornada.MADRID).toInstant());
-        List<PuntosCalculo.FilaPuntos> filas = jdbc.query(
-                "SELECT t.NOMBRE, r.FECHA_FIN, r.ID_REP, r.IMEI, c.TIPO, rc.CANTIDAD, rc.OBSERVACIONES" +
-                " FROM Reparacion r" +
-                " JOIN Tecnico t ON r.ID_TEC = t.ID_TEC" +
-                " LEFT JOIN Reparacion_componente rc ON rc.ID_REP = r.ID_REP AND rc.ES_SOLICITUD = 0" +
-                " LEFT JOIN Componente c ON rc.ID_COM = c.ID_COM" +
-                " WHERE (r.ID_REP LIKE 'R%' OR r.ID_REP LIKE 'G%' OR r.ID_REP LIKE 'P%')" +
-                " AND r.FECHA_FIN IS NOT NULL AND r.FECHA_FIN >= ? AND r.FECHA_FIN < ?",
-                (rs, row) -> {
-                    ZonedDateTime cierre = Jornada.aMadrid(rs.getTimestamp("FECHA_FIN"));
-                    return new PuntosCalculo.FilaPuntos(
-                            rs.getString("NOMBRE"),
-                            cierre.toLocalDate(),
-                            rs.getString("ID_REP"),
-                            rs.getString("IMEI"),
-                            rs.getString("TIPO"),
-                            (Integer) rs.getObject("CANTIDAD"),
-                            Jornada.enJornada(cierre),
-                            rs.getString("OBSERVACIONES"));
-                },
-                desdeUtc, hastaUtc);
-        return PuntosCalculo.agregar(filas, valores,
-                fecha -> formatearPeriodo(inicioPeriodo(fecha, granularidad), granularidad));
     }
 
     // ── Escritura ─────────────────────────────────────────────────────────────
@@ -1455,27 +1407,6 @@ public class ReparacionDAO {
         if (count != null && count == 0) {
             jdbc.update("DELETE FROM Telefono WHERE IMEI = ?", imei);
         }
-    }
-
-    private LocalDate inicioPeriodo(LocalDate fecha, String g) {
-        return switch (g) {
-            case "dia"    -> fecha;
-            case "semana" -> fecha.with(DayOfWeek.MONDAY);
-            case "mes"    -> fecha.withDayOfMonth(1);
-            case "ano"    -> fecha.withDayOfYear(1);
-            default       -> fecha.withDayOfMonth(1);
-        };
-    }
-
-    private String formatearPeriodo(LocalDate fecha, String g) {
-        return switch (g) {
-            case "dia"    -> fecha.toString();
-            case "semana" -> fecha.getYear() + "-W"
-                    + String.format("%02d", fecha.get(WeekFields.ISO.weekOfWeekBasedYear()));
-            case "mes"    -> fecha.getYear() + "-" + String.format("%02d", fecha.getMonthValue());
-            case "ano"    -> String.valueOf(fecha.getYear());
-            default       -> fecha.toString();
-        };
     }
 
     public Optional<ReparacionResumen> getHistorialById(String idRep) {

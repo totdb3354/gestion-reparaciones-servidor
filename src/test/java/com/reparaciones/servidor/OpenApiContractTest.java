@@ -787,6 +787,13 @@ class OpenApiContractTest {
         for (String s : List.of("EstPeriodos", "EstDia", "EstEquipo", "EstProductividad", "EstMetodo", "KpiEstadisticas",
                 "FilaRitmo", "FilaCalibracion", "FilaAnotacion", "ControlDatos", "BarraPuntos", "RitmoDia"))
             assertTrue(esquemas.has(s), "falta el esquema " + s);
+        assertTrue(paths.path("/api/usuarios/{idUsu}/papel-estadistica").has("put"), "falta PUT …/papel-estadistica");
+        assertFalse(paths.has("/api/reparaciones/estadisticas/puntos"), "sigue el endpoint de puntos antiguo");
+        assertFalse(paths.has("/api/usuarios/tecnicos/{idTec}/excluir-estadisticas"), "sigue excluir-estadisticas");
+        assertFalse(paths.has("/api/usuarios/tecnicos/{idTec}/incluir-estadisticas"), "sigue incluir-estadisticas");
+        JsonNode vista = esquemas.path("UsuarioVista").path("properties");
+        assertTrue(vista.has("papelEstadistica"));
+        assertFalse(vista.has("esEstadistica"));
     }
 
     @Test void lasRutasRetiradasYaNoExisten() throws Exception {

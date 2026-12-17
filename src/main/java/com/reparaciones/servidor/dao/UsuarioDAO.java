@@ -101,15 +101,6 @@ public class UsuarioDAO {
         jdbc.update("UPDATE Usuario SET ACTIVO = 0 WHERE ID_TEC = ?", idTec);
     }
 
-    // Solo actualiza Tecnico.ES_ESTADISTICA — espejo de activar/desactivar
-    public void excluirEstadisticas(int idTec) {
-        jdbc.update("UPDATE Tecnico SET ES_ESTADISTICA = 0 WHERE ID_TEC = ?", idTec);
-    }
-
-    public void incluirEstadisticas(int idTec) {
-        jdbc.update("UPDATE Tecnico SET ES_ESTADISTICA = 1 WHERE ID_TEC = ?", idTec);
-    }
-
     /** Las columnas que apuntan a Tecnico.ID_TEC con FK (sql/crear_bd.sql :180-183). */
     static final List<String> REFERENCIAS_TECNICO = List.of(
             "SELECT EXISTS(SELECT 1 FROM Reparacion WHERE ID_TEC = ?)",

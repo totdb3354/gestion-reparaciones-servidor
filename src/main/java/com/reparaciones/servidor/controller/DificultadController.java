@@ -2,6 +2,7 @@ package com.reparaciones.servidor.controller;
 
 import com.reparaciones.servidor.dao.DificultadPuntosDAO;
 import com.reparaciones.servidor.dao.LogDAO;
+import com.reparaciones.servidor.estadisticas.EstadisticasService;
 import com.reparaciones.servidor.model.ValorDificultad;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
 import org.springframework.http.HttpStatus;
@@ -13,17 +14,20 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.List;
 import java.util.Map;
 
-/** Valores de dificultad de las estadísticas por puntos (spec 2026-09-01). */
+/** Valores de dificultad de las estadísticas (valoración v7, spec 2026-12-15-estadisticas-base §5.4): tareas y
+ *  parámetros de la combinación, con tres decimales. */
 @RestController
 @RequestMapping("/api/valores-dificultad")
 public class DificultadController {
 
     private final DificultadPuntosDAO dao;
     private final LogDAO logDao;
+    private final EstadisticasService estadisticas;
 
-    public DificultadController(DificultadPuntosDAO dao, LogDAO logDao) {
+    public DificultadController(DificultadPuntosDAO dao, LogDAO logDao, EstadisticasService estadisticas) {
         this.dao = dao;
         this.logDao = logDao;
+        this.estadisticas = estadisticas;
     }
 
     // El modal que los muestra es solo del administrador (spec sp7b §4.3).
@@ -57,12 +61,14 @@ public class DificultadController {
             detalle.append(v.getClave()).append(": ")
                    .append(formatear(antes)).append(" -> ").append(formatear(v.getPuntos()));
         }
-        if (detalle.length() > 0)
+        if (detalle.length() > 0) {
             logDao.insertar(principal.getIdUsu(), "EDITAR_PUNTOS", detalle.toString());
+            estadisticas.invalidar();
+        }
     }
 
     private static String formatear(double v) {
-        String s = java.math.BigDecimal.valueOf(v).setScale(2, java.math.RoundingMode.HALF_UP)
+        String s = java.math.BigDecimal.valueOf(v).setScale(3, java.math.RoundingMode.HALF_UP)
                 .stripTrailingZeros().toPlainString();
         if (!s.contains(".")) s += ".0";
         return s.replace('.', ',');
