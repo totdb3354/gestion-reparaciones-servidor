@@ -68,7 +68,7 @@ public final class Niveles {
      * los de Reparación y Cristal con nivel propio. Apoyo, posventa y «no cuenta» nunca entran. null si no hay ninguno.
      */
     public static Double medianaTaller(Collection<Propio> propios, double minEquipo) {
-        List<Propio> rc = propios.stream().filter(x -> x.papel().cuentaEnRitmo() && x.jornadas() > 0).toList();
+        List<Propio> rc = propios.stream().filter(x -> x.papel().cuentaEnRitmo() && x.jornadas() > 0 && x.nivel() > 0).toList();
         List<Double> equipo = rc.stream().filter(x -> x.jornadas() >= minEquipo).map(Propio::nivel).toList();
         return mediana(equipo.isEmpty() ? rc.stream().map(Propio::nivel).toList() : equipo);
     }
@@ -78,7 +78,7 @@ public final class Niveles {
         Map<Integer, Double> propio = new HashMap<>();
         papeles.forEach((id, papel) -> {
             Ritmo r = ritmos.get(id);
-            if (r != null && r.jornadas() > 0) propio.put(id, r.puntos() / r.jornadas());
+            if (r != null && r.jornadas() > 0 && r.puntos() > 0) propio.put(id, r.puntos() / r.jornadas());   // nivel 0 = sin nivel propio
         });
         List<Propio> propios = new ArrayList<>();
         propio.forEach((id, n) -> propios.add(new Propio(papeles.get(id), n, ritmos.get(id).jornadas())));

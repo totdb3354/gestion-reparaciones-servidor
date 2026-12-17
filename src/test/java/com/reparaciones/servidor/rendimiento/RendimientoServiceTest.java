@@ -131,7 +131,11 @@ class RendimientoServiceTest {
                 2, new RendimientoDAO.NivelGuardado(2, "REPARACION", 300, 30, 10.0, false, 16.0, 16.0, 11.5),
                 3, new RendimientoDAO.NivelGuardado(3, "REPARACION", 0, 0, 16.0, true, null, null, null),
                 9, new RendimientoDAO.NivelGuardado(9, "REPARACION", 5000, 100, 50.0, false, null, null, null)));
-        var g = s.vistaTecnicos().grupos().get(0);
+        when(dao.filas(any(), any())).thenReturn(List.of(new RendimientoDAO.Fila(
+                new FilaTrabajo("R9", 9, A, HOY.minusDays(1).atTime(9, 30), "bati13", null), false)));
+        var vista = s.vistaTecnicos();
+        assertTrue(vista.taller().esteMes() > 0);                            // lo del inactivo sigue en la línea «Taller»
+        var g = vista.grupos().get(0);
         assertEquals(3, g.filas().size());                                   // el 9 (inactivo) no sale
         assertEquals(16.0, g.media(), 1e-9);                                 // el de 30 jornadas y el de 0 no cuentan
         assertEquals(16.0, g.mejor(), 1e-9);
@@ -150,6 +154,17 @@ class RendimientoServiceTest {
         when(dao.estimacionVigente()).thenReturn(Map.of());
         var c = s.cargaDeHoy(List.of(), tecnicoDao.getAllActivos(), id -> 8.0);
         assertEquals(16.0, c.total().get(4).cien(), 1e-9);
+    }
+
+    @Test void unInactivoNoEntraEnLaMedianaDeHoy() {
+        when(dao.niveles(DIC)).thenReturn(Map.of(
+                1, new RendimientoDAO.NivelGuardado(1, "REPARACION", 1120, 70, 16.0, false, null, null, 16.0),
+                9, new RendimientoDAO.NivelGuardado(9, "REPARACION", 5000, 100, 50.0, false, null, null, null),
+                8, new RendimientoDAO.NivelGuardado(8, "REPARACION", 5000, 100, 52.0, false, null, null, null)));
+        when(dao.estimacionVigente()).thenReturn(Map.of());
+        var c = s.cargaDeHoy(List.of(), tecnicoDao.getAllActivos(), id -> 8.0);
+        assertEquals(16.0, c.total().get(2).cien(), 1e-9);                   // mediana de solo el activo, no 50 ni 52
+        assertFalse(c.niveles().containsKey(9));
     }
 
     @Test void laCalibracionSeHaceUnaVezAlMesAunqueFalleElNivelYLaEstimacionSigue() {

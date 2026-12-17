@@ -119,6 +119,15 @@ class RendimientoCambiosTest {
         verify(dao, never()).guardarParametros(any());
     }
 
+    @Test void laVistaPreviaDejaFueraALosInactivos() {
+        when(dao.niveles(DIC)).thenReturn(Map.of(
+                1, new RendimientoDAO.NivelGuardado(1, "REPARACION", 1078, 70, 15.4, false, null, null, 15.4),
+                9, new RendimientoDAO.NivelGuardado(9, "REPARACION", 5000, 100, 50.0, false, null, null, null)));
+        var p = s.previaObjetivos(new VistasRendimiento.Objetivos(10, 20, 60, 20));
+        assertEquals(1, p.size());
+        assertEquals(15.4, p.get(0).objetivoNuevo(), 1e-9);                  // sin el 50 del inactivo como «mejor»
+    }
+
     @Test void calculadoraConLasReglasV7() {
         var c = s.calcular(List.of("bateria", "pantalla"));
         assertEquals(2.0, c.total(), 1e-9);

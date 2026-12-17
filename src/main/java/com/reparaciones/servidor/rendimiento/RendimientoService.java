@@ -222,7 +222,9 @@ public class RendimientoService {
         Valores v = valores();
         Datos d = datos(hoy.minusDays(DIAS_CARGA), hoy, v, horarios(), calendario.festivos());
         Map<TipoAsignacion, Double> est = dao.estimacionVigente();
-        Map<Integer, RendimientoDAO.NivelGuardado> niv = dao.niveles(YearMonth.from(hoy));
+        Set<Integer> activos = tecnicos.stream().map(Tecnico::getIdTec).collect(Collectors.toSet());
+        Map<Integer, RendimientoDAO.NivelGuardado> niv = new LinkedHashMap<>(dao.niveles(YearMonth.from(hoy)));
+        niv.keySet().retainAll(activos);   // los inactivos salen de la mediana desde el siguiente cálculo (spec §7)
         Double med = Niveles.medianaTaller(niv.values().stream().filter(n -> !n.usaMediana())
                 .map(n -> new Niveles.Propio(Papel.valueOf(n.papel()), n.nivel(), n.jornadas())).toList(),
                 dao.parametros().minEquipo());
@@ -493,7 +495,10 @@ public class RendimientoService {
 
     public List<VistasRendimiento.PreviaObjetivo> previaObjetivos(VistasRendimiento.Objetivos o) {
         Niveles.Parametros p = validar(o);
-        Map<Integer, RendimientoDAO.NivelGuardado> niv = dao.niveles(YearMonth.from(hoy()));
+        List<Tecnico> activos = tecnicoDao.getAllActivos();
+        Set<Integer> idsActivos = activos.stream().map(Tecnico::getIdTec).collect(Collectors.toSet());
+        Map<Integer, RendimientoDAO.NivelGuardado> niv = new LinkedHashMap<>(dao.niveles(YearMonth.from(hoy())));
+        niv.keySet().retainAll(idsActivos);
         Map<Integer, Niveles.Ritmo> ritmos = new HashMap<>();
         Map<Integer, Papel> papeles = new LinkedHashMap<>();
         niv.forEach((id, n) -> {
@@ -503,7 +508,7 @@ public class RendimientoService {
         Map<Integer, Niveles.Nivel> nuevos = new HashMap<>();
         for (Niveles.Nivel n : Niveles.calcular(ritmos, papeles, p)) nuevos.put(n.idTec(), n);
         List<VistasRendimiento.PreviaObjetivo> out = new ArrayList<>();
-        for (Tecnico t : tecnicoDao.getAllActivos()) {
+        for (Tecnico t : activos) {
             RendimientoDAO.NivelGuardado n = niv.get(t.getIdTec());
             if (n == null) continue;
             Niveles.Nivel x = nuevos.get(t.getIdTec());

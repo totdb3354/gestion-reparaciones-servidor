@@ -136,6 +136,14 @@ class NivelesTest {
         assertEquals(12.0, de(l, 3).objetivo(), 1e-9);
     }
 
+    @Test void conJornadasPeroSinPuntosUsaLaMedianaYNoUnNivelCero() {
+        Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.0, 70), 2, r(0.0, 25));
+        Map<Integer, Papel> pap = Map.of(1, Papel.REPARACION, 2, Papel.REPARACION);
+        var t2 = de(Niveles.calcular(rit, pap, P), 2);
+        assertTrue(t2.usaMediana());
+        assertEquals(15.0, t2.nivel(), 1e-9);
+    }
+
     @Test void sinNadieConNivelLaMedianaEsCero() {
         var t = de(Niveles.calcular(Map.of(), Map.of(1, Papel.REPARACION), P), 1);
         assertTrue(t.usaMediana());
