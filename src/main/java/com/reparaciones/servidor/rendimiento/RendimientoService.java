@@ -1,0 +1,329 @@
+package com.reparaciones.servidor.rendimiento;
+
+import com.reparaciones.servidor.dao.DificultadPuntosDAO;
+import com.reparaciones.servidor.dao.HorarioDAO;
+import com.reparaciones.servidor.dao.LogDAO;
+import com.reparaciones.servidor.dao.TecnicoDAO;
+import com.reparaciones.servidor.estadisticas.*;
+import com.reparaciones.servidor.model.ReparacionResumen;
+import com.reparaciones.servidor.model.Tecnico;
+import com.reparaciones.servidor.pedidos.CalendarioLaboral;
+import com.reparaciones.servidor.service.CargaTecnicos;
+import com.reparaciones.servidor.util.Horario;
+import com.reparaciones.servidor.util.Jornada;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import java.sql.Timestamp;
+import java.time.*;
+import java.util.*;
+import java.util.function.ToDoubleFunction;
+import java.util.stream.Collectors;
+
+/**
+ * Carga por puntos, nivel y objetivo de cada técnico (spec 2026-12-17-carga-por-puntos §4-§8, §10, §11.3). Une el motor v7
+ * (paquete estadisticas) con la base. El nivel y el objetivo se guardan por mes (Objetivo_mes); lo demás se calcula al pedirlo.
+ */
+@Service
+public class RendimientoService {
+
+    private static final Logger log = LoggerFactory.getLogger(RendimientoService.class);
+
+    /** Quién firma en el Log lo que hace el ERP solo. */
+    public static final String ACTOR = "ERP";
+    /** Días de filas que lee la carga de hoy (para lo hecho en asignaciones abiertas de días anteriores). */
+    public static final int DIAS_CARGA = 14;
+    public static final int MIN_CASOS_ESTIMACION = 30;
+    static final double HORAS_JORNADA = 8.0;
+
+    private final RendimientoDAO dao;
+    private final DificultadPuntosDAO puntosDao;
+    private final HorarioDAO horarioDao;
+    private final CalendarioLaboral calendario;
+    private final TecnicoDAO tecnicoDao;
+    private final LogDAO logDao;
+    private final Clock clock;
+
+    private volatile VistaTecnicos vista;
+    private volatile LocalDate vistaDe;
+
+    @Autowired
+    public RendimientoService(RendimientoDAO dao, DificultadPuntosDAO puntosDao, HorarioDAO horarioDao,
+                              CalendarioLaboral calendario, TecnicoDAO tecnicoDao, LogDAO logDao) {
+        this(dao, puntosDao, horarioDao, calendario, tecnicoDao, logDao, Clock.system(Jornada.MADRID));
+    }
+
+    RendimientoService(RendimientoDAO dao, DificultadPuntosDAO puntosDao, HorarioDAO horarioDao, CalendarioLaboral calendario,
+                       TecnicoDAO tecnicoDao, LogDAO logDao, Clock clock) {
+        this.dao = dao;
+        this.puntosDao = puntosDao;
+        this.horarioDao = horarioDao;
+        this.calendario = calendario;
+        this.tecnicoDao = tecnicoDao;
+        this.logDao = logDao;
+        this.clock = clock;
+    }
+
+    public LocalDate hoy() {
+        return LocalDate.now(clock.withZone(Jornada.MADRID));
+    }
+
+    public Valores valores() {
+        return new Valores(puntosDao.getValores());
+    }
+
+    Jornadas.Horarios horarios() {
+        return Jornadas.desde(horarioDao.todos());
+    }
+
+    public record Datos(List<Evento> eventos, Set<String> imeisConCliente) {}
+
+    /** Eventos con reparación, puntos y hora extra de los cierres entre dos días (incluidos). */
+    public Datos datos(LocalDate desde, LocalDate hasta, Valores v, Jornadas.Horarios h, Set<LocalDate> festivos) {
+        List<RendimientoDAO.Fila> filas = dao.filas(desde, hasta);
+        Set<String> conCliente = new HashSet<>();
+        List<FilaTrabajo> ft = new ArrayList<>(filas.size());
+        for (RendimientoDAO.Fila f : filas) {
+            ft.add(f.fila());
+            if (f.conCliente() && f.fila().imei() != null) conCliente.add(f.fila().imei().strip());
+        }
+        List<Evento> ev = Tareas.eventos(ft).eventos();
+        ev = Reparaciones.asignar(ev, v.unionDias());
+        ev = Puntos.calcular(ev, v);
+        ev = Jornadas.marcar(ev, h, festivos);
+        return new Datos(ev, conCliente);
+    }
+
+    /** Papel de cada técnico activo con el rol Técnico (en el orden de TecnicoDAO). */
+    Map<Integer, Papel> papeles() {
+        Map<Integer, String> guardados = dao.papeles();
+        Map<Integer, Papel> out = new LinkedHashMap<>();
+        for (Tecnico t : tecnicoDao.getAllActivos())
+            out.put(t.getIdTec(), Papel.valueOf(guardados.getOrDefault(t.getIdTec(), Papel.REPARACION.name())));
+        return out;
+    }
+
+    /** Nivel y objetivo de un mes con lo que hay hoy en la base (tabla de puntos, papeles y parámetros vigentes). */
+    public List<Niveles.Nivel> rehacerMes(YearMonth mes) {
+        LocalDate desde = Niveles.desde(mes), hasta = Niveles.hasta(mes);
+        Valores v = valores();
+        Jornadas.Horarios h = horarios();
+        Set<LocalDate> fest = calendario.festivos();
+        List<Evento> ev = hasta.isBefore(desde) ? List.of()
+                : datos(desde.minusDays(v.unionDias()), hasta, v, h, fest).eventos();
+        Map<Integer, Niveles.Ritmo> ritmos = Niveles.ritmo(ev, h, fest, desde, hasta);
+        List<Niveles.Nivel> niveles = Niveles.calcular(ritmos, papeles(), dao.parametros());
+        dao.guardarNiveles(mes, niveles, ritmos);
+        invalidar();
+        return niveles;
+    }
+
+    /** Calibración del día 1 (spec §10.1): los minutos de las últimas 13 semanas, hasta ayer. */
+    public void calibrar() {
+        LocalDate hasta = hoy().minusDays(1), desde = hasta.minusDays(7L * CalibracionFilas.SEMANAS - 1);
+        Valores v = valores();
+        Jornadas.Horarios h = horarios();
+        List<Evento> ev = datos(desde.minusDays(v.unionDias()), hasta, v, h, calendario.festivos()).eventos();
+        Set<Integer> tecs = papeles().entrySet().stream()
+                .filter(e -> e.getValue() != Papel.APOYO && e.getValue() != Papel.NO_CUENTA)
+                .map(Map.Entry::getKey).collect(Collectors.toSet());
+        Map<String, CalibracionFilas.Medida> medidas = CalibracionFilas.medir(ev, hasta, tecs);
+        StringBuilder det = new StringBuilder();
+        medidas.forEach((clave, m) -> {
+            puntosDao.guardarErp(clave, m.puntos(), m.minutos(), m.casos());
+            if (det.length() > 0) det.append(", ");
+            det.append(clave).append(": ").append(Formato.num(m.puntos())).append(" (").append(Formato.num(m.minutos()))
+                    .append(" min, ").append(m.casos()).append(" casos)");
+        });
+        logDao.insertarIntento(ACTOR, "CALIBRACION_PUNTOS", det.length() == 0 ? "sin medidas suficientes" : det.toString());
+    }
+
+    /** Estimación de la noche (spec §10.2): media real de los últimos 6 meses (nunca antes del suelo), hasta ayer. */
+    public void recalcularEstimacion() {
+        LocalDate hoy = hoy(), hasta = hoy.minusDays(1);
+        LocalDate desde = hoy.minusMonths(Niveles.MESES);
+        if (desde.isBefore(Niveles.SUELO)) desde = Niveles.SUELO;
+        Valores v = valores();
+        List<Evento> ev = datos(desde.minusDays(v.unionDias()), hasta, v, horarios(), calendario.festivos()).eventos();
+        Map<TipoAsignacion, Estimaciones.Media> medias = Estimaciones.medias(dao.asignacionesCerradas(desde, hasta), ev);
+        for (TipoAsignacion t : TipoAsignacion.values()) {
+            Estimaciones.Media m = medias.get(t);
+            if (m != null && m.casos() >= MIN_CASOS_ESTIMACION)
+                dao.guardarEstimacionErp(t, Math.round(m.media() * 100) / 100.0, m.casos());
+            else dao.guardarEstimacionErp(t, null, m == null ? 0 : m.casos());
+        }
+        invalidar();
+    }
+
+    /** Cada hora (TareaRendimiento): base del mes y estimación del día si faltan. Nunca lanza. */
+    public void tareaHoraria() {
+        try {
+            YearMonth mes = YearMonth.from(hoy());
+            if (!dao.hayNiveles(mes)) {
+                calibrar();
+                rehacerMes(mes);
+            }
+            LocalDate ultima = dao.estimacionCalculadaEl();
+            if (ultima == null || ultima.isBefore(hoy())) recalcularEstimacion();
+        } catch (RuntimeException e) {
+            log.warn("Rendimiento: la tarea de cada hora falló; se reintenta en una hora", e);
+        }
+    }
+
+    public record CargaHoy(Map<Integer, CargaPuntos.Fila> total, Map<Integer, CargaPuntos.Fila> pedidos,
+                           Map<Integer, RendimientoDAO.NivelGuardado> niveles, Map<Integer, Double> objetivoDia) {}
+
+    /** La carga de hoy en los dos alcances (spec §5.3, §6 y §7). */
+    public CargaHoy cargaDeHoy(List<Asignacion> abiertas, List<Tecnico> tecnicos, ToDoubleFunction<Integer> horasHoy) {
+        LocalDate hoy = hoy();
+        Valores v = valores();
+        Datos d = datos(hoy.minusDays(DIAS_CARGA), hoy, v, horarios(), calendario.festivos());
+        Map<TipoAsignacion, Double> est = dao.estimacionVigente();
+        Map<Integer, RendimientoDAO.NivelGuardado> niv = dao.niveles(YearMonth.from(hoy));
+        Double med = Niveles.mediana(niv.values().stream()
+                .filter(n -> !n.usaMediana() && Papel.valueOf(n.papel()).cuentaEnRitmo())
+                .map(RendimientoDAO.NivelGuardado::nivel).toList());
+        double mediana = med == null ? 0 : med;
+        Map<Integer, Double> cien = new LinkedHashMap<>();
+        Map<Integer, Double> objDia = new HashMap<>();
+        for (Tecnico t : tecnicos) {
+            int id = t.getIdTec();
+            double horas = horasHoy.applyAsDouble(id);
+            RendimientoDAO.NivelGuardado n = niv.get(id);
+            cien.put(id, (n == null ? mediana : n.nivel()) * horas / HORAS_JORNADA);
+            if (n != null && n.objetivo() != null) objDia.put(id, n.objetivo() * horas / HORAS_JORNADA);
+        }
+        Set<String> conCliente = new HashSet<>(d.imeisConCliente());
+        for (Asignacion a : abiertas) if (a.conCliente()) conCliente.add(a.imei());
+        return new CargaHoy(CargaPuntos.calcular(hoy, d.eventos(), abiertas, est, cien, null),
+                CargaPuntos.calcular(hoy, d.eventos(), abiertas, est, cien, conCliente::contains), niv, objDia);
+    }
+
+    /** Una asignación abierta del listado de siempre, con su fecha en hora de Madrid. */
+    public static Asignacion asignacion(ReparacionResumen r) {
+        LocalDateTime asig = r.getFechaAsig() == null ? LocalDateTime.MIN
+                : Jornada.aMadrid(Timestamp.valueOf(r.getFechaAsig())).toLocalDateTime();
+        return new Asignacion(r.getIdRep(), r.getIdTec(), r.getImei() == null ? "" : r.getImei().strip(), asig, null,
+                TipoAsignacion.de(r.getIdRep(), r.isEsChasis()), CargaTecnicos.enEsperaDePieza(r),
+                r.getCliente() != null && !r.getCliente().isEmpty());
+    }
+
+    /** Pestaña «Técnicos» (spec §12.2): se guarda hasta medianoche o hasta {@link #invalidar()}. */
+    public VistaTecnicos vistaTecnicos() {
+        LocalDate hoy = hoy();
+        VistaTecnicos c = vista;
+        if (c != null && hoy.equals(vistaDe)) return c;
+        LocalDate ayer = hoy.minusDays(1);
+        LocalDate iniMes = hoy.withDayOfMonth(1), iniMesAnt = iniMes.minusMonths(1);
+        LocalDate iniSem = hoy.with(DayOfWeek.MONDAY), iniSemAnt = iniSem.minusWeeks(1);
+        Valores v = valores();
+        Jornadas.Horarios h = horarios();
+        Set<LocalDate> fest = calendario.festivos();
+        LocalDate desde = (iniMesAnt.isBefore(iniSemAnt) ? iniMesAnt : iniSemAnt).minusDays(v.unionDias());
+        List<Evento> ev = datos(desde, ayer, v, h, fest).eventos();
+        Map<Integer, Niveles.Ritmo> mes = iniMes.isAfter(ayer) ? Map.of() : Niveles.ritmo(ev, h, fest, iniMes, ayer);
+        Map<Integer, Niveles.Ritmo> mesAnt = Niveles.ritmo(ev, h, fest, iniMesAnt, iniMes.minusDays(1));
+        Map<Integer, Niveles.Ritmo> sem = iniSem.isAfter(ayer) ? Map.of() : Niveles.ritmo(ev, h, fest, iniSem, ayer);
+        Map<Integer, Niveles.Ritmo> semAnt = Niveles.ritmo(ev, h, fest, iniSemAnt, iniSem.minusDays(1));
+        Map<Integer, RendimientoDAO.NivelGuardado> niv = dao.niveles(YearMonth.from(hoy));
+        Map<Integer, Papel> pap = papeles();
+        Map<Integer, Horario> vigentes = horarioDao.vigentes(hoy);
+        Niveles.Parametros p = dao.parametros();
+        List<Tecnico> tecnicos = tecnicoDao.getAllActivos();
+        List<VistaTecnicos.Grupo> grupos = new ArrayList<>();
+        for (Papel g : List.of(Papel.REPARACION, Papel.CRISTAL, Papel.POSVENTA)) {
+            List<VistaTecnicos.FilaTecnico> filas = new ArrayList<>();
+            for (Tecnico t : tecnicos) {
+                int id = t.getIdTec();
+                if (pap.get(id) != g) continue;
+                RendimientoDAO.NivelGuardado n = niv.get(id);
+                filas.add(new VistaTecnicos.FilaTecnico(id, t.getNombre(), n == null ? 0 : n.nivel(),
+                        n == null ? 0 : n.jornadas(), n == null || n.usaMediana(), n == null ? null : n.objetivo(),
+                        porJornada(mes, id), porJornada(mesAnt, id), porJornada(sem, id), porJornada(semAnt, id),
+                        mes.containsKey(id) ? mes.get(id).horasExtra() : 0,
+                        vigentes.getOrDefault(id, Horario.TALLER).propio(),
+                        n == null ? null : n.mediaGrupo(), n == null ? null : n.mejorGrupo(),
+                        porCategoria(ev, id, iniMes, ayer)));
+            }
+            if (filas.isEmpty()) continue;
+            filas.sort(Comparator.comparing(VistaTecnicos.FilaTecnico::nombre, java.text.Collator.getInstance(new Locale("es"))));
+            Double media = null, mejor = null;
+            if (g != Papel.POSVENTA) {
+                media = filas.stream().filter(f -> !f.usaMediana()).mapToDouble(VistaTecnicos.FilaTecnico::nivel)
+                        .boxed().collect(Collectors.averagingDouble(x -> x));
+                if (filas.stream().noneMatch(f -> !f.usaMediana())) media = null;
+                mejor = filas.stream().filter(f -> !f.usaMediana() && f.jornadas() >= p.minMejor())
+                        .map(VistaTecnicos.FilaTecnico::nivel).max(Double::compare).orElse(null);
+            }
+            grupos.add(new VistaTecnicos.Grupo(g.name(), media, mejor, filas, equipo(filas)));
+        }
+        VistaTecnicos.Taller taller = new VistaTecnicos.Taller(
+                porDiaLaborable(ev, iniMes, ayer, fest), porDiaLaborable(ev, iniMesAnt, iniMes.minusDays(1), fest),
+                porDiaLaborable(ev, iniSem, ayer, fest), porDiaLaborable(ev, iniSemAnt, iniSem.minusDays(1), fest));
+        VistaTecnicos out = new VistaTecnicos(ayer, taller, grupos);
+        vista = out;
+        vistaDe = hoy;
+        return out;
+    }
+
+    /** La fila «Media del grupo»: la media de cada columna entre quienes tienen valor (null si nadie). */
+    static VistaTecnicos.Equipo equipo(List<VistaTecnicos.FilaTecnico> filas) {
+        return new VistaTecnicos.Equipo(
+                media(filas.stream().filter(f -> !f.usaMediana()).map(f -> (Double) f.nivel()).toList()),
+                media(filas.stream().map(VistaTecnicos.FilaTecnico::objetivo).toList()),
+                media(filas.stream().map(VistaTecnicos.FilaTecnico::esteMes).toList()),
+                media(filas.stream().map(VistaTecnicos.FilaTecnico::mesAnterior).toList()),
+                media(filas.stream().map(VistaTecnicos.FilaTecnico::estaSemana).toList()),
+                media(filas.stream().map(VistaTecnicos.FilaTecnico::semanaAnterior).toList()),
+                filas.stream().mapToDouble(VistaTecnicos.FilaTecnico::horasExtraMes).average().orElse(0));
+    }
+
+    static Double media(List<Double> valores) {
+        var ok = valores.stream().filter(Objects::nonNull).mapToDouble(Double::doubleValue).toArray();
+        return ok.length == 0 ? null : Arrays.stream(ok).average().orElseThrow();
+    }
+
+    /** Puntos de todo el taller (sin horas extra) entre los días laborables del periodo; null si no hay ninguno. */
+    static Double porDiaLaborable(List<Evento> ev, LocalDate desde, LocalDate hasta, Set<LocalDate> festivos) {
+        if (hasta.isBefore(desde)) return null;
+        int dias = 0;
+        for (LocalDate d = desde; !d.isAfter(hasta); d = d.plusDays(1))
+            if (d.getDayOfWeek().getValue() <= 5 && !festivos.contains(d)) dias++;
+        if (dias == 0) return null;
+        double suma = 0;
+        for (Evento e : ev) if (!e.extra() && !e.dia().isBefore(desde) && !e.dia().isAfter(hasta)) suma += e.puntos();
+        return suma / dias;
+    }
+
+    static List<VistaTecnicos.PorCategoria> porCategoria(List<Evento> ev, int idTec, LocalDate desde, LocalDate hasta) {
+        Map<String, Double> suma = new HashMap<>();
+        for (Evento e : ev)
+            if (e.idTec() == idTec && !e.extra() && e.puntos() > 0 && !e.dia().isBefore(desde) && !e.dia().isAfter(hasta))
+                suma.merge(e.tarea().categoria(), e.puntos(), Double::sum);
+        return suma.entrySet().stream().sorted(Map.Entry.<String, Double>comparingByValue().reversed())
+                .map(x -> new VistaTecnicos.PorCategoria(x.getKey(), Math.round(x.getValue() * 100) / 100.0)).toList();
+    }
+
+    private static Double porJornada(Map<Integer, Niveles.Ritmo> m, int id) {
+        Niveles.Ritmo r = m.get(id);
+        return r == null ? null : r.porJornada();
+    }
+
+    public void invalidar() {
+        vista = null;
+    }
+
+    /** Cifras con coma y sin ceros de más («1,2», «0,625»), como el Log de los valores. */
+    static final class Formato {
+        private Formato() {}
+
+        static String num(double v) {
+            String s = java.math.BigDecimal.valueOf(v).setScale(3, java.math.RoundingMode.HALF_UP)
+                    .stripTrailingZeros().toPlainString();
+            if (!s.contains(".")) s += ".0";
+            return s.replace('.', ',');
+        }
+    }
+}
