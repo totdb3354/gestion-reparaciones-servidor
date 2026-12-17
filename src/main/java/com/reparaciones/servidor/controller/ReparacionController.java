@@ -10,7 +10,10 @@ import com.reparaciones.servidor.idempotencia.RegistroIdempotencia;
 import com.reparaciones.servidor.job.UrgenteAutomaticoJob;
 import com.reparaciones.servidor.model.*;
 import com.reparaciones.servidor.nsys.DescripcionMovil;
+import com.reparaciones.servidor.rendimiento.CargaPuntos;
+import com.reparaciones.servidor.rendimiento.RendimientoService;
 import com.reparaciones.servidor.security.FiltroTecnico;
+import com.reparaciones.servidor.security.Rol;
 import com.reparaciones.servidor.security.PropiedadAsignacion;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
 import com.reparaciones.servidor.service.TipoTrabajo;
@@ -51,12 +54,14 @@ public class ReparacionController {
     private final GuardadoReparacion guardado;
     /** 0.9.21: la capacidad y el color de NSYS en el historial y las asignaciones. */
     private final DescripcionMovil descripcion;
+    private final RendimientoService rendimiento;
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ReparacionController.class);
 
     public ReparacionController(ReparacionDAO dao, ReparacionComponenteDAO rcDao, LogDAO logDao,
                                 com.reparaciones.servidor.dao.BorradorDAO borradorDao, ComponenteDAO componenteDao,
                                 DificultadPuntosDAO dificultadDao, TecnicoDAO tecnicoDao, RegistroIdempotencia idempotencia,
                                 CargaAsignacionesService cargaAsignaciones, EntregaGlassService entregaGlass, GuardadoReparacion guardado,
-                                DescripcionMovil descripcion) {
+                                DescripcionMovil descripcion, RendimientoService rendimiento) {
         this.dao         = dao;
         this.rcDao       = rcDao;
         this.logDao      = logDao;
@@ -69,6 +74,7 @@ public class ReparacionController {
         this.entregaGlass = entregaGlass;
         this.guardado = guardado;
         this.descripcion = descripcion;
+        this.rendimiento = rendimiento;
     }
 
     // Glass ≈ reparación: completar/editar/borrar se reutilizan; la acción de log
@@ -140,20 +146,33 @@ public class ReparacionController {
      */
     @PreAuthorize("hasAnyRole('LOGISTICA','RENDIMIENTO')")
     @GetMapping("/carga-tecnicos")
-    public CargaTecnicosRespuesta getCargaTecnicos() {
+    public CargaTecnicosRespuesta getCargaTecnicos(@AuthenticationPrincipal UsuarioPrincipal principal) {
         CargaAsignacionesService.Estado estado = cargaAsignaciones.cargar();
         List<ReparacionResumen> abiertas = estado.abiertas();
         List<ReparacionResumen> cerradasHoy = estado.cerradasHoy();
         DayOfWeek dia = CargaTecnicos.diaDeHoy();
         List<Tecnico> tecnicos = tecnicoDao.getAllActivos();
         java.util.function.ToDoubleFunction<Integer> horasHoy = id -> estado.horarioDe(id).horasDe(dia);
+        RendimientoService.CargaHoy puntos = null;
+        try {
+            puntos = rendimiento.cargaDeHoy(abiertas.stream().map(RendimientoService::asignacion).toList(), tecnicos, horasHoy);
+        } catch (RuntimeException e) {
+            // degradación deliberada: con la fórmula de antes se sigue pudiendo asignar (spec 2026-12-17 §11.4)
+            log.warn("La carga en puntos falló; se usa la de antes", e);
+        }
+        boolean verPuntos = principal != null && principal.tiene(Rol.RENDIMIENTO);
         return new CargaTecnicosRespuesta(
-                filas(CargaTecnicos.calcularDia(abiertas, cerradasHoy, horasHoy, true, estado.inicioHoy()), estado, dia, tecnicos),
-                filas(CargaTecnicos.calcularDia(abiertas, cerradasHoy, horasHoy, false, estado.inicioHoy()), estado, dia, tecnicos));
+                filas(CargaTecnicos.calcularDia(abiertas, cerradasHoy, horasHoy, true, estado.inicioHoy()),
+                        puntos == null ? null : puntos.pedidos(), puntos, verPuntos, estado, dia, tecnicos),
+                filas(CargaTecnicos.calcularDia(abiertas, cerradasHoy, horasHoy, false, estado.inicioHoy()),
+                        puntos == null ? null : puntos.total(), puntos, verPuntos, estado, dia, tecnicos));
     }
 
-    /** Una fila por técnico ACTIVO, con ceros para quien no aparezca en el mapa, cada una con sus horas de hoy (1.11.0). */
+    /** Una fila por técnico ACTIVO, con ceros para quien no aparezca en el mapa, cada una con sus horas de hoy (1.11.0). El
+     *  desglose (recuentos del tooltip) sale siempre de las asignaciones; los % salen de los puntos si los hay. */
     private List<CargaTecnicosRespuesta.FilaCarga> filas(Map<Integer, CargaTecnicos.DiaTecnico> mapa,
+                                                          Map<Integer, CargaPuntos.Fila> enPuntos,
+                                                          RendimientoService.CargaHoy carga, boolean verPuntos,
                                                           CargaAsignacionesService.Estado estado,
                                                           DayOfWeek dia, List<Tecnico> tecnicos) {
         CargaTecnicos.Desglose vacio = new CargaTecnicos.Desglose(0, 0, 0, 0, 0, 0);
@@ -163,9 +182,17 @@ public class ReparacionController {
                     double horas = horario.horasDe(dia);
                     CargaTecnicos.DiaTecnico dt = mapa.getOrDefault(t.getIdTec(),
                             new CargaTecnicos.DiaTecnico(0, 0, vacio, vacio, horas <= 0));
+                    CargaPuntos.Fila p = enPuntos == null ? null : enPuntos.get(t.getIdTec());
+                    double pctHecho = p == null ? dt.pctHecho() : p.pctHecho();
+                    double pctPendiente = p == null ? dt.pctPendiente() : p.pctPendiente();
+                    boolean conPuntos = verPuntos && p != null;
+                    var nivel = conPuntos ? carga.niveles().get(t.getIdTec()) : null;
                     return new CargaTecnicosRespuesta.FilaCarga(
-                            t.getIdTec(), t.getNombre(), dt.pctHecho(), dt.pctPendiente(),
-                            dto(dt.hecho()), dto(dt.pendiente()), dt.sinJornada(), horas, horario.propio());
+                            t.getIdTec(), t.getNombre(), pctHecho, pctPendiente,
+                            dto(dt.hecho()), dto(dt.pendiente()), dt.sinJornada(), horas, horario.propio(),
+                            conPuntos ? p.hecho() : null, conPuntos ? p.pendiente() : null, conPuntos ? p.cien() : null,
+                            conPuntos ? carga.objetivoDia().get(t.getIdTec()) : null,
+                            conPuntos ? (nivel == null || nivel.usaMediana()) : null);
                 })
                 .toList();
     }

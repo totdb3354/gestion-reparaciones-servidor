@@ -56,6 +56,8 @@ class CargaTecnicosControllerTest {
     @MockBean ReparacionDAO dao;
     @MockBean TecnicoDAO tecnicoDao;
     @MockBean com.reparaciones.servidor.dao.HorarioDAO horarioDao;
+    /** Sin when(...) devuelve null: las pruebas de antes siguen comprobando la fórmula de antes (la vuelta atrás). */
+    @MockBean com.reparaciones.servidor.rendimiento.RendimientoService rendimiento;
 
     private String tecnico()      { return "Bearer " + jwtUtil.generateToken(new UsuarioPrincipal(8, "tecnico_n", "", "TECNICO", 4)); }
     private String supertecnico() { return "Bearer " + jwtUtil.generateToken(new UsuarioPrincipal(7, "tecnico_f", "", "SUPERTECNICO", 3)); }
@@ -261,5 +263,53 @@ class CargaTecnicosControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.pedidos[0].hecho.porCerrar").value(1))
                 .andExpect(jsonPath("$.pedidos[0].pendiente.porCerrar").value(1));
+    }
+
+    private String rendimiento() {
+        return "Bearer " + jwtUtil.generateToken(new UsuarioPrincipal(9, "rendimiento_r", "",
+                java.util.Set.of(com.reparaciones.servidor.security.Rol.RENDIMIENTO), null, 0));
+    }
+
+    private void mockearPuntos() {
+        var fila1 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(1, 9.0, 3.0, 18.0, 50.0, 16.6667);
+        var fila2 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(2, 0, 0, 16.0, 0, 0);
+        var nivel1 = new com.reparaciones.servidor.rendimiento.RendimientoDAO.NivelGuardado(1, "REPARACION", 800, 50, 16.0,
+                false, null, null, 17.0);
+        when(rendimiento.cargaDeHoy(any(), any(), any())).thenReturn(new com.reparaciones.servidor.rendimiento.RendimientoService.CargaHoy(
+                java.util.Map.of(1, fila1, 2, fila2), java.util.Map.of(1, fila1, 2, fila2),
+                java.util.Map.of(1, nivel1), java.util.Map.of(1, 19.125)));
+    }
+
+    @Test void logisticaVePorcentajesEnPuntosPeroNoLosPuntos() throws Exception {
+        mockearTecnicosActivos();
+        when(dao.getAsignaciones(any())).thenReturn(List.of());
+        mockearPuntos();
+        mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", supertecnico()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total[?(@.idTec == 1)].pctHecho").value(50.0))
+                .andExpect(jsonPath("$.total[?(@.idTec == 1)].puntosHecho").value(org.hamcrest.Matchers.contains((Object) null)));
+    }
+
+    @Test void rendimientoYAdminVenLosPuntos() throws Exception {
+        mockearTecnicosActivos();
+        when(dao.getAsignaciones(any())).thenReturn(List.of());
+        mockearPuntos();
+        for (String quien : List.of(rendimiento(), admin()))
+            mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", quien))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.total[?(@.idTec == 1)].puntosHecho").value(9.0))
+                    .andExpect(jsonPath("$.total[?(@.idTec == 1)].puntosCien").value(18.0))
+                    .andExpect(jsonPath("$.total[?(@.idTec == 1)].objetivoDia").value(19.125))
+                    .andExpect(jsonPath("$.total[?(@.idTec == 1)].usaMediana").value(false))
+                    .andExpect(jsonPath("$.total[?(@.idTec == 2)].usaMediana").value(true));
+    }
+
+    @Test void siLosPuntosFallanVaLaCargaDeAntes() throws Exception {
+        mockearTecnicosActivos();
+        when(dao.getAsignaciones(any())).thenReturn(List.of(asig("A1", 1, null)));
+        when(rendimiento.cargaDeHoy(any(), any(), any())).thenThrow(new RuntimeException("sin base"));
+        mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total[?(@.idTec == 1)].puntosHecho").value(org.hamcrest.Matchers.contains((Object) null)));
     }
 }

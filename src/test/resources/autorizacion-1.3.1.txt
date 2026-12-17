@@ -86,7 +86,7 @@ com.reparaciones.servidor.controller.ReparacionController#eliminarBorrador(Strin
 com.reparaciones.servidor.controller.ReparacionController#existeAsignacionParaTecnico(String,int,String)	hasRole('SUPERTECNICO')
 com.reparaciones.servidor.controller.ReparacionController#getAsignacionesCompletadasHoy()	hasAnyRole('SUPERTECNICO','ADMIN')
 com.reparaciones.servidor.controller.ReparacionController#getBorrador(String,UsuarioPrincipal)	hasAnyRole('SUPERTECNICO','TECNICO')
-com.reparaciones.servidor.controller.ReparacionController#getCargaTecnicos()	hasAnyRole('SUPERTECNICO','ADMIN')
+com.reparaciones.servidor.controller.ReparacionController#getCargaTecnicos(UsuarioPrincipal)	hasAnyRole('SUPERTECNICO','ADMIN')
 com.reparaciones.servidor.controller.ReparacionController#getCerradosPorImei(String)	hasAnyRole('SUPERTECNICO','ADMIN')
 com.reparaciones.servidor.controller.ReparacionController#getDetalleEdicion(String)	hasRole('SUPERTECNICO')
 com.reparaciones.servidor.controller.ReparacionController#getReferenciadora(String)	hasRole('SUPERTECNICO')
