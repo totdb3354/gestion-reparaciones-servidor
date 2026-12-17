@@ -1,0 +1,67 @@
+package com.reparaciones.servidor.rendimiento;
+
+import com.reparaciones.servidor.UsuariosOperativosTestConfig;
+import com.reparaciones.servidor.security.JwtUtil;
+import com.reparaciones.servidor.security.Rol;
+import com.reparaciones.servidor.security.UsuarioPrincipal;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+
+import java.util.List;
+import java.util.Set;
+
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/** /api/rendimiento con la cadena de seguridad real: solo RENDIMIENTO (y el ADMIN, que lo incluye). */
+@SpringBootTest
+@AutoConfigureMockMvc
+@Import(UsuariosOperativosTestConfig.class)
+@TestPropertySource(properties = {
+        "spring.sql.init.mode=never",
+        "spring.datasource.url=jdbc:mariadb://localhost:3306/reparaciones",
+        "spring.datasource.hikari.initialization-fail-timeout=-1",
+        "jwt.secret=secreto-solo-para-tests-de-32-caracteres-o-mas",
+        "jwt.expiration=86400000",
+        "springdoc.api-docs.enabled=true"
+})
+class RendimientoControllerTest {
+
+    @Autowired MockMvc mvc;
+    @Autowired JwtUtil jwtUtil;
+
+    @MockBean RendimientoService rendimiento;
+
+    private String tecnico()      { return "Bearer " + jwtUtil.generateToken(new UsuarioPrincipal(8, "tecnico_n", "", "TECNICO", 4)); }
+    private String supertecnico() { return "Bearer " + jwtUtil.generateToken(new UsuarioPrincipal(7, "tecnico_f", "", "SUPERTECNICO", 3)); }
+    private String admin()        { return "Bearer " + jwtUtil.generateToken(new UsuarioPrincipal(1, "admin", "", "ADMIN", null)); }
+    private String rendimiento()  {
+        return "Bearer " + jwtUtil.generateToken(new UsuarioPrincipal(9, "rendimiento_r", "", Set.of(Rol.RENDIMIENTO), null, 0));
+    }
+
+    @Test void soloRendimientoYAdmin() throws Exception {
+        when(rendimiento.vistaTecnicos()).thenReturn(new VistaTecnicos(java.time.LocalDate.of(2026, 12, 15), null, List.of()));
+        mvc.perform(get("/api/rendimiento/tecnicos").header("Authorization", tecnico())).andExpect(status().isForbidden());
+        mvc.perform(get("/api/rendimiento/tecnicos").header("Authorization", supertecnico())).andExpect(status().isForbidden());
+        mvc.perform(get("/api/rendimiento/tecnicos").header("Authorization", admin())).andExpect(status().isOk());
+        mvc.perform(get("/api/rendimiento/tecnicos").header("Authorization", rendimiento()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.hasta").value("2026-12-15"));
+    }
+
+    @Test void elPutPasaQuienLoHace() throws Exception {
+        mvc.perform(put("/api/rendimiento/puntos-fila").header("Authorization", rendimiento())
+                        .contentType("application/json").content("[{\"clave\":\"otro\",\"puntos\":null}]"))
+                .andExpect(status().isNoContent());
+        verify(rendimiento).cambiarPuntos(List.of(new VistasRendimiento.CambioValor("otro", null)), 9);
+    }
+}

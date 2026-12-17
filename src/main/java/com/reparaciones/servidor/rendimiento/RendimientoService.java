@@ -14,7 +14,9 @@ import com.reparaciones.servidor.util.Jornada;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.sql.Timestamp;
 import java.time.*;
@@ -350,6 +352,194 @@ public class RendimientoService {
     private static Double porJornada(Map<Integer, Niveles.Ritmo> m, int id) {
         Niveles.Ritmo r = m.get(id);
         return r == null ? null : r.porJornada();
+    }
+
+    private static ResponseStatusException regla(String msg) {
+        return new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, msg);
+    }
+
+    private static void validarRango(String clave, Double puntos) {
+        if (puntos != null && (puntos < 0 || puntos > 99.999)) throw regla("Puntos fuera de rango para " + clave);
+    }
+
+    public VistasRendimiento.TablaPuntos tablaPuntos() {
+        Map<String, DificultadPuntosDAO.FilaPuntos> filas = new HashMap<>();
+        for (DificultadPuntosDAO.FilaPuntos f : puntosDao.getFilas()) filas.put(f.clave(), f);
+        List<VistasRendimiento.FilaPuntosVista> tareas = new ArrayList<>();
+        TextosPuntos.TAREAS.forEach((clave, t) -> {
+            DificultadPuntosDAO.FilaPuntos f = filas.get(clave);
+            if (f == null) return;
+            tareas.add(new VistasRendimiento.FilaPuntosVista(clave, t.nombre(), f.puntos(), f.puntosErp(), f.aMano(),
+                    CalibracionFilas.MEDIBLES.containsKey(clave), t.principal(), f.minutos(), f.casos(), t.reconoce()));
+        });
+        List<VistasRendimiento.Regla> reglas = new ArrayList<>();
+        TextosPuntos.REGLAS.forEach((clave, r) -> {
+            DificultadPuntosDAO.FilaPuntos f = filas.get(clave);
+            if (f != null) reglas.add(new VistasRendimiento.Regla(clave, r[0], f.puntos(), r[1]));
+        });
+        List<VistasRendimiento.CambioVista> registro = dao.registro(30).stream()
+                .map(c -> new VistasRendimiento.CambioVista(c.fecha(), c.usuario(), c.accion(), c.detalle())).toList();
+        return new VistasRendimiento.TablaPuntos(tareas, reglas, registro);
+    }
+
+    public void cambiarPuntos(List<VistasRendimiento.CambioValor> cambios, int idUsu) {
+        Map<String, DificultadPuntosDAO.FilaPuntos> filas = new HashMap<>();
+        for (DificultadPuntosDAO.FilaPuntos f : puntosDao.getFilas()) filas.put(f.clave(), f);
+        for (VistasRendimiento.CambioValor c : cambios) {
+            if (c.clave() == null || !filas.containsKey(c.clave())) throw regla("Clave desconocida: " + c.clave());
+            validarRango(c.clave(), c.puntos());
+            if (c.puntos() == null && !CalibracionFilas.MEDIBLES.containsKey(c.clave()))
+                throw regla(c.clave() + " no se mide por tiempo: no tiene valor del ERP al que volver.");
+        }
+        StringBuilder det = new StringBuilder();
+        for (VistasRendimiento.CambioValor c : cambios) {
+            DificultadPuntosDAO.FilaPuntos f = filas.get(c.clave());
+            boolean medible = CalibracionFilas.MEDIBLES.containsKey(c.clave());
+            String antes = Formato.num(f.puntos()) + (f.aMano() ? " (a mano)" : "");
+            if (c.puntos() == null) {
+                if (!f.aMano()) continue;
+                puntosDao.quitarAMano(c.clave());
+                double vuelta = f.puntosErp() == null ? f.puntos() : f.puntosErp();
+                anotar(det, c.clave(), antes, Formato.num(vuelta) + " (ERP)");
+            } else if (medible) {
+                if (f.aMano() && Math.abs(f.puntos() - c.puntos()) < 0.0005) continue;
+                puntosDao.fijarAMano(c.clave(), c.puntos());
+                anotar(det, c.clave(), antes, Formato.num(c.puntos()) + " (a mano)");
+            } else {
+                if (Math.abs(f.puntos() - c.puntos()) < 0.0005) continue;
+                puntosDao.actualizar(c.clave(), c.puntos());
+                anotar(det, c.clave(), antes, Formato.num(c.puntos()));
+            }
+        }
+        if (det.length() == 0) return;
+        logDao.insertar(idUsu, "PUNTOS_FILA", det.toString());
+        rehacerMes(YearMonth.from(hoy()));
+    }
+
+    private static void anotar(StringBuilder det, String clave, String antes, String despues) {
+        if (det.length() > 0) det.append(", ");
+        det.append(clave).append(": ").append(antes).append(" -> ").append(despues);
+    }
+
+    static final Map<TipoAsignacion, String> NOMBRE_TIPO = Map.of(TipoAsignacion.NORMAL, "Reparación normal",
+            TipoAsignacion.CHASIS, "Reparación con chasis", TipoAsignacion.GLASS, "Glass", TipoAsignacion.PULIDO, "Pulido");
+
+    public List<VistasRendimiento.FilaEstimacionVista> estimacionVista() {
+        return dao.estimacion().stream().map(f -> new VistasRendimiento.FilaEstimacionVista(f.tipo().name(),
+                NOMBRE_TIPO.get(f.tipo()), f.puntos(), f.puntosErp(), f.aMano(), f.casos())).toList();
+    }
+
+    public void cambiarEstimacion(List<VistasRendimiento.CambioValor> cambios, int idUsu) {
+        Map<TipoAsignacion, RendimientoDAO.FilaEstimacion> filas = new EnumMap<>(TipoAsignacion.class);
+        for (RendimientoDAO.FilaEstimacion f : dao.estimacion()) filas.put(f.tipo(), f);
+        for (VistasRendimiento.CambioValor c : cambios) {
+            try {
+                if (!filas.containsKey(TipoAsignacion.valueOf(c.clave()))) throw new IllegalArgumentException();
+            } catch (RuntimeException e) {
+                throw regla("Clave desconocida: " + c.clave());
+            }
+            validarRango(c.clave(), c.puntos());
+        }
+        StringBuilder det = new StringBuilder();
+        for (VistasRendimiento.CambioValor c : cambios) {
+            TipoAsignacion t = TipoAsignacion.valueOf(c.clave());
+            RendimientoDAO.FilaEstimacion f = filas.get(t);
+            String antes = Formato.num(f.puntos()) + (f.aMano() ? " (a mano)" : "");
+            if (c.puntos() == null) {
+                if (!f.aMano()) continue;
+                dao.quitarEstimacionAMano(t);
+                anotar(det, c.clave(), antes, Formato.num(f.puntosErp() == null ? f.puntos() : f.puntosErp()) + " (ERP)");
+            } else {
+                if (f.aMano() && Math.abs(f.puntos() - c.puntos()) < 0.0005) continue;
+                dao.fijarEstimacion(t, c.puntos());
+                anotar(det, c.clave(), antes, Formato.num(c.puntos()) + " (a mano)");
+            }
+        }
+        if (det.length() == 0) return;
+        logDao.insertar(idUsu, "ESTIMACION_CARGA", det.toString());
+        invalidar();
+    }
+
+    public VistasRendimiento.Objetivos objetivos() {
+        Niveles.Parametros p = dao.parametros();
+        return new VistasRendimiento.Objetivos(p.pesoMedia(), p.pesoMejor(), p.minMejor(), p.minObjetivo());
+    }
+
+    private static Niveles.Parametros validar(VistasRendimiento.Objetivos o) {
+        if (o.pesoMedia() < 0 || o.pesoMedia() > 100 || o.pesoMejor() < 0 || o.pesoMejor() > 100)
+            throw regla("Los pesos van de 0 a 100.");
+        if (o.minMejor() < 1 || o.minMejor() > 250 || o.minObjetivo() < 1 || o.minObjetivo() > 250)
+            throw regla("Las jornadas mínimas van de 1 a 250.");
+        return new Niveles.Parametros(Math.round(o.pesoMedia()), Math.round(o.pesoMejor()), Math.round(o.minMejor()),
+                Math.round(o.minObjetivo()));
+    }
+
+    public void cambiarObjetivos(VistasRendimiento.Objetivos o, int idUsu) {
+        Niveles.Parametros nuevo = validar(o), antes = dao.parametros();
+        StringBuilder det = new StringBuilder();
+        String[] nombres = {"peso media", "peso mejor", "jornadas para ser el mejor", "jornadas para tener objetivo"};
+        double[] a = {antes.pesoMedia(), antes.pesoMejor(), antes.minMejor(), antes.minObjetivo()};
+        double[] d = {nuevo.pesoMedia(), nuevo.pesoMejor(), nuevo.minMejor(), nuevo.minObjetivo()};
+        for (int i = 0; i < 4; i++)
+            if (a[i] != d[i]) anotar(det, nombres[i], String.valueOf((int) a[i]), String.valueOf((int) d[i]));
+        if (det.length() == 0) return;
+        dao.guardarParametros(nuevo);
+        logDao.insertar(idUsu, "OBJETIVOS_RENDIMIENTO", det.toString());
+    }
+
+    public List<VistasRendimiento.PreviaObjetivo> previaObjetivos(VistasRendimiento.Objetivos o) {
+        Niveles.Parametros p = validar(o);
+        Map<Integer, RendimientoDAO.NivelGuardado> niv = dao.niveles(YearMonth.from(hoy()));
+        Map<Integer, Niveles.Ritmo> ritmos = new HashMap<>();
+        Map<Integer, Papel> papeles = new LinkedHashMap<>();
+        niv.forEach((id, n) -> {
+            ritmos.put(id, new Niveles.Ritmo(n.puntos(), n.jornadas(), 0, 0));
+            papeles.put(id, Papel.valueOf(n.papel()));
+        });
+        Map<Integer, Niveles.Nivel> nuevos = new HashMap<>();
+        for (Niveles.Nivel n : Niveles.calcular(ritmos, papeles, p)) nuevos.put(n.idTec(), n);
+        List<VistasRendimiento.PreviaObjetivo> out = new ArrayList<>();
+        for (Tecnico t : tecnicoDao.getAllActivos()) {
+            RendimientoDAO.NivelGuardado n = niv.get(t.getIdTec());
+            if (n == null) continue;
+            Niveles.Nivel x = nuevos.get(t.getIdTec());
+            out.add(new VistasRendimiento.PreviaObjetivo(t.getIdTec(), t.getNombre(), n.papel(), x.nivel(), x.usaMediana(),
+                    n.objetivo(), x.objetivo()));
+        }
+        return out;
+    }
+
+    private static final Map<String, Tarea> TAREA_DE_CLAVE = Map.ofEntries(
+            Map.entry("bateria", Tarea.BATERIA), Map.entry("chasis", Tarea.CHASIS), Map.entry("pantalla", Tarea.PANTALLA),
+            Map.entry("camara", Tarea.CAMARA), Map.entry("tapa", Tarea.TAPA), Map.entry("puerto_carga", Tarea.PUERTO_CARGA),
+            Map.entry("face_id", Tarea.FACE_ID), Map.entry("digitalizador", Tarea.DIGITALIZADOR), Map.entry("otro", Tarea.OTRO),
+            Map.entry("pulido", Tarea.PULIDO), Map.entry("glass", Tarea.GLASS), Map.entry("marco", Tarea.MARCO),
+            Map.entry("laser", Tarea.LASER), Map.entry("abrir", Tarea.ABRIR), Map.entry("cerrar", Tarea.CERRAR));
+
+    /** La calculadora de la pestaña «Puntos por fila»: las claves como un teléfono de un técnico, con la tabla vigente. */
+    public VistasRendimiento.Calculo calcular(List<String> claves) {
+        Valores v = valores();
+        LocalDateTime cuando = hoy().atTime(10, 0);
+        List<Evento> ev = new ArrayList<>();
+        for (String clave : claves) {
+            Tarea t = TAREA_DE_CLAVE.get(clave);
+            if (t == null) throw regla("Clave desconocida: " + clave);
+            char clase = (t == Tarea.GLASS || t == Tarea.MARCO || t == Tarea.LASER) ? 'G' : t == Tarea.PULIDO ? 'P' : 'R';
+            ev.add(new Evento(0, "000000000000000", cuando, t, t == Tarea.OTRO ? "otro" : null, clave, clase, null, null, null,
+                    false, 0));
+        }
+        List<Evento> conPuntos = Puntos.calcular(Reparaciones.asignar(ev, v.unionDias()), v);
+        List<VistasRendimiento.LineaCalculo> lineas = new ArrayList<>();
+        double total = 0;
+        for (int i = 0; i < claves.size(); i++) {
+            String clave = claves.get(i);
+            Tarea t = TAREA_DE_CLAVE.get(clave);
+            double base = (t == Tarea.ABRIR || t == Tarea.CERRAR) ? v.de(clave) : t.valorBase(v);
+            double pts = conPuntos.get(i).puntos();
+            total += pts;
+            lineas.add(new VistasRendimiento.LineaCalculo(clave, TextosPuntos.TAREAS.get(clave).nombre(), base, pts));
+        }
+        return new VistasRendimiento.Calculo(lineas, total);
     }
 
     public void invalidar() {
