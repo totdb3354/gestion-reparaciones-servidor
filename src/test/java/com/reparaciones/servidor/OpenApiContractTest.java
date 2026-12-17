@@ -378,6 +378,13 @@ class OpenApiContractTest {
                 "asociadaEn", "asociadaOrigen", "validadaEn", "validadaPor", "motivoValidado", "imeiReservado", "reservadaEn");
         assertNoNullable(esquemas, "PeticionAsociaciones", "canal", "pares");
         assertNullable(esquemas, "PeticionAsociacionesPar", "pedido", "imei");
+        // Estadísticas: swagger-core aplicaba el nullable de un $ref al componente; ahora solo a la propiedad.
+        for (String c : List.of("KpiEstadisticas", "EstPeriodo", "EstObjetivo"))
+            assertFalse(esquemas.path(c).has("nullable"), c + " no debe ser nullable como componente");
+        assertTrue(esquemas.path("EstFilaTecnico").path("properties").path("referencia").path("nullable").asBoolean(false), "EstFilaTecnico.referencia nullable");
+        assertTrue(esquemas.path("EstFilaTecnico").path("properties").path("referencia").path("allOf").path(0).path("$ref").asText().endsWith("/KpiEstadisticas"));
+        assertFalse(esquemas.path("EstFilaTecnico").path("properties").path("kpi").has("nullable"), "EstFilaTecnico.kpi no es nullable");
+        assertTrue(esquemas.path("EstFilaTecnico").path("required").toString().contains("\"referencia\""), "sigue todo required");
         assertNoNullable(esquemas, "RespuestaAsociaciones", "confirmadas", "intercambiadas", "puestas", "yaEstaban", "paraRevisar", "descartadas", "ajenos");
         assertNoNullable(esquemas, "EstadoAsociaciones", "canales");
         assertNoNullable(esquemas, "EstadoAsociacionesPasada", "canal", "cuando", "confirmadas", "intercambiadas", "puestas", "yaEstaban",

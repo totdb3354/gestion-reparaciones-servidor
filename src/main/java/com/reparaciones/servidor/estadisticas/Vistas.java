@@ -15,6 +15,20 @@ public final class Vistas {
 
     private Vistas() {}
 
+    /**
+     * Propiedades de las vistas cuyo tipo es otro esquema ({@code $ref}) y que de verdad pueden ir a null.
+     * {@code @Schema(nullable = true)} sobre ellas no sirve: swagger-core lo aplica al componente referenciado
+     * (KpiEstadisticas, EstPeriodo, EstObjetivo pasaban a ser nulos en todas partes). Por eso
+     * {@code EstadisticasOpenApiConfig} las envuelve en {@code allOf + nullable} a partir de esta lista.
+     * Esquema -> propiedades. Mantenerla en sincronía con los {@code null} que producen las vistas:
+     * FilaTec.referencia y .objetivo (apoyo y filas sin objetivo), anterior/tallerAnterior (sin periodo anterior).
+     */
+    public static final Map<String, List<String>> REFERENCIAS_NULABLES = Map.of(
+            "EstFilaTecnico", List.of("referencia", "objetivo"),
+            "EstEquipo", List.of("anterior", "tallerAnterior"),
+            "EstProductividad", List.of("anterior", "tallerAnterior"),
+            "EstFilaObjetivo", List.of("objetivo"));
+
     static final DateTimeFormatter HM = DateTimeFormatter.ofPattern("HH:mm");
     static final DateTimeFormatter DMYHM = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
     private static final String[] MES3 = {"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"};
@@ -27,7 +41,7 @@ public final class Vistas {
     @Schema(name = "EstObjetivo")
     public record ObjetivoVista(double nivel, double resto, double objetivo, boolean mantener) {}
     @Schema(name = "EstFilaTecnico")
-    public record FilaTec(int idTec, String nombre, String papel, Kpi kpi, @Schema(nullable = true) Kpi referencia, @Schema(nullable = true) ObjetivoVista objetivo, @Schema(nullable = true) String color,
+    public record FilaTec(int idTec, String nombre, String papel, Kpi kpi, Kpi referencia, ObjetivoVista objetivo, @Schema(nullable = true) String color,
                           @Schema(nullable = true) Boolean cumple, @Schema(nullable = true) List<Double> tendencia) {}
     @Schema(name = "EstGrupo")
     public record GrupoVista(String id, String nombre, List<FilaTec> tecnicos, Kpi total, Kpi referencia, @Schema(nullable = true) List<Double> tendencia) {}
@@ -42,18 +56,18 @@ public final class Vistas {
                       List<GrupoVista> grupos, List<FilaTec> apoyo, List<String> sinTrabajo, List<FestivoVista> festivosDespues,
                       List<Controles.Control> revisar) {}
     @Schema(name = "EstEquipo")
-    public record Equipo(PeriodoVista periodo, @Schema(nullable = true) PeriodoVista anterior, String calculadoA, Kpi taller, @Schema(nullable = true) Kpi tallerAnterior, Kpi taller6m,
+    public record Equipo(PeriodoVista periodo, PeriodoVista anterior, String calculadoA, Kpi taller, Kpi tallerAnterior, Kpi taller6m,
                          List<Referencias.Frase> destacable, List<GrupoVista> grupos, List<FilaTec> apoyo, Evolucion evolucion,
                          List<Controles.Control> revisar) {}
     @Schema(name = "EstHorasExtra")
     public record FilaHorasExtra(int idTec, String nombre, boolean apoyo, Kpi kpi) {}
     @Schema(name = "EstProductividad")
-    public record Productividad(PeriodoVista periodo, @Schema(nullable = true) PeriodoVista anterior, String calculadoA, Kpi taller, @Schema(nullable = true) Kpi tallerAnterior,
+    public record Productividad(PeriodoVista periodo, PeriodoVista anterior, String calculadoA, Kpi taller, Kpi tallerAnterior,
                                 Kpi taller6m, List<GrupoVista> grupos, List<Composicion.Barra> composicion,
                                 List<FilaHorasExtra> horasExtra, RitmoDelDia.Resultado ritmo, Evolucion evolucionRitmo,
                                 List<Controles.Control> revisar) {}
     @Schema(name = "EstFilaObjetivo")
-    public record FilaObjetivo(int idTec, String nombre, String grupo, String papel, @Schema(nullable = true) ObjetivoVista objetivo) {}
+    public record FilaObjetivo(int idTec, String nombre, String grupo, String papel, ObjetivoVista objetivo) {}
     @Schema(name = "EstMetodo")
     public record Metodo(String calculadoA, LocalDate datosDesde, @Schema(nullable = true) String ultimoCierre, List<Controles.Control> controles,
                          List<FilaObjetivo> objetivos, List<Calibracion.Fila> calibracion, List<Anotacion.Fila> anotacion,
