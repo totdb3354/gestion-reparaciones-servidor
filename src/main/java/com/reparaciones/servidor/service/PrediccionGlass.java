@@ -18,7 +18,7 @@ import java.util.function.ToDoubleFunction;
  * comparar el % de pantalla mandaría siempre la glass al primero por alfabeto. La carga suma lo hecho hoy,
  * lo pendiente en BD y las entradas verdes del modal que ya le tocaron (reparación 1/20, chasis 1/8, glass
  * 1/17), con el alcance de la carga diaria: IMEI con cliente → solo lo que tiene cliente (Pedidos); sin
- * cliente → todo (Total). Empate → alfabético por nombre. Desde la 1.9.0 la carga de cada candidato se pondera
+ * cliente → todo (Total). Empate → alfabético por nombre. Desde la 1.11.0 la carga de cada candidato se pondera
  * por sus horas de la semana (×40/horas).</p>
  */
 public final class PrediccionGlass {
@@ -56,7 +56,7 @@ public final class PrediccionGlass {
         return elegir(tecnicos, abiertas, cerradasHoy, verdesModal, imei, conCliente, null);
     }
 
-    /** Con el horario del taller para todos (el reparto de antes de la 1.9.0). */
+    /** Con el horario del taller para todos (el reparto de antes de la 1.11.0). */
     public static Tecnico elegir(List<Tecnico> tecnicos, List<ReparacionResumen> abiertas,
                                  List<ReparacionResumen> cerradasHoy, List<VerdeEnModal> verdesModal,
                                  String imei, boolean conCliente, LocalDateTime inicioHoy) {

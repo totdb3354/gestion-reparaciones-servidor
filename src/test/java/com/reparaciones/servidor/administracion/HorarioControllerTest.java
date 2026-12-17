@@ -31,7 +31,7 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-/** /api/usuarios/{idUsu}/horario (1.9.0): solo ADMIN; leer, guardar (crear o sustituir) y borrar periodos, con su log. */
+/** /api/usuarios/{idUsu}/horario (1.11.0): solo ADMIN; leer, guardar (crear o sustituir) y borrar periodos, con su log. */
 @SpringBootTest
 @AutoConfigureMockMvc
 @Import(UsuariosOperativosTestConfig.class)

@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-/** HorarioDAO (1.9.0): agrupar las filas del JOIN en periodos, y guardar sustituyendo el de ese «desde». */
+/** HorarioDAO (1.11.0): agrupar las filas del JOIN en periodos, y guardar sustituyendo el de ese «desde». */
 class HorarioDAOTest {
 
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);

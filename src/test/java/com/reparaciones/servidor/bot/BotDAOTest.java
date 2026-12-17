@@ -12,6 +12,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -55,10 +56,10 @@ class BotDAOTest {
         assertTrue(BotDAO.SQL_CANDIDATOS.contains("EXISTS (SELECT 1 FROM Nsys_movil n WHERE n.IMEI_SN = b.IMEI"
                 + " AND n.ESTADO = 'DE_PEDIDO' AND n.LOCATION = 'Pedidos realizados')"));
         // Salio de una fila: un apunte IMEI que lo quito o su reserva soltada (sustituida, o quitada por cancelada, marcada o, desde la
-        // 1.5.3, sin picar; «ya no está» y «en Pedidos realizados» entran para quedar sin destino; nunca enviada sin IMEI, con etiqueta,
+        // 1.5.3, sin picar o, desde la 1.8.0, cambiada a un puesto mejor; «ya no está» y «en Pedidos realizados» entran para quedar sin destino; nunca enviada sin IMEI, con etiqueta,
         // no encontrado, puesto en otra ni no disponible).
         assertTrue(BotDAO.SQL_CANDIDATOS.contains("c.IMEI_ANTERIOR = b.IMEI AND (c.TIPO IN ('IMEI', 'RESERVA_SUSTITUIDA')"
-                + " OR (c.TIPO = 'RESERVA_QUITADA' AND c.DETALLE IN ('CANCELADA', 'MARCADA', 'SIMULADOR_APAGADO', 'NO_VENDIBLE', 'SIN_PICAR', 'YA_NO_ESTA', 'EN_PEDIDOS_REALIZADOS')))"));
+                + " OR (c.TIPO = 'RESERVA_QUITADA' AND c.DETALLE IN ('CANCELADA', 'MARCADA', 'SIMULADOR_APAGADO', 'NO_VENDIBLE', 'SIN_PICAR', 'MEJOR_PUESTO', 'YA_NO_ESTA', 'EN_PEDIDOS_REALIZADOS')))"));
         // 0.9.53: o un descuento posterior a una devolucion del cliente (venta deshecha o reentrada).
         assertTrue(BotDAO.SQL_CANDIDATOS.contains("OR EXISTS (SELECT 1 FROM Nsys_evento e WHERE e.IMEI_SN = b.IMEI"
                 + " AND e.TIPO = 'VENTA_DESHECHA' AND e.FECHA <= b.FECHA + INTERVAL 30 MINUTE)"));
@@ -266,5 +267,19 @@ class BotDAOTest {
         assertTrue(BotDAO.SQL_CANDIDATOS.contains(sinPicar));
         BotDAO.Apunte apunte = new BotDAO.Apunte(11, LocalDateTime.of(2026, 12, 14, 9, 0), "350000000000001", null, "RESERVA_QUITADA", sinPicar, null);
         assertEquals(new ReglaDevoluciones.Salida(11, apunte.fecha(), "el ERP", ReglaDevoluciones.SALIDA_RESERVA), apunte.salida("350000000000001"));
+    }
+
+    /** 1.8.0: la pasada cambia la reserva a un movil de un puesto mejor (MEJOR_PUESTO): el de antes no salio y se devuelve. */
+    @Test void soltarPorMejorPuestoEsUnaSalidaDeReserva() {
+        String mejor = com.reparaciones.servidor.pedidos.Reservas.MEJOR_PUESTO;
+        assertTrue(BotDAO.ES_SALIDA.contains(mejor));
+        assertTrue(BotDAO.SQL_ULTIMA_SALIDA.contains(mejor));
+        assertTrue(BotDAO.SQL_CANDIDATOS.contains(mejor));
+        BotDAO.Apunte apunte = new BotDAO.Apunte(11, LocalDateTime.of(2026, 12, 15, 9, 0), "350000000000001", null, "RESERVA_QUITADA", mejor, null);
+        assertEquals(new ReglaDevoluciones.Salida(11, apunte.fecha(), "el ERP", ReglaDevoluciones.SALIDA_RESERVA), apunte.salida("350000000000001"));
+        // El nuevo reservado (RESERVADO) cuenta como puesto, no como salida.
+        BotDAO.Apunte nuevo = new BotDAO.Apunte(11, LocalDateTime.of(2026, 12, 15, 9, 0), null, "350000000000002", "RESERVADO", "Puesto 1 · Caja · Listos · A (antes puesto 3)", null);
+        assertNull(nuevo.salida("350000000000002"));
+        assertTrue(nuevo.puesto("350000000000002"));
     }
 }

@@ -691,4 +691,122 @@ class ReservasTest {
         verify(dao).soltarReserva(1, IMEI_1, Reservas.SIN_PICAR, AHORA);
         verify(dao, never()).soltarReserva(eq(2), any(), any(), any());
     }
+
+    // ---------------------------------------------------------------- 4. mejorar (1.8.0)
+
+    /** Un iPhone 13 128GB en Listos del color y grado que se diga (SKU «i13128» + color + grado). */
+    private static MovilNsys deColor(String imei, String color, String grado) {
+        return new MovilNsys(imei, "BT-1", "Apple iPhone 13 128GB", grado, "Available", LISTOS, "Proveedor", LocalDate.of(2026, 9, 1),
+                null, "i13128" + color + grado, "13", "13", "128GB", color, grado, false, null, null, EstadoMovil.STOCK, null, null);
+    }
+
+    /** El puesto con el que se reservo cada fila (lo que da el DAO). */
+    private void puestosReservados(Map<Integer, Integer> p) {
+        when(dao.puestosReservados(any())).thenReturn(p);
+    }
+
+    private void mejorarFunciona() {
+        when(dao.mejorarReserva(anyInt(), anyString(), anyString(), anyString(), any())).thenReturn(true);
+    }
+
+    @Test void unaReservaDePuesto3CambiaAUnExactoLibre() {
+        filas(reservada(1, IMEI_1));
+        reservados(deColor(IMEI_1, "Negro", "C"));                 // pedido Azul A: un C de otro color es el puesto 3
+        stock(deColor(IMEI_1, "Negro", "C"), enStock(IMEI_2));
+        puestosReservados(Map.of(1, 3));
+        mejorarFunciona();
+        Reservas.Resumen r = reservas.pasada(AHORA);
+        verify(dao).puestosReservados(Map.of(1, IMEI_1));
+        verify(dao).mejorarReserva(1, IMEI_1, IMEI_2, "Puesto 1 · Caja · Listos · A (antes puesto 3)", AHORA);
+        verify(dao, never()).soltarReserva(anyInt(), any(), any(), any());
+        assertEquals(new Reservas.Resumen(0, 0, 0, 1), r);
+    }
+
+    @Test void lasFilasSinReservaVanPrimero() {
+        filas(reservada(1, IMEI_1), esperando(2));
+        reservados(deColor(IMEI_1, "Negro", "C"));
+        stock(enStock(IMEI_2));
+        puestosReservados(Map.of(1, 3));
+        mejorarFunciona();
+        reservas.pasada(AHORA);
+        verify(dao).reservar(2, IMEI_2, "Puesto 1 · Caja · Listos · A", AHORA);
+        verify(dao, never()).mejorarReserva(anyInt(), any(), any(), any(), any());
+    }
+
+    @Test void unaReservaDePuesto1NoSeTocaNiSeLeeElStock() {
+        filas(reservada(1, IMEI_1));
+        reservados(enStock(IMEI_1));
+        stock(enStock(IMEI_1), enStock(IMEI_2));
+        puestosReservados(Map.of(1, 1));
+        reservas.pasada(AHORA);
+        verify(dao, never()).mejorarReserva(anyInt(), any(), any(), any(), any());
+        verify(nsys, never()).enEmpresa();
+    }
+
+    @Test void sinPuestoConocidoNoSeMejora() {
+        filas(reservada(1, IMEI_1));
+        reservados(deColor(IMEI_1, "Negro", "C"));
+        stock(enStock(IMEI_2));
+        puestosReservados(Map.of());
+        reservas.pasada(AHORA);
+        verify(dao, never()).mejorarReserva(anyInt(), any(), any(), any(), any());
+        verify(nsys, never()).enEmpresa();
+    }
+
+    @Test void unaFilaEnviadaQueEsperaAlPicadoNoSeMejoraNiSePreguntaSuPuesto() {
+        filas(fila(1, null, null, AHORA.minusHours(1), AHORA.minusHours(1), IMEI_1, null));
+        reservados(deColor(IMEI_1, "Negro", "C"));
+        stock(enStock(IMEI_2));
+        puestosReservados(Map.of(1, 3));
+        reservas.pasada(AHORA);
+        verify(dao, never()).soltarReserva(anyInt(), any(), any(), any());
+        verify(dao, never()).puestosReservados(any());
+        verify(dao, never()).mejorarReserva(anyInt(), any(), any(), any(), any());
+    }
+
+    @Test void elReservadoDeOtraFilaNoEsCandidato() {
+        filas(reservada(1, IMEI_1), reservada(2, IMEI_2));
+        reservados(deColor(IMEI_1, "Negro", "C"), enStock(IMEI_2));
+        stock(deColor(IMEI_1, "Negro", "C"), enStock(IMEI_2));
+        puestosReservados(Map.of(1, 3, 2, 1));
+        mejorarFunciona();
+        reservas.pasada(AHORA);
+        verify(dao, never()).mejorarReserva(anyInt(), any(), any(), any(), any());
+    }
+
+    @Test void dosReservasNoSeLlevanElMismoMovil() {
+        filas(reservada(1, IMEI_1), reservada(2, IMEI_3));
+        reservados(deColor(IMEI_1, "Negro", "C"), deColor(IMEI_3, "Negro", "C"));
+        stock(enStock(IMEI_2));
+        puestosReservados(Map.of(1, 3, 2, 3));
+        mejorarFunciona();
+        assertEquals(1, reservas.pasada(AHORA).mejoradas());
+        verify(dao).mejorarReserva(eq(1), eq(IMEI_1), eq(IMEI_2), anyString(), eq(AHORA));
+        verify(dao, never()).mejorarReserva(eq(2), any(), any(), any(), any());
+    }
+
+    @Test void unaMejoraQueElDaoNoHaceNoCuenta() {
+        filas(reservada(1, IMEI_1));
+        reservados(deColor(IMEI_1, "Negro", "C"));
+        stock(enStock(IMEI_2));
+        puestosReservados(Map.of(1, 3));
+        // mejorarReserva da false (lo que devuelve el mock por defecto): alguien pico o cerro la fila a la vez.
+        assertEquals(new Reservas.Resumen(0, 0, 0, 0), reservas.pasada(AHORA));
+    }
+
+    @Test void conElInterruptorApagadoNoSeMejoraNada() {
+        Reservas sinMejorar = new Reservas(dao, nsys, taller, true, null, false);
+        filas(reservada(1, IMEI_1));
+        reservados(deColor(IMEI_1, "Negro", "C"));
+        stock(enStock(IMEI_2));
+        puestosReservados(Map.of(1, 3));
+        mejorarFunciona();
+        sinMejorar.pasada(AHORA);
+        verify(dao, never()).puestosReservados(any());
+        verify(dao, never()).mejorarReserva(anyInt(), any(), any(), any(), any());
+    }
+
+    @Test void mejorPuestoNoVetaElMovilComoLoQueSalio() {
+        assertFalse(FilasDAO.SQL_RESERVAS_QUE_SALIERON.contains(Reservas.MEJOR_PUESTO));
+    }
 }

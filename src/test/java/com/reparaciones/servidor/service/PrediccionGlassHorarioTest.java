@@ -9,7 +9,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-/** Glass automática con el horario de cada técnico (1.9.0): la carga cuenta en proporción a sus horas de la semana. */
+/** Glass automática con el horario de cada técnico (1.11.0): la carga cuenta en proporción a sus horas de la semana. */
 class PrediccionGlassHorarioTest {
 
     private static final String IMEI_GLASS = "000000000000009";

@@ -12,6 +12,8 @@ SET NAMES utf8mb4;
 
 SET FOREIGN_KEY_CHECKS = 0;
 
+DROP TABLE IF EXISTS Horario_Dia;
+DROP TABLE IF EXISTS Horario_Periodo;
 DROP TABLE IF EXISTS Pedido_asociacion_revisar;
 DROP TABLE IF EXISTS Pedido_asociacion_pasada;
 DROP TABLE IF EXISTS Pedido_fila_cambio;
@@ -80,7 +82,7 @@ CREATE TABLE Tecnico (
     PRIMARY KEY (ID_TEC)
 );
 
--- Horario por técnico (1.9.0): periodos con fecha «desde»; sin periodos, el del taller.
+-- Horario por técnico (1.11.0): periodos con fecha «desde»; sin periodos, el del taller.
 CREATE TABLE Horario_Periodo (
     ID_PERIODO INT     NOT NULL AUTO_INCREMENT,
     ID_TEC     INT     NOT NULL,

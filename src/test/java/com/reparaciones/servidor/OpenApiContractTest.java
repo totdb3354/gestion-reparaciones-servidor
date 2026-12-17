@@ -756,7 +756,7 @@ class OpenApiContractTest {
             "post /api/tecnicos", "delete /api/tecnicos/{idTec}",
             "get /api/telefonos", "get /api/telefonos/{imei}/exists");
 
-    /** 1.9.0: horario por técnico. */
+    /** 1.11.0: horario por técnico. */
     @Test void elContratoPublicaElHorario() throws Exception {
         String token = jwtUtil.generateToken(new UsuarioPrincipal(1, "admin", "", "ADMIN", null));
         var res = mvc.perform(get("/v3/api-docs").header("Authorization", "Bearer " + token)).andReturn().getResponse();

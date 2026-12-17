@@ -102,7 +102,7 @@ public final class CargaTecnicos {
         return calcularDia(abiertas, cerradasHoy, dia, soloPedidos, null);
     }
 
-    /** Con el horario del taller para todos (el cálculo de antes de la 1.9.0). */
+    /** Con el horario del taller para todos (el cálculo de antes de la 1.11.0). */
     public static java.util.Map<Integer, DiaTecnico> calcularDia(
             List<ReparacionResumen> abiertas, List<ReparacionResumen> cerradasHoy,
             java.time.DayOfWeek dia, boolean soloPedidos, LocalDateTime inicioHoy) {

@@ -5,7 +5,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 
 /** Una persona en Gestión › Usuarios (1.4.0): sus roles marcados (ADMIN sin la LOGISTICA que incluye) y, si tiene ficha
- *  de técnico, sus marcas de glass y estadísticas. Desde la 1.9.0, si hoy tiene un horario propio, desde cuándo y sus
+ *  de técnico, sus marcas de glass y estadísticas. Desde la 1.11.0, si hoy tiene un horario propio, desde cuándo y sus
  *  días (dos campos sueltos y no un objeto: un $ref no puede ser nulo en el contrato OpenAPI 3.0). */
 public record UsuarioVista(int idUsu, String nombre, String nombreUsuario, List<String> roles, boolean activo,
                            @Schema(nullable = true) Integer idTec,

@@ -1,4 +1,4 @@
--- 1.9.0 · Horario por técnico (spec 2026-12-15-horario-por-tecnico). Solo añade: dos tablas vacías.
+-- 1.11.0 · Horario por técnico (spec 2026-12-15-horario-por-tecnico). Solo añade: dos tablas vacías.
 -- Sin periodos, cada técnico usa el horario del taller (como hasta ahora).
 -- Vuelta atrás (con el servidor anterior ya puesto): DROP TABLE Horario_Dia; DROP TABLE Horario_Periodo;
 

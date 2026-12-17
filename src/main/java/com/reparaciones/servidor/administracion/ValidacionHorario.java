@@ -14,7 +14,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 
-/** Validación del horario de Gestión › Usuarios (1.9.0) y sus textos (API y log). Puro. */
+/** Validación del horario de Gestión › Usuarios (1.11.0) y sus textos (API y log). Puro. */
 final class ValidacionHorario {
 
     private ValidacionHorario() {}
@@ -73,8 +73,10 @@ final class ValidacionHorario {
     static List<DiaHorario> diasDe(Horario h) {
         if (!h.propio()) return List.of();
         List<DiaHorario> out = new ArrayList<>();
-        new EnumMap<>(h.dias()).forEach((dia, f) ->
-                out.add(new DiaHorario(dia.getValue(), f.entrada().format(HH_MM), f.salida().format(HH_MM))));
+        for (DayOfWeek dia : DayOfWeek.values()) {
+            Horario.Franja f = h.franjaDe(dia);
+            if (f != null) out.add(new DiaHorario(dia.getValue(), f.entrada().format(HH_MM), f.salida().format(HH_MM)));
+        }
         return out;
     }
 

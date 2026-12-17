@@ -75,7 +75,7 @@ class CargaTecnicosControllerTest {
                 new Tecnico(2, "T2", true, false, false)));
     }
 
-    /** 1.9.0: T2 trabaja de 8:30 a 14:30 TODOS los días (así la prueba no depende del día en que corre): 6 h hoy, horario
+    /** 1.11.0: T2 trabaja de 8:30 a 14:30 TODOS los días (así la prueba no depende del día en que corre): 6 h hoy, horario
      *  propio, y su % va sobre 6 h. T1 sigue con el del taller. */
     @Test void cadaTecnicoLlevaSusHorasDeHoy() throws Exception {
         mockearTecnicosActivos();

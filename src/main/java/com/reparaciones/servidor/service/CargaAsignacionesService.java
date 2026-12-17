@@ -22,7 +22,7 @@ import java.util.Map;
 /**
  * Carga las asignaciones abiertas (las tres categorías) y las completadas hoy, tal y como las
  * necesitan {@code GET /reparaciones/carga-tecnicos} (spec 3a §5) y {@code POST /glass/prediccion}
- * (spec 3b §4.1) y los horarios de hoy de los técnicos (1.9.0): compartido para que las dos rutas calculen sobre exactamente los mismos datos.
+ * (spec 3b §4.1) y los horarios de hoy de los técnicos (1.11.0): compartido para que las dos rutas calculen sobre exactamente los mismos datos.
  */
 @Component
 public class CargaAsignacionesService {
@@ -39,7 +39,7 @@ public class CargaAsignacionesService {
 
     /** Abiertas (las tres categorías) + completadas hoy; cerradasHoy vacío si esa consulta falla. inicioHoy: el corte
      *  de las completadas hoy en la zona de la JVM, para saber qué «por cerrar» se marcó hoy (spec 2026-11-16 §2).
-     *  horarios: el de hoy de cada técnico con periodos (1.9.0); vacío si esa consulta falla (todos con el del taller). */
+     *  horarios: el de hoy de cada técnico con periodos (1.11.0); vacío si esa consulta falla (todos con el del taller). */
     public record Estado(List<ReparacionResumen> abiertas, List<ReparacionResumen> cerradasHoy, LocalDateTime inicioHoy,
                          Map<Integer, Horario> horarios) {
         public Horario horarioDe(int idTec) {

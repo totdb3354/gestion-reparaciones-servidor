@@ -9,7 +9,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Carga con el horario de cada técnico (1.9.0): el % va sobre SUS horas de hoy. */
+/** Carga con el horario de cada técnico (1.11.0): el % va sobre SUS horas de hoy. */
 class CargaTecnicosHorarioTest {
 
     private static ReparacionResumen asig(String idRep, int idTec) {
