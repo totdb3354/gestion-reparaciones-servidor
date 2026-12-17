@@ -31,4 +31,40 @@ public class DificultadPuntosDAO {
     public int actualizar(String clave, double puntos) {
         return jdbc.update("UPDATE Dificultad_puntos SET PUNTOS = ? WHERE CLAVE = ?", puntos, clave);
     }
+
+    /** Una fila de la tabla (spec 2026-12-17-carga-por-puntos §10.1). puntos = el vigente; puntosErp = el último cálculo del
+     *  ERP (null si la clave no se mide o aún no se calculó); aMano = lo puso una persona y el ERP no lo toca. calculadoAt en
+     *  la zona de la JVM, como las demás fechas de la base. */
+    public record FilaPuntos(String clave, double puntos, Double puntosErp, boolean aMano, Double minutos, Integer casos,
+                             java.time.LocalDateTime calculadoAt) {}
+
+    public List<FilaPuntos> getFilas() {
+        return jdbc.query("SELECT CLAVE, PUNTOS, PUNTOS_ERP, A_MANO, MINUTOS, CASOS, CALCULADO_AT FROM Dificultad_puntos ORDER BY CLAVE",
+                (rs, i) -> {
+                    java.sql.Timestamp ts = rs.getTimestamp("CALCULADO_AT");
+                    return new FilaPuntos(rs.getString("CLAVE"), rs.getDouble("PUNTOS"),
+                            rs.getObject("PUNTOS_ERP") == null ? null : rs.getDouble("PUNTOS_ERP"),
+                            rs.getBoolean("A_MANO"),
+                            rs.getObject("MINUTOS") == null ? null : rs.getDouble("MINUTOS"),
+                            rs.getObject("CASOS") == null ? null : rs.getInt("CASOS"),
+                            ts == null ? null : ts.toLocalDateTime());
+                });
+    }
+
+    /** Cálculo del ERP del día 1: se guarda siempre y pasa a vigente si nadie lo fijó a mano. */
+    public void guardarErp(String clave, double puntos, double minutos, int casos) {
+        jdbc.update("UPDATE Dificultad_puntos SET PUNTOS_ERP = ?, MINUTOS = ?, CASOS = ?, CALCULADO_AT = NOW(),"
+                + " PUNTOS = IF(A_MANO, PUNTOS, ?) WHERE CLAVE = ?", puntos, minutos, casos, puntos, clave);
+    }
+
+    /** @return filas afectadas (0 si la clave no existe). */
+    public int fijarAMano(String clave, double puntos) {
+        return jdbc.update("UPDATE Dificultad_puntos SET PUNTOS = ?, A_MANO = TRUE WHERE CLAVE = ?", puntos, clave);
+    }
+
+    /** Vuelve al valor del ERP. Si el ERP nunca lo calculó, se queda el que hay (ya sin marca de a mano). */
+    public int quitarAMano(String clave) {
+        return jdbc.update("UPDATE Dificultad_puntos SET A_MANO = FALSE, PUNTOS = COALESCE(PUNTOS_ERP, PUNTOS) WHERE CLAVE = ?",
+                clave);
+    }
 }

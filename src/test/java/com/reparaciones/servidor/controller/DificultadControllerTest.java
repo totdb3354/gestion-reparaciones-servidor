@@ -36,6 +36,13 @@ class DificultadControllerTest {
         verify(logDao).insertar(eq(1), eq("EDITAR_PUNTOS"), contains("chasis: 2,0 -> 3,0"));
     }
 
+    @Test void elLogLlevaTresDecimales() {
+        when(dao.getValores()).thenReturn(Map.of("glass", 0.5));
+        when(dao.actualizar("glass", 0.625)).thenReturn(1);
+        ctl.actualizarValores(List.of(new ValorDificultad("glass", 0.625)), admin);
+        verify(logDao).insertar(eq(1), eq("EDITAR_PUNTOS"), contains("glass: 0,5 -> 0,625"));
+    }
+
     @Test void putRechazaNegativosYNoEscribe() {
         when(dao.getValores()).thenReturn(Map.of("bateria", 1.0));
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,

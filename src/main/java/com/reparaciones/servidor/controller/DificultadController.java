@@ -62,7 +62,7 @@ public class DificultadController {
     }
 
     private static String formatear(double v) {
-        String s = java.math.BigDecimal.valueOf(v).setScale(2, java.math.RoundingMode.HALF_UP)
+        String s = java.math.BigDecimal.valueOf(v).setScale(3, java.math.RoundingMode.HALF_UP)
                 .stripTrailingZeros().toPlainString();
         if (!s.contains(".")) s += ".0";
         return s.replace('.', ',');
