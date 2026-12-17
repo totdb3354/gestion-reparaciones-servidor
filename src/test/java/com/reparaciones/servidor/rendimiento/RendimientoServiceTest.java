@@ -121,4 +121,64 @@ class RendimientoServiceTest {
         s.vistaTecnicos();
         verify(dao, times(2)).filas(any(), any());
     }
+
+    @Test void laCalibracionSeHaceUnaVezAlMesAunqueFalleElNivelYLaEstimacionSigue() {
+        when(dao.hayNiveles(DIC)).thenReturn(false);
+        when(dao.estimacionCalculadaEl()).thenReturn(HOY.minusDays(1));
+        doThrow(new RuntimeException("sin base")).when(dao).guardarNiveles(any(), any(), any());
+        when(puntosDao.getFilas()).thenReturn(List.of(), List.of(new DificultadPuntosDAO.FilaPuntos(
+                "bati13", 1.0, 1.0, false, 15.0, 30, HOY.atTime(10, 1))));
+        s.tareaHoraria();
+        s.tareaHoraria();
+        verify(logDao, times(1)).insertarIntento(eq("ERP"), eq("CALIBRACION_PUNTOS"), anyString());
+        verify(dao, times(2)).guardarNiveles(any(), any(), any());      // rehacerMes corre aunque calibrar fallase o se saltase
+        verify(dao, times(2)).guardarEstimacionErp(TipoAsignacion.NORMAL, null, 0);
+    }
+
+    @Test void siFallaLaCalibracionElNivelDelMesSeCalculaIgual() {
+        when(dao.hayNiveles(DIC)).thenReturn(false);
+        when(dao.estimacionCalculadaEl()).thenReturn(HOY);
+        when(puntosDao.getFilas()).thenThrow(new RuntimeException("sin base"));
+        s.tareaHoraria();
+        verify(dao).guardarNiveles(eq(DIC), anyList(), anyMap());
+    }
+
+    @Test void elDetalleDeLaCalibracionSoloListaLoQueCambia() {
+        var cambia = new CalibracionFilas.Medida("bati13", 30, 40, 3);          // 2,0 puntos
+        var igual = new CalibracionFilas.Medida("pant13", 15, 35, 3);           // 1,0 punto
+        var aMano = new CalibracionFilas.Medida("cam13", 45, 33, 3);            // 3,0 pero a mano
+        var antes = List.of(
+                new DificultadPuntosDAO.FilaPuntos("bati13", 1.5, 1.5, false, null, null, null),
+                new DificultadPuntosDAO.FilaPuntos("pant13", 1.0, 1.0, false, null, null, null),
+                new DificultadPuntosDAO.FilaPuntos("cam13", 2.0, 2.5, true, null, null, null));
+        String d = RendimientoService.detalleCalibracion(
+                new TreeMap<>(Map.of("bati13", cambia, "pant13", igual, "cam13", aMano)), antes);
+        assertEquals("bati13: 1,5 -> 2,0 (30,0 min, 40 casos)", d);
+        assertEquals("sin cambios en los puntos (medidas: 1)",
+                RendimientoService.detalleCalibracion(Map.of("pant13", igual), antes));
+    }
+
+    @Test void siSeInvalidaMientrasSeConstruyeLaVistaNoSeGuardaLaViejaYSeReconstruye() {
+        when(dao.niveles(DIC)).thenAnswer(inv -> { s.invalidar(); return Map.of(); });
+        s.vistaTecnicos();
+        verify(dao, times(1)).filas(any(), any());
+        when(dao.niveles(DIC)).thenReturn(Map.of());
+        s.vistaTecnicos();
+        verify(dao, times(2)).filas(any(), any());
+        s.vistaTecnicos();
+        verify(dao, times(2)).filas(any(), any());
+    }
+
+    @Test void sinNivelesNiMedianaLaCargaNoSeInventaYLanza() {
+        when(dao.niveles(DIC)).thenReturn(Map.of());
+        when(dao.estimacionVigente()).thenReturn(Map.of());
+        assertThrows(IllegalStateException.class, () -> s.cargaDeHoy(List.of(), tecnicoDao.getAllActivos(), id -> 8.0));
+    }
+
+    @Test void laTareaSePuedeApagarConLaPropiedad() {
+        var c = TareaRendimiento.class.getAnnotation(org.springframework.boot.autoconfigure.condition.ConditionalOnProperty.class);
+        assertArrayEquals(new String[]{"rendimiento.tarea.activa"}, c.name());
+        assertEquals("true", c.havingValue());
+        assertTrue(c.matchIfMissing());
+    }
 }

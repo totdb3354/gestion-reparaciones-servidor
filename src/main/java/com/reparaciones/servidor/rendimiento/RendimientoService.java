@@ -19,6 +19,7 @@ import org.springframework.stereotype.Service;
 import java.sql.Timestamp;
 import java.time.*;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.ToDoubleFunction;
 import java.util.stream.Collectors;
 
@@ -46,8 +47,10 @@ public class RendimientoService {
     private final LogDAO logDao;
     private final Clock clock;
 
-    private volatile VistaTecnicos vista;
-    private volatile LocalDate vistaDe;
+    private record Cache(LocalDate dia, long gen, VistaTecnicos vista) {}
+
+    private volatile Cache cache;
+    private final AtomicLong gen = new AtomicLong();
 
     @Autowired
     public RendimientoService(RendimientoDAO dao, DificultadPuntosDAO puntosDao, HorarioDAO horarioDao,
@@ -130,14 +133,34 @@ public class RendimientoService {
                 .filter(e -> e.getValue() != Papel.APOYO && e.getValue() != Papel.NO_CUENTA)
                 .map(Map.Entry::getKey).collect(Collectors.toSet());
         Map<String, CalibracionFilas.Medida> medidas = CalibracionFilas.medir(ev, hasta, tecs);
+        String detalle = detalleCalibracion(medidas, puntosDao.getFilas());
+        medidas.forEach((clave, m) -> puntosDao.guardarErp(clave, m.puntos(), m.minutos(), m.casos()));
+        logDao.insertarIntento(ACTOR, "CALIBRACION_PUNTOS", detalle);
+    }
+
+    /** Qué cambió en la calibración (spec §10.1): solo las claves cuyo valor vigente cambia, con el antes y el después. Las
+     *  fijadas a mano no cambian (solo se guarda su cifra del ERP) y no se listan. Sin cambios, una sola línea que lo dice. */
+    static String detalleCalibracion(Map<String, CalibracionFilas.Medida> medidas, List<DificultadPuntosDAO.FilaPuntos> antes) {
+        Map<String, DificultadPuntosDAO.FilaPuntos> previas = new HashMap<>();
+        for (DificultadPuntosDAO.FilaPuntos f : antes) previas.put(f.clave(), f);
         StringBuilder det = new StringBuilder();
         medidas.forEach((clave, m) -> {
-            puntosDao.guardarErp(clave, m.puntos(), m.minutos(), m.casos());
+            DificultadPuntosDAO.FilaPuntos a = previas.get(clave);
+            if (a != null && a.aMano()) return;
+            if (a != null && Math.abs(a.puntos() - m.puntos()) < 1e-9) return;
             if (det.length() > 0) det.append(", ");
-            det.append(clave).append(": ").append(Formato.num(m.puntos())).append(" (").append(Formato.num(m.minutos()))
-                    .append(" min, ").append(m.casos()).append(" casos)");
+            det.append(clave).append(": ").append(a == null ? "nueva" : Formato.num(a.puntos())).append(" -> ")
+                    .append(Formato.num(m.puntos())).append(" (").append(Formato.num(m.minutos())).append(" min, ")
+                    .append(m.casos()).append(" casos)");
         });
-        logDao.insertarIntento(ACTOR, "CALIBRACION_PUNTOS", det.length() == 0 ? "sin medidas suficientes" : det.toString());
+        return det.length() == 0 ? "sin cambios en los puntos (medidas: " + medidas.size() + ")" : det.toString();
+    }
+
+    /** Ya se calibró este mes: alguna clave tiene CALCULADO_AT en el mes en curso (estado guardado, no depende de los niveles). */
+    boolean calibradoEsteMes() {
+        YearMonth mes = YearMonth.from(hoy());
+        return puntosDao.getFilas().stream().map(DificultadPuntosDAO.FilaPuntos::calculadoAt)
+                .anyMatch(t -> t != null && YearMonth.from(t).equals(mes));
     }
 
     /** Estimación de la noche (spec §10.2): media real de los últimos 6 meses (nunca antes del suelo), hasta ayer. */
@@ -157,18 +180,34 @@ public class RendimientoService {
         invalidar();
     }
 
-    /** Cada hora (TareaRendimiento): base del mes y estimación del día si faltan. Nunca lanza. */
+    /** Cada hora (TareaRendimiento): calibración (una vez al mes), base del mes y estimación del día si faltan. Cada paso va
+     *  por separado: si uno falla se apunta y los demás siguen (sin calibrar quedan los últimos valores). Nunca lanza. */
     public void tareaHoraria() {
+        YearMonth mes = YearMonth.from(hoy());
+        boolean hayNiveles;
         try {
-            YearMonth mes = YearMonth.from(hoy());
-            if (!dao.hayNiveles(mes)) {
-                calibrar();
-                rehacerMes(mes);
+            hayNiveles = dao.hayNiveles(mes);
+        } catch (RuntimeException e) {
+            log.warn("Rendimiento: no se pudo leer si hay niveles del mes; se reintenta en una hora", e);
+            return;
+        }
+        if (!hayNiveles) {
+            try {
+                if (!calibradoEsteMes()) calibrar();
+            } catch (RuntimeException e) {
+                log.warn("Rendimiento: la calibración falló; se siguen usando los últimos valores", e);
             }
+            try {
+                rehacerMes(mes);
+            } catch (RuntimeException e) {
+                log.warn("Rendimiento: el nivel del mes falló; se reintenta en una hora", e);
+            }
+        }
+        try {
             LocalDate ultima = dao.estimacionCalculadaEl();
             if (ultima == null || ultima.isBefore(hoy())) recalcularEstimacion();
         } catch (RuntimeException e) {
-            log.warn("Rendimiento: la tarea de cada hora falló; se reintenta en una hora", e);
+            log.warn("Rendimiento: la estimación falló; se reintenta en una hora", e);
         }
     }
 
@@ -192,6 +231,8 @@ public class RendimientoService {
             int id = t.getIdTec();
             double horas = horasHoy.applyAsDouble(id);
             RendimientoDAO.NivelGuardado n = niv.get(id);
+            if (n == null && mediana <= 0)
+                throw new IllegalStateException("Sin niveles del mes ni mediana: no se puede calcular la carga en puntos");
             cien.put(id, (n == null ? mediana : n.nivel()) * horas / HORAS_JORNADA);
             if (n != null && n.objetivo() != null) objDia.put(id, n.objetivo() * horas / HORAS_JORNADA);
         }
@@ -213,8 +254,9 @@ public class RendimientoService {
     /** Pestaña «Técnicos» (spec §12.2): se guarda hasta medianoche o hasta {@link #invalidar()}. */
     public VistaTecnicos vistaTecnicos() {
         LocalDate hoy = hoy();
-        VistaTecnicos c = vista;
-        if (c != null && hoy.equals(vistaDe)) return c;
+        Cache c = cache;
+        if (c != null && hoy.equals(c.dia()) && c.gen() == gen.get()) return c.vista();
+        long genInicial = gen.get();
         LocalDate ayer = hoy.minusDays(1);
         LocalDate iniMes = hoy.withDayOfMonth(1), iniMesAnt = iniMes.minusMonths(1);
         LocalDate iniSem = hoy.with(DayOfWeek.MONDAY), iniSemAnt = iniSem.minusWeeks(1);
@@ -263,8 +305,7 @@ public class RendimientoService {
                 porDiaLaborable(ev, iniMes, ayer, fest), porDiaLaborable(ev, iniMesAnt, iniMes.minusDays(1), fest),
                 porDiaLaborable(ev, iniSem, ayer, fest), porDiaLaborable(ev, iniSemAnt, iniSem.minusDays(1), fest));
         VistaTecnicos out = new VistaTecnicos(ayer, taller, grupos);
-        vista = out;
-        vistaDe = hoy;
+        if (gen.get() == genInicial) cache = new Cache(hoy, genInicial, out);   // si se invalidó mientras se construía, no se guarda
         return out;
     }
 
@@ -312,7 +353,7 @@ public class RendimientoService {
     }
 
     public void invalidar() {
-        vista = null;
+        gen.incrementAndGet();
     }
 
     /** Cifras con coma y sin ceros de más («1,2», «0,625»), como el Log de los valores. */
