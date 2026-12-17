@@ -46,10 +46,12 @@ public class UsuariosDAO {
                  ORDER BY u.NOMBRE""", (rs, i) -> {
             int idTecRaw = rs.getInt("ID_TEC");
             Integer idTec = rs.wasNull() ? null : idTecRaw;
+            Set<Rol> roles = marcados(rs.getString("ROLES"));
+            // El papel solo se puede cambiar con el rol Técnico (el PUT da 422 sin él): sin el rol no se muestra.
             return new UsuarioVista(rs.getInt("ID_USU"), rs.getString("NOMBRE"), rs.getString("NOMBRE_USUARIO"),
-                    textos(marcados(rs.getString("ROLES"))), rs.getBoolean("ACTIVO"), idTec,
+                    textos(roles), rs.getBoolean("ACTIVO"), idTec,
                     idTec == null ? null : rs.getBoolean("ES_GLASS"),
-                    idTec == null ? null : rs.getString("PAPEL_ESTADISTICA"), null, null);
+                    idTec == null || !roles.contains(Rol.TECNICO) ? null : rs.getString("PAPEL_ESTADISTICA"), null, null);
         });
     }
 

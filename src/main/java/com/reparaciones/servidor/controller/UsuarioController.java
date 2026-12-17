@@ -34,13 +34,16 @@ public class UsuarioController {
     private final LogDAO               logDao;
     private final RegistroIdempotencia idempotencia;
     private final EstadoUsuarioService estadoUsuario;
+    private final com.reparaciones.servidor.estadisticas.EstadisticasService estadisticas;
 
     public UsuarioController(UsuarioDAO dao, LogDAO logDao, RegistroIdempotencia idempotencia,
-                             EstadoUsuarioService estadoUsuario) {
+                             EstadoUsuarioService estadoUsuario,
+                             com.reparaciones.servidor.estadisticas.EstadisticasService estadisticas) {
         this.dao           = dao;
         this.logDao        = logDao;
         this.idempotencia  = idempotencia;
         this.estadoUsuario = estadoUsuario;
+        this.estadisticas  = estadisticas;
     }
 
     @GetMapping("/tecnicos")
@@ -82,6 +85,7 @@ public class UsuarioController {
                         String password = PasswordTemporal.generar();
                         try {
                             dao.registrarTecnico(nombreTecnico, nombreUsuario, password, rol);
+                            estadisticas.invalidar();
                         } catch (DataIntegrityViolationException e) {
                             throw new Duplicado("Ese nombre de usuario ya existe.");
                         }
@@ -120,6 +124,7 @@ public class UsuarioController {
         exigirTecnico(idTec);
         String nombre = dao.getNombreByIdTec(idTec);
         dao.activarTecnico(idTec);
+        estadisticas.invalidar();
         olvidarEstadoDelTecnico(idTec);
         logDao.insertar(principal.getIdUsu(), "ACTIVAR_USUARIO",
                 "ID_TEC: " + idTec + ", NOMBRE: " + nombre);
@@ -137,6 +142,7 @@ public class UsuarioController {
         exigirTecnico(idTec);
         String nombre = dao.getNombreByIdTec(idTec);
         dao.desactivarTecnico(idTec);
+        estadisticas.invalidar();
         olvidarEstadoDelTecnico(idTec);
         logDao.insertar(principal.getIdUsu(), "DESACTIVAR_USUARIO",
                 "ID_TEC: " + idTec + ", NOMBRE: " + nombre);
@@ -174,6 +180,7 @@ public class UsuarioController {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, ValidacionUsuarios.MSG_NO_ENCONTRADO);
         }
         dao.eliminarTecnico(idTec, idUsuReal);
+        estadisticas.invalidar();
         estadoUsuario.invalidar(idUsuReal);
         logDao.insertar(principal.getIdUsu(), "ELIMINAR_USUARIO",
                 "ID_TEC: " + idTec + ", ID_USU: " + idUsuReal + ", NOMBRE: " + nombre);

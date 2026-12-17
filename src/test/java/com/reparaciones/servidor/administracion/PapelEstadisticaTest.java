@@ -57,4 +57,31 @@ class PapelEstadisticaTest {
         verify(dao, never()).cambiarPapel(anyInt(), any());
         verifyNoInteractions(logDao, est);
     }
+
+    @Test void activarDesactivarYEliminarAvisanALasEstadisticas() {
+        when(dao.estado(11)).thenReturn(Optional.of(new UsuariosDAO.Estado(11, "Persona A", Set.of(Rol.TECNICO), true, 21)));
+        ctl.activar(11, admin);
+        ctl.desactivar(11, admin);
+        ctl.eliminar(11, admin);
+        verify(est, times(3)).invalidar();
+    }
+
+    @Test void listarNoMuestraPapelSinElRolTecnico() throws Exception {
+        var jdbc = mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        var rs = mock(java.sql.ResultSet.class);
+        when(rs.getInt("ID_USU")).thenReturn(1);
+        when(rs.getInt("ID_TEC")).thenReturn(21);
+        when(rs.getString("NOMBRE")).thenReturn("Persona A");
+        when(rs.getString("NOMBRE_USUARIO")).thenReturn("a");
+        when(rs.getBoolean("ACTIVO")).thenReturn(true);
+        when(rs.getString("PAPEL_ESTADISTICA")).thenReturn("CRISTAL");
+        when(rs.getString("ROLES")).thenReturn("LOGISTICA", "TECNICO");
+        when(jdbc.query(anyString(), any(org.springframework.jdbc.core.RowMapper.class))).thenAnswer(inv -> {
+            var m = (org.springframework.jdbc.core.RowMapper<UsuarioVista>) inv.getArgument(1);
+            return java.util.List.of(m.mapRow(rs, 0), m.mapRow(rs, 1));
+        });
+        var l = new UsuariosDAO(jdbc).listar();
+        assertNull(l.get(0).papelEstadistica());
+        assertEquals("CRISTAL", l.get(1).papelEstadistica());
+    }
 }

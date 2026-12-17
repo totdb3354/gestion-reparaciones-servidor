@@ -19,7 +19,7 @@ class PrediccionGlassTest {
     private static final String IMEI = "111111111111111";
 
     private static Tecnico tec(int id, String nombre, boolean activo, boolean esGlass) {
-        return new Tecnico(id, nombre, activo, true, esGlass);
+        return new Tecnico(id, nombre, activo, esGlass);
     }
 
     /** Asignación con los campos que usa el cálculo; el prefijo de idRep fija el tipo (A = normal, AG = glass, G = glass cerrada). */

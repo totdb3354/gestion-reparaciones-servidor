@@ -132,6 +132,7 @@ public class UsuariosController {
                         String password = PasswordTemporal.generar();
                         try {
                             dao.alta(nombre, nombreUsuario, passwordEncoder.encode(password), roles);
+                            estadisticas.invalidar();
                         } catch (DataIntegrityViolationException e) {
                             throw new Duplicado("Ese nombre de usuario ya existe.");
                         }
@@ -159,6 +160,7 @@ public class UsuariosController {
         UsuariosDAO.Estado e = exigir(idUsu);
         conflictoSi(ReglasRoles.comprobarCambio(e.marcados(), nuevos, pendientes(e.idTec())));
         dao.cambiarRoles(idUsu, nuevos);
+        estadisticas.invalidar();
         estadoUsuario.invalidar(idUsu);
         logDao.insertar(principal.getIdUsu(), "CAMBIAR_ROLES", "ID_USU: " + idUsu + ", NOMBRE: " + e.nombre()
                 + ", ANTES: " + texto(e.marcados()) + ", DESPUES: " + texto(nuevos));
@@ -201,6 +203,7 @@ public class UsuariosController {
         UsuariosDAO.Estado e = exigir(idUsu);
         conflictoSi(ReglasRoles.comprobarQueNoEsAdmin(e.marcados()));
         dao.activar(idUsu, true);
+        estadisticas.invalidar();
         estadoUsuario.invalidar(idUsu);
         logDao.insertar(principal.getIdUsu(), "ACTIVAR_USUARIO", "ID_USU: " + idUsu + ", NOMBRE: " + e.nombre());
     }
@@ -216,6 +219,7 @@ public class UsuariosController {
         UsuariosDAO.Estado e = exigir(idUsu);
         conflictoSi(ReglasRoles.comprobarQueNoEsAdmin(e.marcados()));
         dao.activar(idUsu, false);
+        estadisticas.invalidar();
         estadoUsuario.invalidar(idUsu);
         logDao.insertar(principal.getIdUsu(), "DESACTIVAR_USUARIO", "ID_USU: " + idUsu + ", NOMBRE: " + e.nombre());
     }
@@ -253,6 +257,7 @@ public class UsuariosController {
             throw new ResponseStatusException(HttpStatus.CONFLICT, ValidacionUsuarios.msgTieneReferencias(e.nombre()));
         }
         dao.eliminar(idUsu, e.idTec());
+        estadisticas.invalidar();
         estadoUsuario.invalidar(idUsu);
         logDao.insertar(principal.getIdUsu(), "ELIMINAR_USUARIO", "ID_USU: " + idUsu + ", NOMBRE: " + e.nombre());
     }
