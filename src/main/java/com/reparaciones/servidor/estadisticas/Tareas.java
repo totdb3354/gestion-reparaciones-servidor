@@ -1,0 +1,170 @@
+package com.reparaciones.servidor.estadisticas;
+
+import java.text.Normalizer;
+import java.time.LocalDate;
+import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * De las filas del ERP a eventos (spec §5.2). Sigue al programa externo (calidad/cargar.py: _tarea_pieza,
+ * _categoria_otro, anotacion_rotura, leer_taller y limpiar_eventos) con una diferencia que no cambia nada: en el ERP
+ * cada pieza es una fila con su propia observación, así que la regla del «+» entre varias piezas «otro» no hace falta.
+ */
+public final class Tareas {
+
+    private Tareas() {}
+
+    public record Resultado(List<Evento> eventos, List<FilaTrabajo> imeiNoValido, int duplicadosQuitados,
+                            int pulirRepetidos, List<FilaTrabajo> sinPiezas) {}
+
+    private static final Pattern IMEI = Pattern.compile("^\\d{14,15}$");
+    private static final Pattern GLASS = Pattern.compile("^g(i|ix)");
+    private static final Pattern CON_MODELO = Pattern.compile("i\\d|ix");
+    private static final Pattern MODELO = Pattern.compile("^[a-z]+?(i\\d+(?:pro|plus|mini|e)?(?:max)?|ix(?:s|r)?(?:max)?)");
+    private static final Pattern ROTA_GLASS = Pattern.compile("rota\\s+en\\s+(el\\s+)?(glass|cristal)");
+    private static final Pattern ROTA_PROPIA = Pattern.compile("\\b(he|hemos)\\s+roto\\b|\\brot[oa]\\s+por\\s+mi\\b");
+    private static final Pattern ROTA_PANT = Pattern.compile("pantalla\\s+rota\\b|\\brot[oa]\\s+(la\\s+)?pantalla");
+    private static final Set<Tarea> UNA_VEZ = EnumSet.of(Tarea.BATERIA, Tarea.CHASIS, Tarea.PANTALLA, Tarea.GLASS, Tarea.MARCO);
+
+    /** Minúsculas, sin tildes y sin espacios a los lados (programa externo, _norm). */
+    public static String norm(String s) {
+        if (s == null) return "";
+        String x = Normalizer.normalize(s.strip().toLowerCase(Locale.ROOT), Normalizer.Form.NFD);
+        return x.replaceAll("\\p{M}", "");
+    }
+
+    /** La tarea real de un «otro», por su texto ya normalizado (programa externo, _categoria_otro). */
+    public static String categoriaOtro(String c) {
+        c = c.replace("maq.laser", "maq. laser").replace("maq laser", "maq. laser");
+        if (c.isEmpty()) return "sin comentario";
+        if (c.contains("abrir") && c.contains("cerrar")) return "abrir+cerrar";
+        if (c.contains("abrir")) return "abrir";
+        if (c.contains("cerrar")) return "cerrar";
+        if (c.contains("laser")) return "maq. laser";
+        if (c.contains("lav") || c.contains("limp")) return "lavado/limpieza";
+        String[][] reglas = {{"alt", "altavoz"}, {"boton", "botonera"}, {"puerto", "puerto de carga (otro)"},
+                {"carga", "puerto de carga (otro)"}, {"tapa", "tapa trasera"}, {"calib", "calibrar bateria"},
+                {"lente", "lente camara"}, {"flex", "flex"}, {"sensor", "sensor"}, {"prox", "sensor"},
+                {"mic", "microfono"}, {"pulir", "pulir"}};
+        for (String[] r : reglas) if (c.contains(r[0])) return r[1];
+        return "otro: " + c.substring(0, Math.min(20, c.length()));
+    }
+
+    /** ¿El texto dice que la PANTALLA se ha roto? (programa externo, anotacion_rotura). */
+    static boolean anotaPantallaRota(String textoNorm) {
+        if (!textoNorm.contains("pantalla") && !textoNorm.contains("lcd")) return false;
+        return ROTA_GLASS.matcher(textoNorm).find() || ROTA_PROPIA.matcher(textoNorm).find()
+                || ROTA_PANT.matcher(textoNorm).find();
+    }
+
+    /** Tarea y detalle de un «otro» de reparación, o null si solo anota una pantalla rota. */
+    private static Object[] deOtro(String texto) {
+        String cat = categoriaOtro(texto);
+        boolean sinTarea = cat.startsWith("otro: ") || cat.equals("sin comentario");
+        if (anotaPantallaRota(texto) && sinTarea) return null;
+        return switch (cat) {
+            case "sin comentario" -> new Object[]{Tarea.SIN_COMENTARIO, null};
+            case "abrir" -> new Object[]{Tarea.ABRIR, null};
+            case "cerrar" -> new Object[]{Tarea.CERRAR, null};
+            case "abrir+cerrar" -> new Object[]{Tarea.ABRIR_CERRAR, null};
+            case "maq. laser" -> new Object[]{Tarea.LASER, null};
+            case "pulir" -> new Object[]{Tarea.PULIR, null};
+            default -> new Object[]{Tarea.OTRO, cat};
+        };
+    }
+
+    /** Pieza con código (no «otro») → tarea y detalle (programa externo, _tarea_pieza). */
+    private static Object[] dePieza(String p) {
+        if (p.startsWith("bat")) return new Object[]{Tarea.BATERIA, null};
+        if (p.startsWith("cha")) return new Object[]{Tarea.CHASIS, null};
+        if (p.startsWith("lcd")) return new Object[]{Tarea.PANTALLA, null};
+        if (p.startsWith("cam") || p.startsWith("flexcam")) return new Object[]{Tarea.CAMARA, null};
+        if (p.startsWith("face")) return new Object[]{Tarea.FACE_ID, null};
+        if (p.startsWith("carg")) return new Object[]{Tarea.PUERTO_CARGA, null};
+        if (p.startsWith("dg")) return new Object[]{Tarea.DIGITALIZADOR, null};
+        if (p.startsWith("tapa")) return new Object[]{Tarea.TAPA, null};
+        // tarea escrita a mano en vez de un código: se lee como un comentario
+        if (p.contains(" ") || !CON_MODELO.matcher(p).find()) {
+            String cat = categoriaOtro(norm(p));
+            return new Object[]{Tarea.OTRO, cat.startsWith("otro: ") ? "pieza desconocida" : cat};
+        }
+        return new Object[]{Tarea.OTRO, "pieza desconocida"};
+    }
+
+    private static String modelo(String pieza) {
+        Matcher m = MODELO.matcher(pieza);
+        return m.find() ? m.group(1) : null;
+    }
+
+    public static Resultado eventos(List<FilaTrabajo> filas) {
+        List<Evento> crudos = new ArrayList<>();
+        List<FilaTrabajo> malos = new ArrayList<>();
+        List<FilaTrabajo> sinPiezas = new ArrayList<>();
+        Set<String> pulidosVistos = new HashSet<>();
+        for (FilaTrabajo f : filas) {
+            String imei = f.imei() == null ? "" : f.imei().strip();
+            char clase = f.clase();
+            if (clase == 'P') {
+                if (!pulidosVistos.add(f.idRep())) continue;        // un P con varias filas es un solo pulido
+                if (!IMEI.matcher(imei).matches()) { malos.add(f); continue; }
+                crudos.add(new Evento(f.idTec(), imei, f.cierre(), Tarea.PULIDO, null, "pulido", 'P', null, null, null, false, 0));
+                continue;
+            }
+            if (f.tipo() == null) { sinPiezas.add(f); continue; }
+            String p = f.tipo().strip().toLowerCase(Locale.ROOT);
+            if (p.length() <= 2) continue;
+            if (!IMEI.matcher(imei).matches()) { malos.add(f); continue; }
+            String texto = norm(f.observaciones());
+            Object[] td;
+            if (clase == 'G') {
+                if (p.startsWith("mc")) td = new Object[]{Tarea.MARCO, null};
+                else if (GLASS.matcher(p).find()) td = new Object[]{Tarea.GLASS, null};
+                else if (p.startsWith("otro")) {
+                    String cat = categoriaOtro(texto);
+                    td = switch (cat) {
+                        case "maq. laser" -> new Object[]{Tarea.LASER, null};
+                        case "abrir" -> new Object[]{Tarea.ABRIR, null};
+                        case "cerrar" -> new Object[]{Tarea.CERRAR, null};
+                        case "abrir+cerrar" -> new Object[]{Tarea.ABRIR_CERRAR, null};
+                        default -> new Object[]{Tarea.OTRO_REFURBISH, null};
+                    };
+                } else td = dePieza(p);
+            } else {
+                td = p.startsWith("otro") ? deOtro(texto) : dePieza(p);
+                if (td == null) continue;                       // solo anota una pantalla rota
+            }
+            crudos.add(new Evento(f.idTec(), imei, f.cierre(), (Tarea) td[0], (String) td[1], p, clase, modelo(p),
+                    null, null, false, 0));
+        }
+        return limpiar(crudos, malos, sinPiezas);
+    }
+
+    /** Duplicados y «pulir» (programa externo, limpiar_eventos). */
+    private static Resultado limpiar(List<Evento> crudos, List<FilaTrabajo> malos, List<FilaTrabajo> sinPiezas) {
+        List<Evento> out = new ArrayList<>();
+        Set<String> vistos = new HashSet<>();
+        int dup = 0;
+        for (Evento e : crudos) {
+            if (UNA_VEZ.contains(e.tarea())) {
+                String k = e.imei() + "|" + e.dia() + "|" + e.idTec() + "|" + e.tarea() + "|" + e.pieza();
+                if (!vistos.add(k)) { dup++; continue; }
+            }
+            out.add(e);
+        }
+        Set<String> pulidos = new HashSet<>();
+        for (Evento e : out) if (e.tarea() == Tarea.PULIDO) pulidos.add(e.imei() + "|" + e.dia());
+        List<Evento> fin = new ArrayList<>();
+        int pulirRep = 0;
+        for (Evento e : out) {
+            if (e.tarea() == Tarea.PULIR) {
+                if (pulidos.contains(e.imei() + "|" + e.dia())) { pulirRep++; continue; }
+                fin.add(e.conTarea(Tarea.PULIDO));
+            } else fin.add(e);
+        }
+        return new Resultado(List.copyOf(fin), List.copyOf(malos), dup, pulirRep, List.copyOf(sinPiezas));
+    }
+
+    /** Para pruebas y para el DAO: el día de un cierre. */
+    static LocalDate dia(FilaTrabajo f) { return f.cierre().toLocalDate(); }
+}
