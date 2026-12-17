@@ -46,7 +46,7 @@ public class UsuarioPrincipal implements UserDetails {
     public int      getVersionRoles() { return versionRoles; }
     /** Los roles que tiene marcados (lo que se guarda en Usuario_Rol). */
     public Set<Rol> getMarcados()     { return marcados; }
-    /** Los roles con los que se decide (marcados + LOGISTICA si es ADMIN). */
+    /** Los roles con los que se decide (marcados + LOGISTICA y RENDIMIENTO si es ADMIN). */
     public Set<Rol> getRoles()        { return efectivos; }
     public boolean  tiene(Rol rol)    { return efectivos.contains(rol); }
     /** Equivalente en el rol único de la 1.3.1: claim «rol» del token y respuesta del login, para poder volver atrás. */

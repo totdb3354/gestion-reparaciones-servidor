@@ -35,4 +35,14 @@ class RolRendimientoTest {
     @Test void elNombreSeLeeDeLaBase() {
         assertEquals(EnumSet.of(Rol.RENDIMIENTO), RolesEfectivos.desdeTextos(java.util.List.of("RENDIMIENTO")));
     }
+
+    @Test void unTokenDeAdminDevuelveSoloAdminComoMarcado() {
+        var claims = io.jsonwebtoken.Jwts.claims().add("roles", java.util.List.of("ADMIN", "LOGISTICA", "RENDIMIENTO")).build();
+        assertEquals(EnumSet.of(Rol.ADMIN), JwtAuthFilter.marcadosDelToken(claims));
+    }
+
+    @Test void unTokenDeRendimientoConservaRendimiento() {
+        var claims = io.jsonwebtoken.Jwts.claims().add("roles", java.util.List.of("LOGISTICA", "RENDIMIENTO")).build();
+        assertEquals(EnumSet.of(Rol.LOGISTICA, Rol.RENDIMIENTO), JwtAuthFilter.marcadosDelToken(claims));
+    }
 }

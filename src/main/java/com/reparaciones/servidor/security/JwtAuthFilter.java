@@ -122,8 +122,8 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     }
 
     /**
-     * Roles marcados del token. Uno de la 1.4.0 trae {@code roles} (los efectivos: si viene ADMIN, LOGISTICA va
-     * incluida y se quita para reconstruir los marcados); uno de la 1.3.1 solo trae {@code rol}, que se traduce
+     * Roles marcados del token. Uno de la 1.4.0 trae {@code roles} (los efectivos: si viene ADMIN, LOGISTICA y
+     * RENDIMIENTO van incluidas y se quitan para reconstruir los marcados); uno de la 1.3.1 solo trae {@code rol}, que se traduce
      * ({@link RolesEfectivos#desdeAntiguo}), así que nadie tiene que volver a entrar al desplegar. Sin ninguno de los
      * dos, null. Un nombre desconocido lanza, y el llamante responde 401.
      */
@@ -131,7 +131,10 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         Object roles = claims.get("roles");
         if (roles instanceof List<?> lista && !lista.isEmpty()) {
             Set<Rol> r = EnumSet.copyOf(RolesEfectivos.desdeTextos(lista.stream().map(String::valueOf).toList()));
-            if (r.contains(Rol.ADMIN)) r.remove(Rol.LOGISTICA);
+            if (r.contains(Rol.ADMIN)) {
+                r.remove(Rol.LOGISTICA);
+                r.remove(Rol.RENDIMIENTO);
+            }
             return r;
         }
         String rol = claims.get("rol", String.class);
