@@ -78,6 +78,7 @@ CREATE TABLE Tecnico (
     ACTIVO         BOOLEAN      NOT NULL DEFAULT TRUE,
     ES_ESTADISTICA BOOLEAN      NOT NULL DEFAULT TRUE,
     ES_GLASS       BOOLEAN      NOT NULL DEFAULT FALSE,
+    PAPEL_ESTADISTICA ENUM('REPARACION','CRISTAL','POSVENTA','APOYO','NO_CUENTA') NOT NULL DEFAULT 'REPARACION',
     PRIMARY KEY (ID_TEC)
 );
 
@@ -152,7 +153,7 @@ CREATE TABLE Usuario (
 -- Roles que se suman (1.4.0): los marcados de cada usuario. ADMIN incluye LOGISTICA en el servidor, no aquí.
 CREATE TABLE Usuario_Rol (
     ID_USU INT NOT NULL,
-    ROL    ENUM('TECNICO','LOGISTICA','ADMIN') NOT NULL,
+    ROL    ENUM('TECNICO','LOGISTICA','ADMIN','RENDIMIENTO') NOT NULL,
     PRIMARY KEY (ID_USU, ROL),
     CONSTRAINT fk_usuario_rol_usuario FOREIGN KEY (ID_USU) REFERENCES Usuario (ID_USU) ON DELETE CASCADE
 );
@@ -289,24 +290,39 @@ CREATE TABLE TipoCambio (
 );
 
 CREATE TABLE Dificultad_puntos (
-    CLAVE      VARCHAR(20)  NOT NULL,
-    PUNTOS     DECIMAL(4,2) NOT NULL,
-    UPDATED_AT TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CLAVE        VARCHAR(20)  NOT NULL,
+    PUNTOS       DECIMAL(5,3) NOT NULL,
+    PUNTOS_ERP   DECIMAL(5,3) NULL,
+    A_MANO       BOOLEAN      NOT NULL DEFAULT FALSE,
+    MINUTOS      DECIMAL(5,1) NULL,
+    CASOS        INT          NULL,
+    CALCULADO_AT DATETIME     NULL,
+    UPDATED_AT   TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (CLAVE)
 );
 
 INSERT INTO Dificultad_puntos (CLAVE, PUNTOS) VALUES
-    ('bateria',  1.00),
-    ('camara',   0.70),
-    ('chasis',   2.00),
-    ('marco',    0.50),
-    ('pantalla', 1.00),
-    ('tapa',     1.00),
-    ('glass',    0.50),
-    ('otro',     0.50),
-    ('pulido',   0.25),
-    ('abrir',    0.25),
-    ('cerrar',   0.17);
+    ('bateria', 1.000),
+    ('chasis', 3.000),
+    ('pantalla', 1.500),
+    ('glass', 0.625),
+    ('marco', 0.625),
+    ('puerto_carga', 1.500),
+    ('camara', 0.700),
+    ('face_id', 1.000),
+    ('digitalizador', 1.000),
+    ('tapa', 1.000),
+    ('otro', 0.750),
+    ('pulido', 0.750),
+    ('laser', 0.250),
+    ('abrir', 0.375),
+    ('cerrar', 0.375),
+    ('revision', 0.200),
+    ('comb_segunda', 0.500),
+    ('comb_bateria_chasis', 0.250),
+    ('comb_tope_otro', 1.500),
+    ('comb_tope_telefono', 4.000),
+    ('union_dias', 3.000);
 
 CREATE TABLE Parametro (
     CLAVE      VARCHAR(50) NOT NULL,
@@ -319,6 +335,12 @@ INSERT INTO Parametro (CLAVE, VALOR) VALUES
     ('PREVISION_PESO_1', 50),
     ('PREVISION_PESO_2', 30),
     ('PREVISION_PESO_3', 20);
+
+INSERT INTO Parametro (CLAVE, VALOR) VALUES
+    ('OBJ_PESO_MEDIA', 10),
+    ('OBJ_PESO_MEJOR', 20),
+    ('OBJ_MIN_MEJOR', 40),
+    ('OBJ_MIN_OBJETIVO', 20);
 
 CREATE TABLE Bloque_compra (
     ID_BLOQUE    INT          NOT NULL AUTO_INCREMENT,
@@ -686,6 +708,10 @@ CREATE TABLE Calendario_festivo (
     PRIMARY KEY (FECHA)
 );
 INSERT IGNORE INTO Calendario_festivo (FECHA, NOMBRE, AMBITO) VALUES
+ ('2026-08-15', 'Asuncion de la Virgen', 'COMUNIDAD'),
+ ('2026-10-12', 'Fiesta Nacional de Espana', 'COMUNIDAD'),
+ ('2026-11-02', 'Traslado de Todos los Santos', 'COMUNIDAD'),
+ ('2026-11-09', 'La Almudena', 'COMUNIDAD'),
  ('2026-12-07', 'Traslado del Dia de la Constitucion', 'COMUNIDAD'),
  ('2026-12-08', 'Inmaculada Concepcion', 'COMUNIDAD'),
  ('2026-12-25', 'Natividad del Senor', 'COMUNIDAD'),
@@ -821,4 +847,34 @@ CREATE TABLE Pedido_lectura (
     MENSAJE          VARCHAR(1000) NULL,
     PRIMARY KEY (ID_LECTURA),
     KEY idx_lectura_inicio (INICIO)
+);
+
+-- Carga por puntos: estimación por asignación (PUNTOS es el vigente; PUNTOS_ERP, el último cálculo de la noche).
+CREATE TABLE Carga_estimacion (
+    TIPO         ENUM('NORMAL','CHASIS','GLASS','PULIDO') NOT NULL,
+    PUNTOS       DECIMAL(5,3) NOT NULL,
+    PUNTOS_ERP   DECIMAL(5,3) NULL,
+    A_MANO       BOOLEAN      NOT NULL DEFAULT FALSE,
+    CASOS        INT          NULL,
+    CALCULADO_AT DATETIME     NULL,
+    PRIMARY KEY (TIPO)
+);
+INSERT INTO Carga_estimacion (TIPO, PUNTOS) VALUES ('NORMAL', 1.140), ('CHASIS', 3.380), ('GLASS', 1.430), ('PULIDO', 0.750);
+
+-- Nivel y objetivo de cada técnico, fijados el día 1 de cada mes. PUNTOS y JORNADAS son los de la ventana
+-- (en horario laboral): con ellos se rehace la vista previa de los objetivos sin volver a leer 6 meses.
+CREATE TABLE Objetivo_mes (
+    MES          CHAR(7)      NOT NULL,              -- '2026-12'
+    ID_TEC       INT          NOT NULL,
+    PAPEL        VARCHAR(12)  NOT NULL,
+    PUNTOS       DECIMAL(8,2) NOT NULL,
+    JORNADAS     DECIMAL(6,2) NOT NULL,
+    NIVEL        DECIMAL(5,2) NOT NULL,              -- el suyo o, si USA_MEDIANA, la mediana del taller
+    USA_MEDIANA  BOOLEAN      NOT NULL,
+    MEDIA_GRUPO  DECIMAL(5,2) NULL,
+    MEJOR_GRUPO  DECIMAL(5,2) NULL,
+    OBJETIVO     DECIMAL(5,2) NULL,
+    CALCULADO_AT DATETIME     NOT NULL,
+    PRIMARY KEY (MES, ID_TEC),
+    CONSTRAINT FK_OBJETIVO_MES_TEC FOREIGN KEY (ID_TEC) REFERENCES Tecnico (ID_TEC) ON DELETE CASCADE
 );
