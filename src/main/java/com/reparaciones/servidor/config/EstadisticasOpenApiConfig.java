@@ -34,18 +34,26 @@ public class EstadisticasOpenApiConfig {
         return openApi -> {
             if (openApi.getComponents() == null || openApi.getComponents().getSchemas() == null) return;
             Map<String, Schema> esquemas = openApi.getComponents().getSchemas();
+            for (String clave : Vistas.REFERENCIAS_NULABLES.keySet()) {
+                if (esquemas.get(clave) == null) {
+                    throw new IllegalStateException("REFERENCIAS_NULABLES: el esquema " + clave + " no existe");
+                }
+            }
             for (Map.Entry<String, Schema> e : esquemas.entrySet()) {
                 if (!esDeEstadisticas(e.getKey())) continue;
                 Schema<?> esquema = e.getValue();
                 esquema.setNullable(null);
                 List<String> nulables = Vistas.REFERENCIAS_NULABLES.getOrDefault(e.getKey(), List.of());
                 Map<String, Schema> propiedades = esquema.getProperties();
-                if (propiedades == null) continue;
+                if (propiedades == null) {
+                    if (nulables.isEmpty()) continue;
+                    throw new IllegalStateException("REFERENCIAS_NULABLES: " + e.getKey() + " no tiene propiedades");
+                }
                 for (String nombre : nulables) {
                     Schema<?> propiedad = propiedades.get(nombre);
                     if (propiedad == null || propiedad.get$ref() == null) {
                         throw new IllegalStateException("REFERENCIAS_NULABLES: " + e.getKey() + "." + nombre
-                                + " no es una referencia a otro esquema");
+                                + (propiedad == null ? " no existe" : " no es una referencia a otro esquema"));
                     }
                     ComposedSchema envuelta = new ComposedSchema();
                     envuelta.addAllOfItem(new Schema<>().$ref(propiedad.get$ref()));

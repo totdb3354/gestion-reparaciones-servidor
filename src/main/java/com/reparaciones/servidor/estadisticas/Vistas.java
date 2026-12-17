@@ -1,5 +1,6 @@
 package com.reparaciones.servidor.estadisticas;
 
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.time.LocalDate;
@@ -46,7 +47,7 @@ public final class Vistas {
     @Schema(name = "EstGrupo")
     public record GrupoVista(String id, String nombre, List<FilaTec> tecnicos, Kpi total, Kpi referencia, @Schema(nullable = true) List<Double> tendencia) {}
     @Schema(name = "EstSerie")
-    public record Serie(String nombre, List<Double> valores) {}
+    public record Serie(String nombre, @ArraySchema(schema = @Schema(nullable = true)) List<Double> valores) {}
     @Schema(name = "EstEvolucion")
     public record Evolucion(String agrupacion, List<String> etiquetas, List<Serie> series) {}
     @Schema(name = "EstPeriodos")
