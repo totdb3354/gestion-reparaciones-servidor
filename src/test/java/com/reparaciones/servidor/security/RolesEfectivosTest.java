@@ -8,6 +8,7 @@ import java.util.Set;
 
 import static com.reparaciones.servidor.security.Rol.ADMIN;
 import static com.reparaciones.servidor.security.Rol.LOGISTICA;
+import static com.reparaciones.servidor.security.Rol.RENDIMIENTO;
 import static com.reparaciones.servidor.security.Rol.TECNICO;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -17,8 +18,8 @@ class RolesEfectivosTest {
 
     @Test
     void adminIncluyeLogisticaPeroNoTecnico() {
-        assertEquals(EnumSet.of(ADMIN, LOGISTICA), RolesEfectivos.efectivos(Set.of(ADMIN)));
-        assertEquals(EnumSet.of(ADMIN, LOGISTICA, TECNICO), RolesEfectivos.efectivos(Set.of(ADMIN, TECNICO)));
+        assertEquals(EnumSet.of(ADMIN, LOGISTICA, RENDIMIENTO), RolesEfectivos.efectivos(Set.of(ADMIN)));
+        assertEquals(EnumSet.of(ADMIN, LOGISTICA, RENDIMIENTO, TECNICO), RolesEfectivos.efectivos(Set.of(ADMIN, TECNICO)));
     }
 
     @Test

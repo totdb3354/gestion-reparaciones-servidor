@@ -138,7 +138,7 @@ public class ReparacionController {
      * El día se resuelve en Europe/Madrid (nunca la zona del proceso): a medianoche en el
      * servidor puede seguir siendo el día anterior en UTC, y viceversa.
      */
-    @PreAuthorize("hasRole('LOGISTICA')")
+    @PreAuthorize("hasAnyRole('LOGISTICA','RENDIMIENTO')")
     @GetMapping("/carga-tecnicos")
     public CargaTecnicosRespuesta getCargaTecnicos() {
         CargaAsignacionesService.Estado estado = cargaAsignaciones.cargar();
