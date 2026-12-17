@@ -97,19 +97,21 @@ class RendimientoCambiosTest {
     }
 
     @Test void objetivosSeGuardanYSeValidan() {
-        s.cambiarObjetivos(new VistasRendimiento.Objetivos(15, 20, 40, 20), 7);
-        verify(dao).guardarParametros(new Niveles.Parametros(15, 20, 40, 20));
+        s.cambiarObjetivos(new VistasRendimiento.Objetivos(15, 20, 60, 20), 7);
+        verify(dao).guardarParametros(new Niveles.Parametros(15, 20, 60, 20));
         verify(logDao).insertar(7, "OBJETIVOS_RENDIMIENTO", "peso media: 10 -> 15");
-        assertThrows(ResponseStatusException.class, () -> s.cambiarObjetivos(new VistasRendimiento.Objetivos(150, 20, 40, 20), 7));
+        assertThrows(ResponseStatusException.class, () -> s.cambiarObjetivos(new VistasRendimiento.Objetivos(150, 20, 60, 20), 7));
         assertThrows(ResponseStatusException.class, () -> s.cambiarObjetivos(new VistasRendimiento.Objetivos(10, 20, 0, 20), 7));
+        s.cambiarObjetivos(new VistasRendimiento.Objetivos(10, 20, 90, 20), 7);
+        verify(logDao).insertar(7, "OBJETIVOS_RENDIMIENTO", "mínimo equipo: 60 -> 90");
     }
 
     @Test void laVistaPreviaUsaLosNivelesGuardados() {
         when(dao.niveles(DIC)).thenReturn(Map.of(
-                1, new RendimientoDAO.NivelGuardado(1, "REPARACION", 770, 50, 15.4, false, 17.6, 20.2, 16.58),
-                2, new RendimientoDAO.NivelGuardado(2, "REPARACION", 675, 45, 15.0, false, null, null, null),
-                3, new RendimientoDAO.NivelGuardado(3, "REPARACION", 1212, 60, 20.2, false, null, null, 20.2)));
-        var p = s.previaObjetivos(new VistasRendimiento.Objetivos(0, 50, 40, 20));
+                1, new RendimientoDAO.NivelGuardado(1, "REPARACION", 1078, 70, 15.4, false, 17.6, 20.2, 16.58),
+                2, new RendimientoDAO.NivelGuardado(2, "REPARACION", 975, 65, 15.0, false, null, null, null),
+                3, new RendimientoDAO.NivelGuardado(3, "REPARACION", 1616, 80, 20.2, false, null, null, 20.2)));
+        var p = s.previaObjetivos(new VistasRendimiento.Objetivos(0, 50, 60, 20));
         var t1 = p.stream().filter(x -> x.idTec() == 1).findFirst().orElseThrow();
         assertEquals("Técnico A", t1.nombre());
         assertEquals(16.58, t1.objetivoActual(), 1e-9);

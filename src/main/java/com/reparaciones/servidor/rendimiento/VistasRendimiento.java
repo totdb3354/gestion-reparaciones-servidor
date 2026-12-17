@@ -28,7 +28,7 @@ public final class VistasRendimiento {
     public record FilaEstimacionVista(String tipo, String nombre, double puntos, @Schema(nullable = true) Double puntosErp,
                                       boolean aMano, @Schema(nullable = true) Integer casos) {}
 
-    public record Objetivos(double pesoMedia, double pesoMejor, double minMejor, double minObjetivo) {}
+    public record Objetivos(double pesoMedia, double pesoMejor, double minEquipo, double minObjetivo) {}
 
     public record PreviaObjetivo(int idTec, String nombre, String papel, double nivel, boolean usaMediana,
                                  @Schema(nullable = true) Double objetivoActual, @Schema(nullable = true) Double objetivoNuevo) {}

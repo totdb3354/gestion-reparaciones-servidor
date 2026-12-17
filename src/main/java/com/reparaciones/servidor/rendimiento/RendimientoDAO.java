@@ -141,20 +141,20 @@ public class RendimientoDAO {
 
     // ── Parámetros de los objetivos ───────────────────────────────────────────
 
-    static final List<String> CLAVES_OBJ = List.of("OBJ_PESO_MEDIA", "OBJ_PESO_MEJOR", "OBJ_MIN_MEJOR", "OBJ_MIN_OBJETIVO");
+    static final List<String> CLAVES_OBJ = List.of("OBJ_PESO_MEDIA", "OBJ_PESO_MEJOR", "OBJ_MIN_EQUIPO", "OBJ_MIN_OBJETIVO");
 
     public Niveles.Parametros parametros() {
         Map<String, Integer> m = new HashMap<>();
-        jdbc.query("SELECT CLAVE, VALOR FROM Parametro WHERE CLAVE IN ('OBJ_PESO_MEDIA','OBJ_PESO_MEJOR','OBJ_MIN_MEJOR',"
+        jdbc.query("SELECT CLAVE, VALOR FROM Parametro WHERE CLAVE IN ('OBJ_PESO_MEDIA','OBJ_PESO_MEJOR','OBJ_MIN_EQUIPO',"
                 + "'OBJ_MIN_OBJETIVO')", (RowCallbackHandler) rs -> m.put(rs.getString("CLAVE"), rs.getInt("VALOR")));
         Niveles.Parametros d = Niveles.Parametros.porDefecto();
         return new Niveles.Parametros(m.getOrDefault("OBJ_PESO_MEDIA", (int) d.pesoMedia()),
-                m.getOrDefault("OBJ_PESO_MEJOR", (int) d.pesoMejor()), m.getOrDefault("OBJ_MIN_MEJOR", (int) d.minMejor()),
+                m.getOrDefault("OBJ_PESO_MEJOR", (int) d.pesoMejor()), m.getOrDefault("OBJ_MIN_EQUIPO", (int) d.minEquipo()),
                 m.getOrDefault("OBJ_MIN_OBJETIVO", (int) d.minObjetivo()));
     }
 
     public void guardarParametros(Niveles.Parametros p) {
-        double[] v = {p.pesoMedia(), p.pesoMejor(), p.minMejor(), p.minObjetivo()};
+        double[] v = {p.pesoMedia(), p.pesoMejor(), p.minEquipo(), p.minObjetivo()};
         for (int i = 0; i < CLAVES_OBJ.size(); i++)
             jdbc.update("INSERT INTO Parametro (CLAVE, VALOR) VALUES (?, ?) ON DUPLICATE KEY UPDATE VALOR = VALUES(VALOR)",
                     CLAVES_OBJ.get(i), (int) Math.round(v[i]));

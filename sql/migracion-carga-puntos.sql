@@ -78,7 +78,7 @@ CREATE TABLE Objetivo_mes (
 );
 
 INSERT IGNORE INTO Parametro (CLAVE, VALOR) VALUES
-    ('OBJ_PESO_MEDIA', 10), ('OBJ_PESO_MEJOR', 20), ('OBJ_MIN_MEJOR', 40), ('OBJ_MIN_OBJETIVO', 20);
+    ('OBJ_PESO_MEDIA', 10), ('OBJ_PESO_MEJOR', 20), ('OBJ_MIN_EQUIPO', 60), ('OBJ_MIN_OBJETIVO', 20);
 
 -- Festivos de Madrid de la ventana (desde el 06/07/2026) que faltan; los mismos que trae la 1.13.0.
 INSERT IGNORE INTO Calendario_festivo (FECHA, NOMBRE, AMBITO) VALUES

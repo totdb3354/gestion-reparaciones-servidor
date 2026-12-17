@@ -53,7 +53,7 @@ class NivelesTest {
 
     @Test void objetivoConLaMediaDelRestoYElMejor() {
         // el ejemplo del spec: media del resto 17,6 y mejor 20,2
-        Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.4, 50), 2, r(15.0, 45), 3, r(20.2, 60));
+        Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.4, 70), 2, r(15.0, 65), 3, r(20.2, 80));
         Map<Integer, Papel> pap = Map.of(1, Papel.REPARACION, 2, Papel.REPARACION, 3, Papel.REPARACION);
         var l = Niveles.calcular(rit, pap, P);
         var t1 = de(l, 1);
@@ -64,26 +64,43 @@ class NivelesTest {
         assertEquals(20.2, de(l, 3).objetivo(), 1e-9);                       // el mejor mantiene su nivel
     }
 
-    @Test void conMenosDeVeinteJornadasUsaLaMedianaYNoTieneObjetivo() {
-        Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.4, 50), 2, r(15.0, 45), 3, r(20.2, 60), 4, r(14.0, 12));
+    @Test void conCincoJornadasTieneSuNivelPropioYNoLaMediana() {
+        Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.4, 70), 2, r(15.0, 65), 3, r(20.2, 80), 4, r(14.0, 5));
+        Map<Integer, Papel> pap = Map.of(1, Papel.REPARACION, 2, Papel.REPARACION, 3, Papel.REPARACION, 4, Papel.REPARACION);
+        var t4 = de(Niveles.calcular(rit, pap, P), 4);
+        assertFalse(t4.usaMediana());
+        assertEquals(14.0, t4.nivel(), 1e-9);
+        assertNull(t4.objetivo());                      // menos de 20 jornadas: sin objetivo
+        assertEquals(5, t4.jornadas(), 1e-9);
+    }
+
+    @Test void sinNingunaJornadaUsaLaMediana() {
+        Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.4, 70), 2, r(15.0, 65), 3, r(20.2, 80));
         Map<Integer, Papel> pap = Map.of(1, Papel.REPARACION, 2, Papel.REPARACION, 3, Papel.REPARACION, 4, Papel.REPARACION);
         var t4 = de(Niveles.calcular(rit, pap, P), 4);
         assertTrue(t4.usaMediana());
         assertEquals(15.4, t4.nivel(), 1e-9);
         assertNull(t4.objetivo());
-        assertEquals(12, t4.jornadas(), 1e-9);
+        assertEquals(0, t4.jornadas(), 1e-9);
     }
 
-    @Test void conPocasJornadasNoPuedeSerElMejorPeroSiCuentaEnLaMedia() {
-        Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.0, 50), 2, r(25.0, 38));
-        Map<Integer, Papel> pap = Map.of(1, Papel.REPARACION, 2, Papel.REPARACION);
-        var t1 = de(Niveles.calcular(rit, pap, P), 1);
+    @Test void conTreintaJornadasNoCuentaParaElEquipoPeroTieneObjetivo() {
+        Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.0, 70), 2, r(10.0, 30), 6, r(40.0, 50));
+        Map<Integer, Papel> pap = Map.of(1, Papel.REPARACION, 2, Papel.REPARACION, 6, Papel.NO_CUENTA);
+        var l = Niveles.calcular(rit, pap, P);
+        var t1 = de(l, 1);
+        assertNull(t1.mediaGrupo());                    // el de 30 no entra en su media ni en su mejor
         assertNull(t1.mejorGrupo());
-        assertEquals(15.0 + 0.10 * 10.0, t1.objetivo(), 1e-9);
+        assertEquals(15.0, t1.objetivo(), 1e-9);
+        var t2 = de(l, 2);
+        assertEquals(15.0, t2.mediaGrupo(), 1e-9);
+        assertEquals(15.0, t2.mejorGrupo(), 1e-9);
+        assertEquals(10.0 + 0.10 * 5.0 + 0.20 * 5.0, t2.objetivo(), 1e-9);
+        assertEquals(15.0, de(l, 6).nivel(), 1e-9);     // la mediana tampoco lo cuenta: solo el de 70 jornadas
     }
 
     @Test void posventaTieneSuNivelPeroNiObjetivoNiEntraEnElGrupo() {
-        Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.0, 50), 2, r(17.0, 50), 5, r(30.0, 50));
+        Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.0, 70), 2, r(17.0, 70), 5, r(30.0, 70));
         Map<Integer, Papel> pap = Map.of(1, Papel.REPARACION, 2, Papel.REPARACION, 5, Papel.POSVENTA);
         var l = Niveles.calcular(rit, pap, P);
         assertEquals(30.0, de(l, 5).nivel(), 1e-9);
@@ -91,8 +108,26 @@ class NivelesTest {
         assertEquals(17.0, de(l, 1).mediaGrupo(), 1e-9);
     }
 
+    @Test void apoyoConCienJornadasNoEntraEnLaMediana() {
+        Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.0, 70), 2, r(17.0, 70), 7, r(40.0, 100), 8, r(0.0, 0));
+        Map<Integer, Papel> pap = Map.of(1, Papel.REPARACION, 2, Papel.REPARACION, 7, Papel.APOYO, 8, Papel.REPARACION);
+        var l = Niveles.calcular(rit, pap, P);
+        assertEquals(40.0, de(l, 7).nivel(), 1e-9);
+        assertFalse(de(l, 7).usaMediana());
+        assertEquals(16.0, de(l, 8).nivel(), 1e-9);     // mediana de 15 y 17, sin el 40 del apoyo
+    }
+
+    @Test void siNadieLlegaAlMinimoDelEquipoLaMedianaEsLaDeReparacionYCristalConNivelPropio() {
+        Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.0, 30), 2, r(17.0, 10), 3, r(12.0, 20), 7, r(40.0, 100));
+        Map<Integer, Papel> pap = Map.of(1, Papel.REPARACION, 2, Papel.REPARACION, 3, Papel.CRISTAL, 7, Papel.POSVENTA,
+                8, Papel.REPARACION);
+        var l = Niveles.calcular(rit, pap, P);          // el posventa (100) tiene 60 o más, pero no cuenta en la mediana
+        assertEquals(15.0, de(l, 8).nivel(), 1e-9);     // mediana de 15, 17 y 12
+        assertTrue(de(l, 8).usaMediana());
+    }
+
     @Test void noCuentaVaConLaMedianaYCristalEsOtroGrupo() {
-        Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.0, 50), 2, r(17.0, 50), 3, r(12.0, 50), 6, r(40.0, 50));
+        Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.0, 70), 2, r(17.0, 70), 3, r(12.0, 70), 6, r(40.0, 70));
         Map<Integer, Papel> pap = Map.of(1, Papel.REPARACION, 2, Papel.REPARACION, 3, Papel.CRISTAL, 6, Papel.NO_CUENTA);
         var l = Niveles.calcular(rit, pap, P);
         assertTrue(de(l, 6).usaMediana());
@@ -108,9 +143,9 @@ class NivelesTest {
     }
 
     @Test void losPesosSeCambian() {
-        Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.4, 50), 2, r(15.0, 45), 3, r(20.2, 60));
+        Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.4, 70), 2, r(15.0, 65), 3, r(20.2, 80));
         Map<Integer, Papel> pap = Map.of(1, Papel.REPARACION, 2, Papel.REPARACION, 3, Papel.REPARACION);
-        var t1 = de(Niveles.calcular(rit, pap, new Niveles.Parametros(0, 50, 40, 20)), 1);
+        var t1 = de(Niveles.calcular(rit, pap, new Niveles.Parametros(0, 50, 60, 20)), 1);
         assertEquals(15.4 + 0.5 * 4.8, t1.objetivo(), 1e-9);
     }
 }

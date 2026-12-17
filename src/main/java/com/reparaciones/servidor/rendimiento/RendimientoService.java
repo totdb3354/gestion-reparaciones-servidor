@@ -223,9 +223,9 @@ public class RendimientoService {
         Datos d = datos(hoy.minusDays(DIAS_CARGA), hoy, v, horarios(), calendario.festivos());
         Map<TipoAsignacion, Double> est = dao.estimacionVigente();
         Map<Integer, RendimientoDAO.NivelGuardado> niv = dao.niveles(YearMonth.from(hoy));
-        Double med = Niveles.mediana(niv.values().stream()
-                .filter(n -> !n.usaMediana() && Papel.valueOf(n.papel()).cuentaEnRitmo())
-                .map(RendimientoDAO.NivelGuardado::nivel).toList());
+        Double med = Niveles.medianaTaller(niv.values().stream().filter(n -> !n.usaMediana())
+                .map(n -> new Niveles.Propio(Papel.valueOf(n.papel()), n.nivel(), n.jornadas())).toList(),
+                dao.parametros().minEquipo());
         double mediana = med == null ? 0 : med;
         Map<Integer, Double> cien = new LinkedHashMap<>();
         Map<Integer, Double> objDia = new HashMap<>();
@@ -295,13 +295,11 @@ public class RendimientoService {
             filas.sort(Comparator.comparing(VistaTecnicos.FilaTecnico::nombre, java.text.Collator.getInstance(new Locale("es"))));
             Double media = null, mejor = null;
             if (g != Papel.POSVENTA) {
-                media = filas.stream().filter(f -> !f.usaMediana()).mapToDouble(VistaTecnicos.FilaTecnico::nivel)
-                        .boxed().collect(Collectors.averagingDouble(x -> x));
-                if (filas.stream().noneMatch(f -> !f.usaMediana())) media = null;
-                mejor = filas.stream().filter(f -> !f.usaMediana() && f.jornadas() >= p.minMejor())
-                        .map(VistaTecnicos.FilaTecnico::nivel).max(Double::compare).orElse(null);
+                List<VistaTecnicos.FilaTecnico> delEquipo = cuentanEnEquipo(filas, p.minEquipo());
+                media = media(delEquipo.stream().map(f -> (Double) f.nivel()).toList());
+                mejor = delEquipo.stream().map(VistaTecnicos.FilaTecnico::nivel).max(Double::compare).orElse(null);
             }
-            grupos.add(new VistaTecnicos.Grupo(g.name(), media, mejor, filas, equipo(filas)));
+            grupos.add(new VistaTecnicos.Grupo(g.name(), media, mejor, filas, equipo(filas, p.minEquipo())));
         }
         VistaTecnicos.Taller taller = new VistaTecnicos.Taller(
                 porDiaLaborable(ev, iniMes, ayer, fest), porDiaLaborable(ev, iniMesAnt, iniMes.minusDays(1), fest),
@@ -311,10 +309,16 @@ public class RendimientoService {
         return out;
     }
 
-    /** La fila «Media del grupo»: la media de cada columna entre quienes tienen valor (null si nadie). */
-    static VistaTecnicos.Equipo equipo(List<VistaTecnicos.FilaTecnico> filas) {
+    /** Quienes cuentan para el equipo (spec §8): nivel propio y minEquipo jornadas o más. */
+    static List<VistaTecnicos.FilaTecnico> cuentanEnEquipo(List<VistaTecnicos.FilaTecnico> filas, double minEquipo) {
+        return filas.stream().filter(f -> !f.usaMediana() && f.jornadas() >= minEquipo).toList();
+    }
+
+    /** La fila «Media del grupo»: la media de cada columna entre quienes cuentan para el equipo (null si nadie). */
+    static VistaTecnicos.Equipo equipo(List<VistaTecnicos.FilaTecnico> todas, double minEquipo) {
+        List<VistaTecnicos.FilaTecnico> filas = cuentanEnEquipo(todas, minEquipo);
         return new VistaTecnicos.Equipo(
-                media(filas.stream().filter(f -> !f.usaMediana()).map(f -> (Double) f.nivel()).toList()),
+                media(filas.stream().map(f -> (Double) f.nivel()).toList()),
                 media(filas.stream().map(VistaTecnicos.FilaTecnico::objetivo).toList()),
                 media(filas.stream().map(VistaTecnicos.FilaTecnico::esteMes).toList()),
                 media(filas.stream().map(VistaTecnicos.FilaTecnico::mesAnterior).toList()),
@@ -462,24 +466,24 @@ public class RendimientoService {
 
     public VistasRendimiento.Objetivos objetivos() {
         Niveles.Parametros p = dao.parametros();
-        return new VistasRendimiento.Objetivos(p.pesoMedia(), p.pesoMejor(), p.minMejor(), p.minObjetivo());
+        return new VistasRendimiento.Objetivos(p.pesoMedia(), p.pesoMejor(), p.minEquipo(), p.minObjetivo());
     }
 
     private static Niveles.Parametros validar(VistasRendimiento.Objetivos o) {
         if (o.pesoMedia() < 0 || o.pesoMedia() > 100 || o.pesoMejor() < 0 || o.pesoMejor() > 100)
             throw regla("Los pesos van de 0 a 100.");
-        if (o.minMejor() < 1 || o.minMejor() > 250 || o.minObjetivo() < 1 || o.minObjetivo() > 250)
+        if (o.minEquipo() < 1 || o.minEquipo() > 250 || o.minObjetivo() < 1 || o.minObjetivo() > 250)
             throw regla("Las jornadas mínimas van de 1 a 250.");
-        return new Niveles.Parametros(Math.round(o.pesoMedia()), Math.round(o.pesoMejor()), Math.round(o.minMejor()),
+        return new Niveles.Parametros(Math.round(o.pesoMedia()), Math.round(o.pesoMejor()), Math.round(o.minEquipo()),
                 Math.round(o.minObjetivo()));
     }
 
     public void cambiarObjetivos(VistasRendimiento.Objetivos o, int idUsu) {
         Niveles.Parametros nuevo = validar(o), antes = dao.parametros();
         StringBuilder det = new StringBuilder();
-        String[] nombres = {"peso media", "peso mejor", "jornadas para ser el mejor", "jornadas para tener objetivo"};
-        double[] a = {antes.pesoMedia(), antes.pesoMejor(), antes.minMejor(), antes.minObjetivo()};
-        double[] d = {nuevo.pesoMedia(), nuevo.pesoMejor(), nuevo.minMejor(), nuevo.minObjetivo()};
+        String[] nombres = {"peso media", "peso mejor", "mínimo equipo", "jornadas para tener objetivo"};
+        double[] a = {antes.pesoMedia(), antes.pesoMejor(), antes.minEquipo(), antes.minObjetivo()};
+        double[] d = {nuevo.pesoMedia(), nuevo.pesoMejor(), nuevo.minEquipo(), nuevo.minObjetivo()};
         for (int i = 0; i < 4; i++)
             if (a[i] != d[i]) anotar(det, nombres[i], String.valueOf((int) a[i]), String.valueOf((int) d[i]));
         if (det.length() == 0) return;

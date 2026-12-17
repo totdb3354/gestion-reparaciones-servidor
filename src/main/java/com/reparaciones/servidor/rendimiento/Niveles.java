@@ -20,8 +20,8 @@ public final class Niveles {
     public static final LocalDate SUELO = LocalDate.of(2026, 7, 6);
     public static final int MESES = 6;
 
-    public record Parametros(double pesoMedia, double pesoMejor, double minMejor, double minObjetivo) {
-        public static Parametros porDefecto() { return new Parametros(10, 20, 40, 20); }
+    public record Parametros(double pesoMedia, double pesoMejor, double minEquipo, double minObjetivo) {
+        public static Parametros porDefecto() { return new Parametros(10, 20, 60, 20); }
     }
 
     /** Lo de un técnico en un periodo: puntos y jornadas en horario laboral; puntos y horas fuera de él. */
@@ -60,15 +60,29 @@ public final class Niveles {
         return out;
     }
 
+    /** Un nivel con su papel y jornadas, para elegir la mediana del taller. */
+    public record Propio(Papel papel, double nivel, double jornadas) {}
+
+    /**
+     * Mediana del taller (spec §7): niveles de Reparación y Cristal con minEquipo jornadas o más; si nadie llega,
+     * los de Reparación y Cristal con nivel propio. Apoyo, posventa y «no cuenta» nunca entran. null si no hay ninguno.
+     */
+    public static Double medianaTaller(Collection<Propio> propios, double minEquipo) {
+        List<Propio> rc = propios.stream().filter(x -> x.papel().cuentaEnRitmo() && x.jornadas() > 0).toList();
+        List<Double> equipo = rc.stream().filter(x -> x.jornadas() >= minEquipo).map(Propio::nivel).toList();
+        return mediana(equipo.isEmpty() ? rc.stream().map(Propio::nivel).toList() : equipo);
+    }
+
     /** Un nivel por técnico de {@code papeles} (los activos), ordenados por id. */
     public static List<Nivel> calcular(Map<Integer, Ritmo> ritmos, Map<Integer, Papel> papeles, Parametros p) {
         Map<Integer, Double> propio = new HashMap<>();
         papeles.forEach((id, papel) -> {
             Ritmo r = ritmos.get(id);
-            if (r != null && r.jornadas() > 0 && r.jornadas() >= p.minObjetivo()) propio.put(id, r.puntos() / r.jornadas());
+            if (r != null && r.jornadas() > 0) propio.put(id, r.puntos() / r.jornadas());
         });
-        Double med = mediana(propio.entrySet().stream()
-                .filter(e -> papeles.get(e.getKey()).cuentaEnRitmo()).map(Map.Entry::getValue).toList());
+        List<Propio> propios = new ArrayList<>();
+        propio.forEach((id, n) -> propios.add(new Propio(papeles.get(id), n, ritmos.get(id).jornadas())));
+        Double med = medianaTaller(propios, p.minEquipo());
         double mediana = med == null ? 0 : med;
         List<Nivel> out = new ArrayList<>();
         for (var en : papeles.entrySet()) {
@@ -84,13 +98,18 @@ public final class Niveles {
                 out.add(new Nivel(id, papel, n, jornadas, false, null, null, null));
                 continue;
             }
-            List<Integer> resto = propio.keySet().stream().filter(o -> o != id && papeles.get(o) == papel).toList();
+            // Solo cuentan para el equipo quienes tienen minEquipo jornadas o más (spec §8)
+            List<Integer> resto = propio.keySet().stream()
+                    .filter(o -> o != id && papeles.get(o) == papel && ritmos.get(o).jornadas() >= p.minEquipo()).toList();
             Double media = resto.isEmpty() ? null : resto.stream().mapToDouble(propio::get).average().orElseThrow();
-            Double mejor = resto.stream().filter(o -> ritmos.get(o).jornadas() >= p.minMejor()).map(propio::get)
-                    .max(Double::compare).orElse(null);
-            double obj = n;
-            if (media != null && media > n) obj += p.pesoMedia() / 100 * (media - n);
-            if (mejor != null && mejor > n) obj += p.pesoMejor() / 100 * (mejor - n);
+            Double mejor = resto.stream().map(propio::get).max(Double::compare).orElse(null);
+            Double obj = null;
+            if (jornadas >= p.minObjetivo()) {
+                double o = n;
+                if (media != null && media > n) o += p.pesoMedia() / 100 * (media - n);
+                if (mejor != null && mejor > n) o += p.pesoMejor() / 100 * (mejor - n);
+                obj = o;
+            }
             out.add(new Nivel(id, papel, n, jornadas, false, media, mejor, obj));
         }
         out.sort(Comparator.comparingInt(Nivel::idTec));
