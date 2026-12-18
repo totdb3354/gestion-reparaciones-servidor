@@ -7,7 +7,7 @@ Tablas (generado con grep el 2026-09-14):
 - `Tecnico`
 - `Cliente`
 - `Telefono`
-- `Usuario` (1.4.0: `NOMBRE` —nombre visible—, `ACTIVO` —puede entrar— y `VERSION_ROLES` —sube con cada cambio de roles y cierra las sesiones con los de antes—; `ROL`, el rol único de antes, se mantiene al día solo para poder volver a la 1.3.1 y se quitará en una 1.3.x)
+- `Usuario` (1.4.0: `NOMBRE` —nombre visible—, `ACTIVO` —puede entrar— y `VERSION_ROLES` —sube con cada cambio de roles y cierra las sesiones con los de antes—; `ROL`, el rol único de antes, se mantiene al día solo para poder volver a la 1.3.1 y se quitará en una 1.3.x; `COLOR` VARCHAR(20) NULL —color de la cuenta, NULL = azul; spec 2026-12-18-color-cuenta, ver `sql/migracion-color-cuenta.sql`)
 - `Horario_Periodo` (1.11.0: periodos de horario de cada técnico —`ID_TEC`, `DESDE`, `TALLER`—, únicos por técnico y fecha; el «hasta» se deduce del siguiente; ver `sql/migracion-horario-tecnico.sql`)
 - `Horario_Dia` (1.11.0: días de un periodo propio, 1 = lunes … 7 = domingo, con `ENTRADA` y `SALIDA`; se borran con su periodo)
 - `Usuario_Rol` (1.4.0: los roles marcados de cada usuario —`TECNICO`, `LOGISTICA`, `ADMIN`—, que se suman; ADMIN incluye LOGISTICA en el servidor, no en la tabla; ver `sql/migracion-roles-acumulables.sql`)

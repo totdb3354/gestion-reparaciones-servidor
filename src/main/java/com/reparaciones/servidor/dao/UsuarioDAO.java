@@ -216,6 +216,17 @@ public class UsuarioDAO {
         return n.isEmpty() ? null : n.get(0);
     }
 
+    /** Color de la cuenta (Usuario.COLOR, spec 2026-12-18-color-cuenta); null si no ha elegido (azul) o no existe. */
+    public String getColor(int idUsu) {
+        List<String> c = jdbc.queryForList("SELECT COLOR FROM Usuario WHERE ID_USU = ?", String.class, idUsu);
+        return c.isEmpty() ? null : c.get(0);
+    }
+
+    /** Guarda el color de la cuenta; null = azul. Devuelve las filas tocadas. */
+    public int guardarColor(int idUsu, String color) {
+        return jdbc.update("UPDATE Usuario SET COLOR = ? WHERE ID_USU = ?", color, idUsu);
+    }
+
     public boolean tienePasswordTemporal(int idUsu) {
         Boolean b = jdbc.queryForObject(
                 "SELECT PASSWORD_TEMPORAL FROM Usuario WHERE ID_USU = ?", Boolean.class, idUsu);
