@@ -73,6 +73,16 @@ class RendimientoRitmoTest {
         verifyNoInteractions(dao);
     }
 
+    @Test void cuatrocientosDiasIncluidosLosDosExtremosSeAceptan() {
+        assertDoesNotThrow(() -> s.ritmo(LocalDate.of(2026, 1, 1), LocalDate.of(2027, 2, 4), true));
+    }
+
+    @Test void cuatrocientosUnDiasEs422SinTocarLaBase() {
+        var e = assertThrows(ResponseStatusException.class, () -> s.ritmo(LocalDate.of(2026, 1, 1), LocalDate.of(2027, 2, 5), true));
+        assertEquals(422, e.getStatusCode().value());
+        verifyNoInteractions(dao);
+    }
+
     @Test void unRangoAlReves422() {
         var e = assertThrows(ResponseStatusException.class, () -> s.ritmo(LocalDate.of(2026, 12, 2), LocalDate.of(2026, 12, 1), false));
         assertEquals(422, e.getStatusCode().value());
