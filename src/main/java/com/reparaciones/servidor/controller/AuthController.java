@@ -74,7 +74,8 @@ public class AuthController {
                     principal.getIdUsu(), principal.getUsername(), principal.getRolAntiguo(),
                     principal.getIdTec(), token, usuarioDao.tienePasswordTemporal(principal.getIdUsu()),
                     usuarioDao.getNombre(principal.getIdUsu()),
-                    principal.getRoles().stream().map(Enum::name).toList()));
+                    principal.getRoles().stream().map(Enum::name).toList(),
+                    usuarioDao.getColor(principal.getIdUsu())));
         } catch (BadCredentialsException e) {
             // Deja constancia del intento con el nombre tal cual se escribió, aunque no exista ese usuario
             // (spec sp7b §5.2).
