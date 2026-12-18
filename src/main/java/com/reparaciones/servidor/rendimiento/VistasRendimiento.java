@@ -36,4 +36,8 @@ public final class VistasRendimiento {
     public record LineaCalculo(String clave, String nombre, double base, double puntos) {}
 
     public record Calculo(List<LineaCalculo> lineas, double total) {}
+
+    /** Ritmo de un técnico en un rango; papel = su grupo actual (para medir la escala por grupo). */
+    public record RitmoTecnico(int idTec, String nombre, String papel, double puntos, double jornadas, double puntosExtra,
+                               double horasExtra) {}
 }

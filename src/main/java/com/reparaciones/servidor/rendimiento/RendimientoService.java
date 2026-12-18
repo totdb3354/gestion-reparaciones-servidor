@@ -355,6 +355,25 @@ public class RendimientoService {
                 .map(x -> new VistaTecnicos.PorCategoria(x.getKey(), Math.round(x.getValue() * 100) / 100.0)).toList();
     }
 
+    /** Ritmo de cada técnico activo en un rango (para comparar con el programa externo, spec §14.3). Con v7, los valores de la
+     *  migración y no la tabla vigente: el programa externo usa los v7. */
+    public List<VistasRendimiento.RitmoTecnico> ritmo(LocalDate desde, LocalDate hasta, boolean v7) {
+        if (hasta.isBefore(desde) || desde.plusDays(400).isBefore(hasta)) throw regla("Rango de 1 a 400 días.");
+        Valores v = v7 ? Valores.v7() : valores();
+        Jornadas.Horarios h = horarios();
+        Set<LocalDate> fest = calendario.festivos();
+        Map<Integer, Niveles.Ritmo> r = Niveles.ritmo(datos(desde.minusDays(v.unionDias()), hasta, v, h, fest).eventos(), h, fest, desde, hasta);
+        Map<Integer, Papel> pap = papeles();
+        List<VistasRendimiento.RitmoTecnico> out = new ArrayList<>();
+        for (Tecnico t : tecnicoDao.getAllActivos()) {
+            Niveles.Ritmo x = r.getOrDefault(t.getIdTec(), new Niveles.Ritmo(0, 0, 0, 0));
+            Papel p = pap.get(t.getIdTec());
+            out.add(new VistasRendimiento.RitmoTecnico(t.getIdTec(), t.getNombre(), p == null ? null : p.name(),
+                    x.puntos(), x.jornadas(), x.puntosExtra(), x.horasExtra()));
+        }
+        return out;
+    }
+
     private static Double porJornada(Map<Integer, Niveles.Ritmo> m, int id) {
         Niveles.Ritmo r = m.get(id);
         return r == null ? null : r.porJornada();

@@ -9,6 +9,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.LocalDate;
 import java.util.List;
 
 /** Estadísticas › Rendimiento (spec 2026-12-17-carga-por-puntos §11.4): solo RENDIMIENTO (el ADMIN lo tiene). */
@@ -21,6 +22,13 @@ public class RendimientoController {
 
     public RendimientoController(RendimientoService servicio) {
         this.servicio = servicio;
+    }
+
+    @GetMapping("/ritmo")
+    @ApiResponses({@ApiResponse(responseCode = "200"), @ApiResponse(responseCode = "422", content = @Content)})
+    public List<VistasRendimiento.RitmoTecnico> ritmo(@RequestParam LocalDate desde, @RequestParam LocalDate hasta,
+                                                      @RequestParam(defaultValue = "false") boolean v7) {
+        return servicio.ritmo(desde, hasta, v7);
     }
 
     @GetMapping("/tecnicos")
