@@ -366,7 +366,7 @@ de `model/` conservan su nombre.
 - Regenerar el snapshot: `mvn test -Dtest='OpenApiContractTest'` deja el contrato en
   `target/openapi.json`; la web lo copia a `api/openapi.json` y ejecuta `npm run api:types:offline`.
 
-## Estadísticas (1.12.0)
+## Estadísticas (1.14.0)
 
 Solo ADMIN (TECNICO y LOGISTICA reciben `403`). Los datos salen de una foto que se rehace cada 5 minutos y cuando cambia un
 valor de dificultad, un horario o un papel.
@@ -375,6 +375,6 @@ valor de dificultad, un horario o un papel.
 - `PUT /api/usuarios/{idUsu}/papel-estadistica` con `{ "papel": "REPARACION" }` (también `CRISTAL`, `POSVENTA`, `APOYO`,
   `NO_CUENTA`): `204`; `404` si la persona no existe; `422` si no tiene el rol Técnico o el papel no es válido. Queda en el
   registro de actividad como `PAPEL_ESTADISTICA`.
-- `GET /api/usuarios` trae `papelEstadistica` (nulo si no tiene ficha de técnico) en vez de `esEstadistica`.
+- `GET /api/usuarios` trae `papelEstadistica` (nulo si la persona no tiene el rol Técnico o no tiene ficha de técnico) en vez de `esEstadistica`.
 - Retirados: `GET /api/reparaciones/estadisticas/puntos` y `PATCH /api/usuarios/tecnicos/{idTec}/excluir-estadisticas` e
   `incluir-estadisticas`.
