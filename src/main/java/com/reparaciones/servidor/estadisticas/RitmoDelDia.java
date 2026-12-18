@@ -51,13 +51,13 @@ public final class RitmoDelDia {
     }
 
     private static Resultado calcularSinMemo(Foto f) {
-        LocalDate hoy = f.hoy(), desde8 = hoy.minusDays(7L * SEMANAS - 1);
+        LocalDate hoy = f.hoy(), ayer = hoy.minusDays(1), desde8 = ayer.minusDays(7L * SEMANAS - 1);   // el día sin acabar no entra (corte = último día completo, como el programa externo)
         Set<Integer> tecs = f.tecnicos().values().stream()
                 .filter(t -> t.papel() == Papel.REPARACION || t.papel() == Papel.CRISTAL || t.papel() == Papel.POSVENTA)
                 .map(TecnicoEst::idTec).collect(Collectors.toSet());
         // primer cierre y puntos de cada teléfono, por técnico y día
         Map<Clave, Map<String, double[]>> tel = new HashMap<>();
-        for (var dia : f.porDia().headMap(hoy, true).entrySet()) {
+        for (var dia : f.porDia().headMap(hoy, false).entrySet()) {
             if (dia.getKey().getDayOfWeek().getValue() > 4) continue;    // de lunes a jueves
             for (Evento e : dia.getValue()) {
                 if (e.extra() || !tecs.contains(e.idTec())) continue;
@@ -131,6 +131,8 @@ public final class RitmoDelDia {
             if (m == null || t == null) continue;
             meses.add(new Mes(en.getKey().toString(), m, t, (t / m - 1) * 100, en.getValue().size()));
         }
+        // Deliberado: la última hora del taller suma también a los no fiables (anotan por tandas), como el programa externo
+        // (indicadores.py, ritmo_del_dia: «el taller: todos los técnicos con jornada completa, aunque anoten por tandas»).
         List<Clave> ulT = ultima.keySet().stream().filter(k -> !k.dia().isBefore(desde8)).toList();
         return new Resultado(curva, taller, filas, meses, ultimaHora(null, "Todo el taller", ultima, ulT), ultimas);
     }

@@ -41,7 +41,7 @@ public final class Calibracion {
     }
 
     private static List<Fila> calcularSinMemo(Foto f) {
-        LocalDate hoy = f.hoy(), desde = hoy.minusDays(7L * SEMANAS - 1);
+        LocalDate hoy = f.hoy(), ayer = hoy.minusDays(1), desde = ayer.minusDays(7L * SEMANAS - 1);   // hasta el último día completo, como el programa externo
         Valores v = f.valores();
         Set<Integer> tecs = f.tecnicos().values().stream().filter(t -> t.papel() != Papel.APOYO && t.papel() != Papel.NO_CUENTA)
                 .map(TecnicoEst::idTec).collect(Collectors.toSet());
@@ -49,7 +49,7 @@ public final class Calibracion {
         record Tel(int tec, LocalDate dia, int t, Set<Tarea> tareas) {}
         record Clave(int tec, LocalDate dia, String imei) {}
         Map<Clave, Tel> tels = new LinkedHashMap<>();
-        for (List<Evento> l : f.porDia().subMap(desde, false, hoy, true).values())
+        for (List<Evento> l : f.porDia().subMap(desde, false, ayer, true).values())
             for (Evento e : l) {
                 if (e.extra() || e.clase() != 'R' || !tecs.contains(e.idTec())) continue;
                 int m = e.cierre().getHour() * 60 + e.cierre().getMinute();
@@ -106,15 +106,15 @@ public final class Calibracion {
                 out.add(new Fila(c, pts, estandar, m, (m / estandar - 1) * 100, meds.size() + " técnicos", false));
             } else out.add(new Fila(c, pts, estandar, null, null, "sin datos suficientes", false));
         });
-        out.add(cristal(f, desde, hoy));
+        out.add(cristal(f, desde, ayer));
         return out;
     }
 
-    private static Fila cristal(Foto f, LocalDate desde, LocalDate hoy) {
+    private static Fila cristal(Foto f, LocalDate desde, LocalDate ayer) {
         double pts = f.valores().de("glass") + f.valores().de("marco");
         Map<String, Set<String>> porDia = new HashMap<>();
         Map<String, double[]> horas = new HashMap<>();
-        for (List<Evento> l : f.porDia().subMap(desde, false, hoy, true).values())
+        for (List<Evento> l : f.porDia().subMap(desde, false, ayer, true).values())
             for (Evento e : l) {
                 if (e.extra() || f.papel(e.idTec()) != Papel.CRISTAL || (e.tarea() != Tarea.GLASS && e.tarea() != Tarea.MARCO)) continue;
                 String k = e.idTec() + "|" + e.dia();

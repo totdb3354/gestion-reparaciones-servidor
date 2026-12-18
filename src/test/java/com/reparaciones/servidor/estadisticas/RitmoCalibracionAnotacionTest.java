@@ -111,4 +111,18 @@ class RitmoCalibracionAnotacionTest {
         assertEquals(0.0, a.pctOtroSinComentario(), 1e-9);
         assertTrue(filas.stream().anyMatch(Anotacion.Fila::media));
     }
+
+    /** Como el programa externo (corte = último día completo): el día de hoy, sin acabar, no entra en el ritmo ni en la calibración. */
+    @Test void hoyNoEntraEnElRitmoNiEnLaCalibracion() {
+        List<FilaTrabajo> base = new ArrayList<>(dias(1, LocalTime.of(8, 45), LocalTime.of(17, 45), 20, false));
+        List<FilaTrabajo> conHoy = new ArrayList<>(base);
+        LocalDate hoy = AHORA.toLocalDate();                                    // martes
+        for (LocalTime t = LocalTime.of(8, 45); !t.isAfter(LocalTime.of(17, 45)); t = t.plusMinutes(5))
+            conHoy.add(r(1, imeiNuevo(), hoy.atTime(t), "bati13"));
+        Foto sin = foto(AHORA, List.of(A), base), con = foto(AHORA, List.of(A), conHoy);
+        assertEquals(RitmoDelDia.calcular(sin).taller().dias(), RitmoDelDia.calcular(con).taller().dias());
+        var s = Calibracion.calcular(sin).stream().filter(x -> x.tarea().equals("Batería")).findFirst().orElseThrow();
+        var c = Calibracion.calcular(con).stream().filter(x -> x.tarea().equals("Batería")).findFirst().orElseThrow();
+        assertEquals(s.medidoMin(), c.medidoMin());
+    }
 }
