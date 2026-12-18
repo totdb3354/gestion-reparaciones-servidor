@@ -214,7 +214,7 @@ public final class Vistas {
                 Kpi k = Indicadores.kpi(f, Indicadores.tecnico(f, t.idTec()), s);
                 if (k.telefonosTotal() == 0 && k.puntos() == 0) {
                     boolean trabaja = f.horarios().de(t.idTec(), fecha).franjaDe(fecha.getDayOfWeek()) != null;
-                    if (trabaja && !f.festivos().containsKey(fecha)) sinTrabajo.add(t.nombre());
+                    if (trabaja && t.activo() && !f.festivos().containsKey(fecha)) sinTrabajo.add(t.nombre());
                     continue;
                 }
                 filas.add(fila(f, t, k, Indicadores.kpi(f, Indicadores.tecnico(f, t.idTec()), sRef), Calendario.Tipo.DIA, false));
@@ -314,8 +314,11 @@ public final class Vistas {
         empezarPiezas(f);
         List<FilaObjetivo> obj = new ArrayList<>();
         for (String g : Indicadores.ORDEN_GRUPOS)
-            for (TecnicoEst t : deGrupo(f, g))
-                obj.add(new FilaObjetivo(t.idTec(), t.nombre(), g, t.papel().name(), ov(Referencias.objetivo(f, t.idTec()))));
+            for (TecnicoEst t : deGrupo(f, g)) {
+                Optional<Referencias.Objetivo> o = Referencias.objetivo(f, t.idTec());
+                if (!t.activo() && o.isEmpty()) continue;       // quien se fue sin datos suficientes no es una fila de «sin datos»
+                obj.add(new FilaObjetivo(t.idTec(), t.nombre(), g, t.papel().name(), ov(o)));
+            }
         String ultimo = f.porDia().isEmpty() ? null : f.porDia().lastEntry().getValue().stream()
                 .map(Evento::cierre).max(Comparator.naturalOrder()).map(DMYHM::format).orElse(null);
         List<FestivoVista> prox = f.festivos().keySet().stream().filter(d -> d.isAfter(f.hoy())).sorted().limit(14)

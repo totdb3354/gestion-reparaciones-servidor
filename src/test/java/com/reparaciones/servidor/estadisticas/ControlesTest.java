@@ -62,4 +62,12 @@ class ControlesTest {
         assertEquals("REVISAR", de(c, "Piezas sin IMEI válido").estado());     // 1 de 21 baterías: 4,8 %, pasa del 2 %
         assertEquals("1", de(c, "Trabajos cerrados sin piezas").valor());
     }
+
+    @Test void unTecnicoInactivoNoDisparaMuchosMenosDias() {
+        var b = new TecnicoEst(2, "Técnico B", Papel.REPARACION, false);        // se fue la semana pasada
+        List<FilaTrabajo> f = new ArrayList<>(baterias(1, LocalDate.of(2026, 10, 12), LocalDate.of(2026, 12, 15), 5));
+        f.addAll(baterias(2, LocalDate.of(2026, 10, 12), LocalDate.of(2026, 12, 7), 5));
+        var x = de(Controles.calcular(foto(AHORA, List.of(A, b), f)), "Técnicos con muchos menos días");
+        assertEquals("OK", x.estado());
+    }
 }

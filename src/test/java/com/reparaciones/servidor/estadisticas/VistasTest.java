@@ -75,4 +75,29 @@ class VistasTest {
         assertEquals(4, m.objetivos().size());                 // A, B, P (sin objetivo) y C; el apoyo no
         assertEquals(LocalDate.of(2026, 6, 11), m.datosDesde());
     }
+
+    /** Quien se fue (Tecnico.ACTIVO = 0): su trabajo pasado cuenta, pero nadie espera que trabaje. */
+    @Test void tecnicoInactivoNoSeEsperaPeroSuHistorialCuenta() {
+        var X = new TecnicoEst(6, "Técnico X", Papel.REPARACION, false);     // se fue: sin trabajo ni hoy ni en 2 semanas
+        var Z = new TecnicoEst(7, "Técnico Z", Papel.REPARACION, false);     // se fue, sin ningún dato
+        List<FilaTrabajo> f = new ArrayList<>();
+        f.addAll(baterias(1, LocalDate.of(2026, 6, 22), LocalDate.of(2026, 12, 15), 9));
+        f.addAll(baterias(6, LocalDate.of(2026, 6, 22), LocalDate.of(2026, 11, 20), 6));
+        Foto con = Fabrica.foto(AHORA, List.of(A, X, Z), f);
+        var d = Vistas.dia(con, LocalDate.of(2026, 12, 15)).orElseThrow();
+        assertFalse(d.sinTrabajo().contains("Técnico X"), d.sinTrabajo().toString());
+        assertFalse(d.sinTrabajo().contains("Técnico Z"));
+        // su historial sigue en el taller y en su fila de un periodo en el que sí trabajó
+        Foto sin = Fabrica.foto(AHORA, List.of(A), f.stream().filter(x -> x.idTec() != 6).toList());
+        var p = "semana:2026-11-09";
+        assertTrue(Vistas.equipo(con, p, "semana").orElseThrow().taller().telefonosTotal()
+                > Vistas.equipo(sin, p, "semana").orElseThrow().taller().telefonosTotal());
+        var rep = Vistas.equipo(con, p, "semana").orElseThrow().grupos().stream()
+                .filter(g -> g.id().equals("grupo:reparacion")).findFirst().orElseThrow();
+        assertTrue(rep.tecnicos().stream().anyMatch(t -> t.idTec() == 6));
+        // Método › Objetivos: sin datos y fuera, no sale; con datos, sí
+        var ids = Vistas.metodo(con).objetivos().stream().map(Vistas.FilaObjetivo::idTec).toList();
+        assertFalse(ids.contains(7), ids.toString());
+        assertTrue(ids.contains(6));
+    }
 }

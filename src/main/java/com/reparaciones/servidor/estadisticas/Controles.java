@@ -59,6 +59,7 @@ public final class Controles {
         int habituales = 0;
         for (TecnicoEst t : f.tecnicos().values().stream().sorted(Comparator.comparing(TecnicoEst::nombre)).toList()) {
             if (t.papel() == Papel.APOYO || t.papel() == Papel.NO_CUENTA) continue;
+            if (!t.activo()) continue;      // quien se fue (o perdió el rol) no se espera: no es un aviso de datos
             // días con trabajo de cada semana hacia atrás (en el índice por técnico solo hay días con algún evento)
             Map<Long, Integer> porSemana = new HashMap<>();
             for (LocalDate d : f.deTecnico(t.idTec()).subMap(hoy.minusDays(62), true, hoy.minusDays(7), true).keySet())

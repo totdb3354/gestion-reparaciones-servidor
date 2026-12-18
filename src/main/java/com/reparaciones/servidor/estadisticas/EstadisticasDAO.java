@@ -36,8 +36,8 @@ public class EstadisticasDAO {
     }
 
     public List<TecnicoEst> tecnicos() {
-        return jdbc.query("SELECT ID_TEC, NOMBRE, PAPEL_ESTADISTICA FROM Tecnico ORDER BY NOMBRE",
-                (rs, i) -> new TecnicoEst(rs.getInt("ID_TEC"), rs.getString("NOMBRE"), Papel.valueOf(rs.getString("PAPEL_ESTADISTICA"))));
+        return jdbc.query("SELECT ID_TEC, NOMBRE, PAPEL_ESTADISTICA, ACTIVO FROM Tecnico ORDER BY NOMBRE",
+                (rs, i) -> new TecnicoEst(rs.getInt("ID_TEC"), rs.getString("NOMBRE"), Papel.valueOf(rs.getString("PAPEL_ESTADISTICA")), rs.getBoolean("ACTIVO")));
     }
 
     public Map<LocalDate, String> festivos() {
