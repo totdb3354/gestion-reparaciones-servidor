@@ -355,21 +355,27 @@ public class RendimientoService {
                 .map(x -> new VistaTecnicos.PorCategoria(x.getKey(), Math.round(x.getValue() * 100) / 100.0)).toList();
     }
 
-    /** Ritmo de cada técnico activo en un rango (para comparar con el programa externo, spec §14.3). Con v7, los valores de la
-     *  migración y no la tabla vigente: el programa externo usa los v7. */
+    /** Ritmo de cada técnico en un rango (para comparar con el programa externo, spec §14.3): los activos y quien tenga trabajo
+     *  en el periodo aunque ya no esté (spec §7: lo que hicieron sigue contando). Con v7, los valores de la migración y no la
+     *  tabla vigente: el programa externo usa los v7. De 1 a 400 días, los dos extremos incluidos. */
     public List<VistasRendimiento.RitmoTecnico> ritmo(LocalDate desde, LocalDate hasta, boolean v7) {
-        if (hasta.isBefore(desde) || desde.plusDays(400).isBefore(hasta)) throw regla("Rango de 1 a 400 días.");
+        if (hasta.isBefore(desde) || desde.plusDays(399).isBefore(hasta)) throw regla("Rango de 1 a 400 días.");
         Valores v = v7 ? Valores.v7() : valores();
         Jornadas.Horarios h = horarios();
         Set<LocalDate> fest = calendario.festivos();
         Map<Integer, Niveles.Ritmo> r = Niveles.ritmo(datos(desde.minusDays(v.unionDias()), hasta, v, h, fest).eventos(), h, fest, desde, hasta);
-        Map<Integer, Papel> pap = papeles();
+        Map<Integer, String> papeles = dao.papeles();
+        Map<Integer, String> nombres = new LinkedHashMap<>();
+        Set<Integer> activos = new HashSet<>();
+        for (Tecnico t : tecnicoDao.getAllActivos()) { nombres.put(t.getIdTec(), t.getNombre()); activos.add(t.getIdTec()); }
+        for (Tecnico t : tecnicoDao.getAll()) nombres.putIfAbsent(t.getIdTec(), t.getNombre());
         List<VistasRendimiento.RitmoTecnico> out = new ArrayList<>();
-        for (Tecnico t : tecnicoDao.getAllActivos()) {
-            Niveles.Ritmo x = r.getOrDefault(t.getIdTec(), new Niveles.Ritmo(0, 0, 0, 0));
-            Papel p = pap.get(t.getIdTec());
-            out.add(new VistasRendimiento.RitmoTecnico(t.getIdTec(), t.getNombre(), p == null ? null : p.name(),
-                    x.puntos(), x.jornadas(), x.puntosExtra(), x.horasExtra()));
+        Set<Integer> ids = new TreeSet<>(activos);
+        ids.addAll(r.keySet());
+        for (int id : ids) {
+            Niveles.Ritmo x = r.getOrDefault(id, new Niveles.Ritmo(0, 0, 0, 0));
+            out.add(new VistasRendimiento.RitmoTecnico(id, nombres.getOrDefault(id, "Técnico " + id),
+                    papeles.getOrDefault(id, Papel.REPARACION.name()), x.puntos(), x.jornadas(), x.puntosExtra(), x.horasExtra()));
         }
         return out;
     }

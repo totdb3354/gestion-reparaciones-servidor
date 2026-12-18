@@ -64,4 +64,20 @@ class RendimientoControllerTest {
                 .andExpect(status().isNoContent());
         verify(rendimiento).cambiarPuntos(List.of(new VistasRendimiento.CambioValor("otro", null)), 9);
     }
+
+    @Test void ritmoSoloParaRendimientoYElMensajeDel422() throws Exception {
+        var desde = java.time.LocalDate.of(2026, 11, 1);
+        var hasta = java.time.LocalDate.of(2026, 11, 30);
+        when(rendimiento.ritmo(desde, hasta, true)).thenReturn(List.of(
+                new VistasRendimiento.RitmoTecnico(1, "Técnico A", "CRISTAL", 16.0, 1.0, 0, 0)));
+        mvc.perform(get("/api/rendimiento/ritmo?desde=2026-11-01&hasta=2026-11-30&v7=true").header("Authorization", tecnico()))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/rendimiento/ritmo?desde=2026-11-01&hasta=2026-11-30&v7=true").header("Authorization", rendimiento()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].papel").value("CRISTAL")).andExpect(jsonPath("$[0].puntos").value(16.0));
+        when(rendimiento.ritmo(hasta, desde, false)).thenThrow(new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY, "Rango de 1 a 400 días."));
+        var res = mvc.perform(get("/api/rendimiento/ritmo?desde=2026-11-30&hasta=2026-11-01").header("Authorization", admin()))
+                .andExpect(status().isUnprocessableEntity()).andReturn().getResponse();
+        org.junit.jupiter.api.Assertions.assertEquals("Rango de 1 a 400 días.", res.getErrorMessage());
+    }
 }

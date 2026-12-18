@@ -76,5 +76,20 @@ class RendimientoRitmoTest {
     @Test void unRangoAlReves422() {
         var e = assertThrows(ResponseStatusException.class, () -> s.ritmo(LocalDate.of(2026, 12, 2), LocalDate.of(2026, 12, 1), false));
         assertEquals(422, e.getStatusCode().value());
+        verifyNoInteractions(dao);
+    }
+
+    @Test void quienYaNoEstaPeroTrabajoEnElRangoSigueContando() {
+        var baja = new Tecnico(3, "Técnico C", false, true, true);
+        when(tecnicoDao.getAll()).thenReturn(List.of(new Tecnico(1, "Técnico A", true, true, false), baja));
+        when(dao.papeles()).thenReturn(Map.of(1, "REPARACION", 2, "CRISTAL", 3, "CRISTAL"));
+        when(dao.filas(LocalDate.of(2026, 11, 27), LocalDate.of(2026, 11, 30))).thenReturn(List.of(new RendimientoDAO.Fila(
+                new FilaTrabajo("R1", 3, "350000000000001", LocalDateTime.of(2026, 11, 30, 10, 0), "bati13", null), false)));
+        var r = s.ritmo(LocalDate.of(2026, 11, 30), LocalDate.of(2026, 11, 30), true);
+        var c = r.stream().filter(x -> x.idTec() == 3).findFirst().orElseThrow();
+        assertEquals("Técnico C", c.nombre());
+        assertEquals("CRISTAL", c.papel());
+        assertEquals(1.0, c.puntos(), 1e-9);
+        assertEquals(3, r.size());    // A y B (activos, a cero) y C (de baja, con trabajo)
     }
 }

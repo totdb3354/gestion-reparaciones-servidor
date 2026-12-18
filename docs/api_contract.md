@@ -372,7 +372,7 @@ de `model/` conservan su nombre.
 - `/api/rendimiento/**` (solo RENDIMIENTO): `GET /tecnicos`, `GET` y `PUT /puntos-fila`, `GET` y `PUT /estimacion`,
   `GET` y `PUT /objetivos`, `POST /objetivos/previa` y `POST /calculadora`.
 - `GET /api/rendimiento/ritmo?desde=AAAA-MM-DD&hasta=AAAA-MM-DD&v7=true|false` (solo RENDIMIENTO): puntos y jornadas de cada técnico
-  activo (`idTec`, `nombre`, `papel`, `puntos`, `jornadas`, `puntosExtra`, `horasExtra`) en un rango de hasta 400 días (si no, `422`).
+  activo y de quien tenga trabajo en el rango aunque ya no esté (`idTec`, `nombre`, `papel`, `puntos`, `jornadas`, `puntosExtra`, `horasExtra`) en un rango de hasta 400 días con los dos extremos incluidos (si no, `422`).
   Con `v7=true`, los valores de la migración y no la tabla vigente: sirve para comparar con el programa externo.
 - `PUT /api/usuarios/{idUsu}/papel-estadistica` (solo ADMIN), cuerpo `{ "papel": "POSVENTA" }`: `204`, `404` o `422` (sin rol
   Técnico o grupo no válido). Queda en el registro como `PAPEL_ESTADISTICA` y rehace los niveles del mes en curso.
