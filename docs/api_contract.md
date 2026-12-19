@@ -366,7 +366,7 @@ de `model/` conservan su nombre.
 - Regenerar el snapshot: `mvn test -Dtest='OpenApiContractTest'` deja el contrato en
   `target/openapi.json`; la web lo copia a `api/openapi.json` y ejecuta `npm run api:types:offline`.
 
-## Estadísticas (1.14.0)
+## Estadísticas (1.15.0)
 
 Solo ADMIN (TECNICO y LOGISTICA reciben `403`). Los datos salen de una foto que se rehace cada 5 minutos y cuando cambia un
 valor de dificultad, un horario o un papel.

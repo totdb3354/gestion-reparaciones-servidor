@@ -1,5 +1,5 @@
 -- ══════════════════════════════════════════════════════════════════════════════
--- migracion-estadisticas-base.sql — 1.14.0, Estadísticas subproyecto 1
+-- migracion-estadisticas-base.sql — 1.15.0, Estadísticas subproyecto 1
 -- (spec 2026-12-15-estadisticas-base-design §7). Aditiva salvo los valores de puntos: la vista previa los saca antes,
 -- para poder volver atrás. Se puede relanzar: los valores v7 y el papel inicial solo se ponen si la columna
 -- PAPEL_ESTADISTICA aún no existe (la marca de «ya migrada»), así que una segunda pasada no pisa lo que el admin haya

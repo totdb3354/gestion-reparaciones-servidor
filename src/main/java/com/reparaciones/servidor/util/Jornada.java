@@ -9,7 +9,7 @@ import java.util.Map;
 
 /**
  * Constantes del horario del taller y conversión de la hora de la BD (UTC) a Madrid. Ya no decide nada de
- * Estadísticas: eso lo hace {@link Horario} con el horario de cada técnico (1.10.0 y 1.14.0). Solo importan entrada y
+ * Estadísticas: eso lo hace {@link Horario} con el horario de cada técnico (1.10.0 y 1.15.0). Solo importan entrada y
  * salida: la media hora de comida de L–J no tiene hora fija y no se descuenta.
  */
 public final class Jornada {

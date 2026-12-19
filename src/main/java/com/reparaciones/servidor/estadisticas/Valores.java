@@ -25,7 +25,7 @@ public record Valores(Map<String, Double> mapa) {
         return (int) Math.round(de("union_dias"));
     }
 
-    /** Los valores de la migración de la 1.14.0. Para las pruebas. */
+    /** Los valores de la migración de la 1.15.0. Para las pruebas. */
     public static Valores v7() {
         return new Valores(Map.ofEntries(
                 Map.entry("bateria", 1.0), Map.entry("chasis", 3.0), Map.entry("pantalla", 1.5), Map.entry("glass", 0.625),

@@ -788,7 +788,7 @@ class OpenApiContractTest {
         assertNoNullable(esquemas, "CargaTecnicosRespuestaFilaCarga", "horasHoy", "horarioPropio");
     }
 
-    /** 1.14.0: Estadísticas, subproyecto 1. */
+    /** 1.15.0: Estadísticas, subproyecto 1. */
     @Test void elContratoPublicaLasEstadisticas() throws Exception {
         String token = jwtUtil.generateToken(new UsuarioPrincipal(1, "admin", "", "ADMIN", null));
         var res = mvc.perform(get("/v3/api-docs").header("Authorization", "Bearer " + token)).andReturn().getResponse();
