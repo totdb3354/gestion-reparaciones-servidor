@@ -12,7 +12,7 @@ public record UsuarioVista(int idUsu, String nombre, String nombreUsuario, List<
                            @Schema(nullable = true) Integer idTec,
                            @Schema(nullable = true) Boolean esGlass,
                            @Schema(nullable = true) Boolean esEstadistica,
-                           @Schema(nullable = true, allowableValues = {"REPARACION", "CRISTAL", "POSVENTA", "APOYO", "NO_CUENTA"})
+                           @Schema(nullable = true, allowableValues = {"TALLER", "APOYO"})
                            String papelEstadistica,
                            @Schema(nullable = true) java.time.LocalDate horarioDesde,
                            @Schema(nullable = true) List<DiaHorario> horarioDias) {

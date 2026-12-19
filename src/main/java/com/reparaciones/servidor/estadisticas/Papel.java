@@ -1,18 +1,10 @@
 package com.reparaciones.servidor.estadisticas;
 
-/** Papel en estadísticas de cada técnico (Tecnico.PAPEL_ESTADISTICA; spec D4). */
+/** Grupo del técnico en estadísticas (Tecnico.PAPEL_ESTADISTICA; spec §9.3, decisión de Imad del 18/12): todos en un solo
+ *  equipo (Taller) y el apoyo aparte, como las horas extra. */
 public enum Papel {
-    REPARACION, CRISTAL, POSVENTA, APOYO, NO_CUENTA;
+    TALLER, APOYO;
 
-    /** Tiene objetivo y color de ritmo y entra en las medias de ritmo de su grupo. */
-    public boolean cuentaEnRitmo() { return this == REPARACION || this == CRISTAL; }
-
-    /** Grupo de comparación: «cristal», «reparacion» (también la posventa) o null (apoyo, no cuenta). */
-    public String grupo() {
-        return switch (this) {
-            case CRISTAL -> "cristal";
-            case REPARACION, POSVENTA -> "reparacion";
-            default -> null;
-        };
-    }
+    /** Entra en el rendimiento del equipo: nivel propio, media, mejor, mediana, objetivo y colores. */
+    public boolean cuentaEnEquipo() { return this == TALLER; }
 }

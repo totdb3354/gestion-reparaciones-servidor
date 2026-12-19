@@ -273,7 +273,7 @@ class CargaTecnicosControllerTest {
     private void mockearPuntos() {
         var fila1 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(1, 9.0, 3.0, 18.0, 50.0, 16.6667);
         var fila2 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(2, 0, 0, 16.0, 0, 0);
-        var nivel1 = new com.reparaciones.servidor.rendimiento.RendimientoDAO.NivelGuardado(1, "REPARACION", 800, 50, 16.0,
+        var nivel1 = new com.reparaciones.servidor.rendimiento.RendimientoDAO.NivelGuardado(1, "TALLER", 800, 50, 16.0,
                 false, null, null, 17.0);
         when(rendimiento.cargaDeHoy(any(), any(), any())).thenReturn(new com.reparaciones.servidor.rendimiento.RendimientoService.CargaHoy(
                 java.util.Map.of(1, fila1, 2, fila2), java.util.Map.of(1, fila1, 2, fila2),

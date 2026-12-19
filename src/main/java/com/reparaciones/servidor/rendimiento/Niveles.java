@@ -29,7 +29,7 @@ public final class Niveles {
         public Double porJornada() { return jornadas > 0 ? puntos / jornadas : null; }
     }
 
-    /** nivel = el suyo, o la mediana del taller si usaMediana. Media, mejor y objetivo solo en Reparación y Cristal. */
+    /** nivel = el suyo, o la mediana del taller si usaMediana. Media, mejor y objetivo solo en el equipo (Taller). */
     public record Nivel(int idTec, Papel papel, double nivel, double jornadas, boolean usaMediana,
                         Double mediaGrupo, Double mejorGrupo, Double objetivo) {}
 
@@ -64,11 +64,11 @@ public final class Niveles {
     public record Propio(Papel papel, double nivel, double jornadas) {}
 
     /**
-     * Mediana del taller (spec §7): niveles de Reparación y Cristal con minEquipo jornadas o más; si nadie llega,
-     * los de Reparación y Cristal con nivel propio. Apoyo, posventa y «no cuenta» nunca entran. null si no hay ninguno.
+     * Mediana del taller (spec §7): niveles del equipo (Taller) con minEquipo jornadas o más; si nadie llega, los del equipo
+     * con nivel propio. El apoyo nunca entra. null si no hay ninguno.
      */
     public static Double medianaTaller(Collection<Propio> propios, double minEquipo) {
-        List<Propio> rc = propios.stream().filter(x -> x.papel().cuentaEnRitmo() && x.jornadas() > 0 && x.nivel() > 0).toList();
+        List<Propio> rc = propios.stream().filter(x -> x.papel().cuentaEnEquipo() && x.jornadas() > 0 && x.nivel() > 0).toList();
         List<Double> equipo = rc.stream().filter(x -> x.jornadas() >= minEquipo).map(Propio::nivel).toList();
         return mediana(equipo.isEmpty() ? rc.stream().map(Propio::nivel).toList() : equipo);
     }
@@ -90,17 +90,13 @@ public final class Niveles {
             Papel papel = en.getValue();
             double jornadas = ritmos.containsKey(id) ? ritmos.get(id).jornadas() : 0;
             Double n = propio.get(id);
-            if (n == null || papel == Papel.NO_CUENTA) {
+            if (n == null || !papel.cuentaEnEquipo()) {
                 out.add(new Nivel(id, papel, mediana, jornadas, true, null, null, null));
-                continue;
-            }
-            if (!papel.cuentaEnRitmo()) {
-                out.add(new Nivel(id, papel, n, jornadas, false, null, null, null));
                 continue;
             }
             // Solo cuentan para el equipo quienes tienen minEquipo jornadas o más (spec §8)
             List<Integer> resto = propio.keySet().stream()
-                    .filter(o -> o != id && papeles.get(o) == papel && ritmos.get(o).jornadas() >= p.minEquipo()).toList();
+                    .filter(o -> o != id && papeles.get(o) == Papel.TALLER && ritmos.get(o).jornadas() >= p.minEquipo()).toList();
             Double media = resto.isEmpty() ? null : resto.stream().mapToDouble(propio::get).average().orElseThrow();
             Double mejor = resto.stream().map(propio::get).max(Double::compare).orElse(null);
             Double obj = null;

@@ -13,7 +13,6 @@ SELECT COLUMN_TYPE FROM information_schema.COLUMNS
  WHERE TABLE_SCHEMA = 'gestion_reparaciones' AND TABLE_NAME = 'Usuario_Rol' AND COLUMN_NAME = 'ROL';        -- enum('TECNICO','LOGISTICA','ADMIN')
 SELECT COUNT(*) AS YA_HAY_PAPEL FROM information_schema.COLUMNS
  WHERE TABLE_SCHEMA = 'gestion_reparaciones' AND TABLE_NAME = 'Tecnico' AND COLUMN_NAME = 'PAPEL_ESTADISTICA';  -- 0
-SELECT ES_ESTADISTICA, ES_GLASS, COUNT(*) AS N FROM Tecnico GROUP BY ES_ESTADISTICA, ES_GLASS;
 SELECT FECHA, NOMBRE FROM Calendario_festivo WHERE FECHA BETWEEN '2026-07-06' AND '2026-12-31' ORDER BY FECHA;
 
 -- 2) Migración ────────────────────────────────────────────────────────────────
@@ -41,11 +40,8 @@ ON DUPLICATE KEY UPDATE PUNTOS = VALUES(PUNTOS);
 INSERT IGNORE INTO Dificultad_puntos (CLAVE, PUNTOS) VALUES ('tapa', 1.000);
 
 ALTER TABLE Tecnico ADD COLUMN PAPEL_ESTADISTICA
-    ENUM('REPARACION','CRISTAL','POSVENTA','APOYO','NO_CUENTA') NOT NULL DEFAULT 'REPARACION' AFTER ES_GLASS;
-UPDATE Tecnico SET PAPEL_ESTADISTICA = CASE
-    WHEN ES_ESTADISTICA = 0 THEN 'NO_CUENTA'
-    WHEN ES_GLASS = 1       THEN 'CRISTAL'
-    ELSE 'REPARACION' END;
+    ENUM('TALLER','APOYO') NOT NULL DEFAULT 'TALLER' AFTER ES_GLASS;
+-- Todos empiezan en Taller; el apoyo se marca a mano en Gestión › Usuarios (spec §9.3, Imad 18/12).
 
 -- Estimación por asignación (spec §6 y §10.2): PUNTOS es el vigente; PUNTOS_ERP, el último cálculo de la noche.
 CREATE TABLE Carga_estimacion (
@@ -89,7 +85,7 @@ INSERT IGNORE INTO Calendario_festivo (FECHA, NOMBRE, AMBITO) VALUES
 
 -- 3) Comprobación ─────────────────────────────────────────────────────────────
 SELECT CLAVE, PUNTOS, PUNTOS_ERP, A_MANO FROM Dificultad_puntos ORDER BY CLAVE;   -- 21 filas, valores v7, A_MANO 0
-SELECT PAPEL_ESTADISTICA, COUNT(*) AS N FROM Tecnico GROUP BY PAPEL_ESTADISTICA;
+SELECT PAPEL_ESTADISTICA, COUNT(*) AS N FROM Tecnico GROUP BY PAPEL_ESTADISTICA;  -- todos TALLER
 SELECT * FROM Carga_estimacion;                                                   -- 4 filas
 SELECT CLAVE, VALOR FROM Parametro WHERE CLAVE LIKE 'OBJ_%';                      -- 4 filas
 SELECT FECHA, NOMBRE FROM Calendario_festivo WHERE FECHA BETWEEN '2026-07-06' AND '2026-12-31' ORDER BY FECHA;

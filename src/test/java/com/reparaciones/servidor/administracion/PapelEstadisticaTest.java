@@ -36,12 +36,12 @@ class PapelEstadisticaTest {
 
     @Test void cambiaElPapelLoApuntaYRehaceElMes() {
         when(dao.estado(11)).thenReturn(Optional.of(new UsuariosDAO.Estado(11, "Persona A", Set.of(Rol.TECNICO), true, 21)));
-        when(dao.papel(21)).thenReturn("REPARACION");
+        when(dao.papel(21)).thenReturn("TALLER");
         when(rendimiento.hoy()).thenReturn(LocalDate.of(2026, 12, 16));
-        ctl.cambiarPapel(11, new UsuariosController.PapelRequest("POSVENTA"), admin);
-        verify(dao).cambiarPapel(21, Papel.POSVENTA);
+        ctl.cambiarPapel(11, new UsuariosController.PapelRequest("APOYO"), admin);
+        verify(dao).cambiarPapel(21, Papel.APOYO);
         verify(rendimiento).rehacerMes(YearMonth.of(2026, 12));
-        verify(logDao).insertar(1, "PAPEL_ESTADISTICA", "ID_USU: 11, NOMBRE: Persona A, ANTES: REPARACION, DESPUES: POSVENTA");
+        verify(logDao).insertar(1, "PAPEL_ESTADISTICA", "ID_USU: 11, NOMBRE: Persona A, ANTES: TALLER, DESPUES: APOYO");
     }
 
     @Test void sinRolTecnicoOPapelRaroEs422() {
@@ -54,17 +54,26 @@ class PapelEstadisticaTest {
         verify(dao, never()).cambiarPapel(anyInt(), any());
     }
 
+    @Test void posventaYaNoEsUnGrupo() {
+        when(dao.estado(11)).thenReturn(Optional.of(new UsuariosDAO.Estado(11, "Persona A", Set.of(Rol.TECNICO), true, 21)));
+        var e = assertThrows(ResponseStatusException.class,
+                () -> ctl.cambiarPapel(11, new UsuariosController.PapelRequest("POSVENTA"), admin));
+        assertEquals(422, e.getStatusCode().value());
+        assertEquals("Grupo no válido.", e.getReason());
+        verify(dao, never()).cambiarPapel(anyInt(), any());
+    }
+
     @Test void elMismoPapelNoEscribeNada() {
         when(dao.estado(11)).thenReturn(Optional.of(new UsuariosDAO.Estado(11, "Persona A", Set.of(Rol.TECNICO), true, 21)));
-        when(dao.papel(21)).thenReturn("CRISTAL");
-        ctl.cambiarPapel(11, new UsuariosController.PapelRequest("CRISTAL"), admin);
+        when(dao.papel(21)).thenReturn("APOYO");
+        ctl.cambiarPapel(11, new UsuariosController.PapelRequest("APOYO"), admin);
         verify(dao, never()).cambiarPapel(anyInt(), any());
         verifyNoInteractions(logDao, rendimiento);
     }
 
     @Test void siRehacerFallaElPapelQuedaGuardado() {
         when(dao.estado(11)).thenReturn(Optional.of(new UsuariosDAO.Estado(11, "Persona A", Set.of(Rol.TECNICO), true, 21)));
-        when(dao.papel(21)).thenReturn("REPARACION");
+        when(dao.papel(21)).thenReturn("TALLER");
         when(rendimiento.hoy()).thenReturn(LocalDate.of(2026, 12, 16));
         when(rendimiento.rehacerMes(any())).thenThrow(new RuntimeException("sin base"));
         assertDoesNotThrow(() -> ctl.cambiarPapel(11, new UsuariosController.PapelRequest("APOYO"), admin));

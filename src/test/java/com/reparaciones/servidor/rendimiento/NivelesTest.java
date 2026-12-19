@@ -54,7 +54,7 @@ class NivelesTest {
     @Test void objetivoConLaMediaDelRestoYElMejor() {
         // el ejemplo del spec: media del resto 17,6 y mejor 20,2
         Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.4, 70), 2, r(15.0, 65), 3, r(20.2, 80));
-        Map<Integer, Papel> pap = Map.of(1, Papel.REPARACION, 2, Papel.REPARACION, 3, Papel.REPARACION);
+        Map<Integer, Papel> pap = Map.of(1, Papel.TALLER, 2, Papel.TALLER, 3, Papel.TALLER);
         var l = Niveles.calcular(rit, pap, P);
         var t1 = de(l, 1);
         assertEquals(15.4, t1.nivel(), 1e-9);
@@ -66,7 +66,7 @@ class NivelesTest {
 
     @Test void conCincoJornadasTieneSuNivelPropioYNoLaMediana() {
         Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.4, 70), 2, r(15.0, 65), 3, r(20.2, 80), 4, r(14.0, 5));
-        Map<Integer, Papel> pap = Map.of(1, Papel.REPARACION, 2, Papel.REPARACION, 3, Papel.REPARACION, 4, Papel.REPARACION);
+        Map<Integer, Papel> pap = Map.of(1, Papel.TALLER, 2, Papel.TALLER, 3, Papel.TALLER, 4, Papel.TALLER);
         var t4 = de(Niveles.calcular(rit, pap, P), 4);
         assertFalse(t4.usaMediana());
         assertEquals(14.0, t4.nivel(), 1e-9);
@@ -76,7 +76,7 @@ class NivelesTest {
 
     @Test void sinNingunaJornadaUsaLaMediana() {
         Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.4, 70), 2, r(15.0, 65), 3, r(20.2, 80));
-        Map<Integer, Papel> pap = Map.of(1, Papel.REPARACION, 2, Papel.REPARACION, 3, Papel.REPARACION, 4, Papel.REPARACION);
+        Map<Integer, Papel> pap = Map.of(1, Papel.TALLER, 2, Papel.TALLER, 3, Papel.TALLER, 4, Papel.TALLER);
         var t4 = de(Niveles.calcular(rit, pap, P), 4);
         assertTrue(t4.usaMediana());
         assertEquals(15.4, t4.nivel(), 1e-9);
@@ -86,7 +86,7 @@ class NivelesTest {
 
     @Test void conTreintaJornadasNoCuentaParaElEquipoPeroTieneObjetivo() {
         Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.0, 70), 2, r(10.0, 30), 6, r(40.0, 50));
-        Map<Integer, Papel> pap = Map.of(1, Papel.REPARACION, 2, Papel.REPARACION, 6, Papel.NO_CUENTA);
+        Map<Integer, Papel> pap = Map.of(1, Papel.TALLER, 2, Papel.TALLER, 6, Papel.APOYO);
         var l = Niveles.calcular(rit, pap, P);
         var t1 = de(l, 1);
         assertNull(t1.mediaGrupo());                    // el de 30 no entra en su media ni en su mejor
@@ -99,60 +99,70 @@ class NivelesTest {
         assertEquals(15.0, de(l, 6).nivel(), 1e-9);     // la mediana tampoco lo cuenta: solo el de 70 jornadas
     }
 
-    @Test void posventaTieneSuNivelPeroNiObjetivoNiEntraEnElGrupo() {
-        Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.0, 70), 2, r(17.0, 70), 5, r(30.0, 70));
-        Map<Integer, Papel> pap = Map.of(1, Papel.REPARACION, 2, Papel.REPARACION, 5, Papel.POSVENTA);
-        var l = Niveles.calcular(rit, pap, P);
-        assertEquals(30.0, de(l, 5).nivel(), 1e-9);
-        assertNull(de(l, 5).objetivo());
-        assertEquals(17.0, de(l, 1).mediaGrupo(), 1e-9);
-    }
-
     @Test void apoyoConCienJornadasNoEntraEnLaMediana() {
         Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.0, 70), 2, r(17.0, 70), 7, r(40.0, 100), 8, r(0.0, 0));
-        Map<Integer, Papel> pap = Map.of(1, Papel.REPARACION, 2, Papel.REPARACION, 7, Papel.APOYO, 8, Papel.REPARACION);
+        Map<Integer, Papel> pap = Map.of(1, Papel.TALLER, 2, Papel.TALLER, 7, Papel.APOYO, 8, Papel.TALLER);
         var l = Niveles.calcular(rit, pap, P);
-        assertEquals(40.0, de(l, 7).nivel(), 1e-9);
-        assertFalse(de(l, 7).usaMediana());
+        assertTrue(de(l, 7).usaMediana());              // el apoyo no tiene nivel propio
+        assertEquals(16.0, de(l, 7).nivel(), 1e-9);
         assertEquals(16.0, de(l, 8).nivel(), 1e-9);     // mediana de 15 y 17, sin el 40 del apoyo
     }
 
-    @Test void siNadieLlegaAlMinimoDelEquipoLaMedianaEsLaDeReparacionYCristalConNivelPropio() {
+    @Test void siNadieLlegaAlMinimoDelEquipoLaMedianaEsLaDelTallerConNivelPropio() {
         Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.0, 30), 2, r(17.0, 10), 3, r(12.0, 20), 7, r(40.0, 100));
-        Map<Integer, Papel> pap = Map.of(1, Papel.REPARACION, 2, Papel.REPARACION, 3, Papel.CRISTAL, 7, Papel.POSVENTA,
-                8, Papel.REPARACION);
-        var l = Niveles.calcular(rit, pap, P);          // el posventa (100) tiene 60 o más, pero no cuenta en la mediana
+        Map<Integer, Papel> pap = Map.of(1, Papel.TALLER, 2, Papel.TALLER, 3, Papel.TALLER, 7, Papel.APOYO,
+                8, Papel.TALLER);
+        var l = Niveles.calcular(rit, pap, P);          // el apoyo (100) tiene 60 o más, pero no cuenta en la mediana
         assertEquals(15.0, de(l, 8).nivel(), 1e-9);     // mediana de 15, 17 y 12
         assertTrue(de(l, 8).usaMediana());
     }
 
-    @Test void noCuentaVaConLaMedianaYCristalEsOtroGrupo() {
-        Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.0, 70), 2, r(17.0, 70), 3, r(12.0, 70), 6, r(40.0, 70));
-        Map<Integer, Papel> pap = Map.of(1, Papel.REPARACION, 2, Papel.REPARACION, 3, Papel.CRISTAL, 6, Papel.NO_CUENTA);
+    @Test void todoElEquipoSeComparaJunto() {
+        Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.4, 70), 2, r(15.0, 65), 3, r(20.2, 80));
+        Map<Integer, Papel> pap = Map.of(1, Papel.TALLER, 2, Papel.TALLER, 3, Papel.TALLER);
+        var t1 = de(Niveles.calcular(rit, pap, P), 1);
+        assertEquals(17.6, t1.mediaGrupo(), 1e-9);
+        assertEquals(15.4 + 0.10 * 2.2 + 0.20 * 4.8, t1.objetivo(), 1e-9);   // 16,58
+    }
+
+    @Test void elApoyoNoTieneNivelNiObjetivoYUsaLaMediana() {
+        Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.0, 70), 2, r(17.0, 70), 3, r(30.0, 70));
+        Map<Integer, Papel> pap = Map.of(1, Papel.TALLER, 2, Papel.TALLER, 3, Papel.APOYO);
         var l = Niveles.calcular(rit, pap, P);
-        assertTrue(de(l, 6).usaMediana());
-        assertEquals(15.0, de(l, 6).nivel(), 1e-9);     // mediana de 15, 17 y 12
-        assertNull(de(l, 3).mediaGrupo());              // solo en su grupo
-        assertEquals(12.0, de(l, 3).objetivo(), 1e-9);
+        var apoyo = de(l, 3);
+        assertTrue(apoyo.usaMediana());
+        assertEquals(16.0, apoyo.nivel(), 1e-9);              // mediana de 15 y 17: el apoyo no entra
+        assertNull(apoyo.objetivo());
+        assertNull(apoyo.mediaGrupo());
+        assertNull(apoyo.mejorGrupo());
+        assertEquals(70, apoyo.jornadas(), 1e-9);
+        assertEquals(17.0, de(l, 1).mejorGrupo(), 1e-9);     // el apoyo (30) no es el mejor
+        assertEquals(17.0, de(l, 1).mediaGrupo(), 1e-9);     // ni entra en la media del resto
+    }
+
+    @Test void laMedianaDelTallerNoCuentaElApoyo() {
+        var propios = List.of(new Niveles.Propio(Papel.TALLER, 15, 70), new Niveles.Propio(Papel.TALLER, 17, 70),
+                new Niveles.Propio(Papel.APOYO, 30, 70));
+        assertEquals(16.0, Niveles.medianaTaller(propios, 60), 1e-9);
     }
 
     @Test void conJornadasPeroSinPuntosUsaLaMedianaYNoUnNivelCero() {
         Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.0, 70), 2, r(0.0, 25));
-        Map<Integer, Papel> pap = Map.of(1, Papel.REPARACION, 2, Papel.REPARACION);
+        Map<Integer, Papel> pap = Map.of(1, Papel.TALLER, 2, Papel.TALLER);
         var t2 = de(Niveles.calcular(rit, pap, P), 2);
         assertTrue(t2.usaMediana());
         assertEquals(15.0, t2.nivel(), 1e-9);
     }
 
     @Test void sinNadieConNivelLaMedianaEsCero() {
-        var t = de(Niveles.calcular(Map.of(), Map.of(1, Papel.REPARACION), P), 1);
+        var t = de(Niveles.calcular(Map.of(), Map.of(1, Papel.TALLER), P), 1);
         assertTrue(t.usaMediana());
         assertEquals(0, t.nivel(), 1e-9);
     }
 
     @Test void losPesosSeCambian() {
         Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.4, 70), 2, r(15.0, 65), 3, r(20.2, 80));
-        Map<Integer, Papel> pap = Map.of(1, Papel.REPARACION, 2, Papel.REPARACION, 3, Papel.REPARACION);
+        Map<Integer, Papel> pap = Map.of(1, Papel.TALLER, 2, Papel.TALLER, 3, Papel.TALLER);
         var t1 = de(Niveles.calcular(rit, pap, new Niveles.Parametros(0, 50, 60, 20)), 1);
         assertEquals(15.4 + 0.5 * 4.8, t1.objetivo(), 1e-9);
     }

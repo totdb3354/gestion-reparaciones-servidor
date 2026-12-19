@@ -43,7 +43,7 @@ class RendimientoServiceTest {
         when(calendario.festivos()).thenReturn(Set.of());
         when(tecnicoDao.getAllActivos()).thenReturn(List.of(new Tecnico(1, "Técnico A", true, true, false),
                 new Tecnico(2, "Técnico B", true, true, false)));
-        when(dao.papeles()).thenReturn(Map.of(1, "REPARACION", 2, "POSVENTA"));
+        when(dao.papeles()).thenReturn(Map.of(1, "TALLER", 2, "APOYO"));
         when(dao.parametros()).thenReturn(Niveles.Parametros.porDefecto());
         when(dao.filas(any(), any())).thenReturn(List.of());
         when(dao.asignacionesCerradas(any(), any())).thenReturn(List.of());
@@ -74,8 +74,8 @@ class RendimientoServiceTest {
 
     @Test void cargaDeHoyConSuNivelYSusHoras() {
         when(dao.niveles(DIC)).thenReturn(Map.of(
-                1, new RendimientoDAO.NivelGuardado(1, "REPARACION", 800, 50, 16.0, false, 17.0, 20.0, 17.0),
-                2, new RendimientoDAO.NivelGuardado(2, "POSVENTA", 0, 5, 15.0, true, null, null, null)));
+                1, new RendimientoDAO.NivelGuardado(1, "TALLER", 800, 50, 16.0, false, 17.0, 20.0, 17.0),
+                2, new RendimientoDAO.NivelGuardado(2, "APOYO", 0, 5, 15.0, true, null, null, null)));
         when(dao.estimacionVigente()).thenReturn(Map.of(TipoAsignacion.NORMAL, 1.14));
         when(dao.filas(HOY.minusDays(14), HOY)).thenReturn(List.of(new RendimientoDAO.Fila(
                 new FilaTrabajo("R9", 1, A, HOY.atTime(9, 30), "bati13", null), true)));
@@ -94,25 +94,22 @@ class RendimientoServiceTest {
 
     @Test void unTecnicoSinNivelDelMesVaConLaMediana() {
         when(dao.niveles(DIC)).thenReturn(Map.of(
-                1, new RendimientoDAO.NivelGuardado(1, "REPARACION", 800, 50, 16.0, false, null, null, 16.0)));
+                1, new RendimientoDAO.NivelGuardado(1, "TALLER", 800, 50, 16.0, false, null, null, 16.0)));
         when(dao.estimacionVigente()).thenReturn(Map.of());
         var c = s.cargaDeHoy(List.of(), tecnicoDao.getAllActivos(), id -> 8.0);
         assertEquals(16.0, c.total().get(2).cien(), 1e-9);
     }
 
-    @Test void laVistaAgrupaPorPapelYSeGuardaHastaQueSeInvalida() {
+    @Test void laVistaSeGuardaHastaQueSeInvalida() {
         when(dao.niveles(DIC)).thenReturn(Map.of(
-                1, new RendimientoDAO.NivelGuardado(1, "REPARACION", 1120, 70, 16.0, false, null, null, 16.0),
-                2, new RendimientoDAO.NivelGuardado(2, "POSVENTA", 900, 50, 18.0, false, null, null, null)));
+                1, new RendimientoDAO.NivelGuardado(1, "TALLER", 1120, 70, 16.0, false, null, null, 16.0),
+                2, new RendimientoDAO.NivelGuardado(2, "APOYO", 0, 50, 16.0, true, null, null, null)));
         var v = s.vistaTecnicos();
         assertEquals(HOY.minusDays(1), v.hasta());
-        assertEquals(List.of("REPARACION", "POSVENTA"), v.grupos().stream().map(VistaTecnicos.Grupo::papel).toList());
-        assertEquals(16.0, v.grupos().get(0).media(), 1e-9);
-        assertNull(v.grupos().get(1).media());
-        assertNull(v.grupos().get(0).filas().get(0).esteMes());     // sin trabajo este mes
-        assertEquals(List.of(), v.grupos().get(0).filas().get(0).mesPorCategoria());
-        assertEquals(16.0, v.grupos().get(0).equipo().nivel(), 1e-9);      // «Media del grupo»
-        assertNull(v.grupos().get(0).equipo().esteMes());
+        assertNull(v.filas().get(0).esteMes());                     // sin trabajo este mes
+        assertEquals(List.of(), v.filas().get(0).mesPorCategoria());
+        assertEquals(16.0, v.equipo().nivel(), 1e-9);              // «Media del grupo»
+        assertNull(v.equipo().esteMes());
         assertEquals(0.0, v.taller().esteMes(), 1e-9);                        // días laborables del 1 al 15, sin puntos
         assertNull(RendimientoService.porDiaLaborable(List.of(), LocalDate.of(2026, 12, 19), LocalDate.of(2026, 12, 20), Set.of()));
         s.vistaTecnicos();
@@ -125,22 +122,60 @@ class RendimientoServiceTest {
     @Test void laVistaSoloPromediaConLosQueLlegaranAlMinimoDelEquipoYLosInactivosNoSalen() {
         when(tecnicoDao.getAllActivos()).thenReturn(List.of(new Tecnico(1, "Técnico A", true, true, false),
                 new Tecnico(2, "Técnico B", true, true, false), new Tecnico(3, "Técnico C", true, true, false)));
-        when(dao.papeles()).thenReturn(Map.of(1, "REPARACION", 2, "REPARACION", 3, "REPARACION", 9, "REPARACION"));
+        when(dao.papeles()).thenReturn(Map.of(1, "TALLER", 2, "TALLER", 3, "TALLER", 9, "TALLER"));
         when(dao.niveles(DIC)).thenReturn(Map.of(
-                1, new RendimientoDAO.NivelGuardado(1, "REPARACION", 1120, 70, 16.0, false, null, null, 16.0),
-                2, new RendimientoDAO.NivelGuardado(2, "REPARACION", 300, 30, 10.0, false, 16.0, 16.0, 11.5),
-                3, new RendimientoDAO.NivelGuardado(3, "REPARACION", 0, 0, 16.0, true, null, null, null),
-                9, new RendimientoDAO.NivelGuardado(9, "REPARACION", 5000, 100, 50.0, false, null, null, null)));
+                1, new RendimientoDAO.NivelGuardado(1, "TALLER", 1120, 70, 16.0, false, null, null, 16.0),
+                2, new RendimientoDAO.NivelGuardado(2, "TALLER", 300, 30, 10.0, false, 16.0, 16.0, 11.5),
+                3, new RendimientoDAO.NivelGuardado(3, "TALLER", 0, 0, 16.0, true, null, null, null),
+                9, new RendimientoDAO.NivelGuardado(9, "TALLER", 5000, 100, 50.0, false, null, null, null)));
         when(dao.filas(any(), any())).thenReturn(List.of(new RendimientoDAO.Fila(
                 new FilaTrabajo("R9", 9, A, HOY.minusDays(1).atTime(9, 30), "bati13", null), false)));
         var vista = s.vistaTecnicos();
         assertTrue(vista.taller().esteMes() > 0);                            // lo del inactivo sigue en la línea «Taller»
-        var g = vista.grupos().get(0);
-        assertEquals(3, g.filas().size());                                   // el 9 (inactivo) no sale
-        assertEquals(16.0, g.media(), 1e-9);                                 // el de 30 jornadas y el de 0 no cuentan
-        assertEquals(16.0, g.mejor(), 1e-9);
-        assertEquals(16.0, g.equipo().nivel(), 1e-9);
-        assertEquals(16.0, g.equipo().objetivo(), 1e-9);                     // el objetivo de B (11,5) no entra en la fila
+        assertEquals(3, vista.filas().size());                               // el 9 (inactivo) no sale
+        assertEquals(16.0, vista.media(), 1e-9);                             // el de 30 jornadas y el de 0 no cuentan
+        assertEquals(16.0, vista.mejor(), 1e-9);
+        assertEquals(16.0, vista.equipo().nivel(), 1e-9);
+        assertEquals(16.0, vista.equipo().objetivo(), 1e-9);                 // el objetivo de B (11,5) no entra en la fila
+    }
+
+    @Test void laVistaTieneUnaSolaTablaYElApoyoAparte() {
+        when(dao.niveles(DIC)).thenReturn(Map.of(
+                1, new RendimientoDAO.NivelGuardado(1, "TALLER", 1120, 70, 16.0, false, null, null, 16.0),
+                2, new RendimientoDAO.NivelGuardado(2, "APOYO", 0, 10, 16.0, true, null, null, null)));
+        LocalDate mar = LocalDate.of(2026, 12, 15);
+        when(dao.filas(any(), any())).thenReturn(List.of(
+                new RendimientoDAO.Fila(new FilaTrabajo("R1", 1, A, mar.atTime(10, 0), "bati13", null), false),
+                new RendimientoDAO.Fila(new FilaTrabajo("R2", 1, "350000000000002", mar.atTime(20, 30), "bati13", null), false),
+                new RendimientoDAO.Fila(new FilaTrabajo("R3", 2, "350000000000003", mar.atTime(11, 0), "lcdi13", null), false)));
+        var v = s.vistaTecnicos();
+        assertEquals(List.of(1), v.filas().stream().map(VistaTecnicos.FilaTecnico::idTec).toList());
+        assertEquals(List.of(2), v.apoyo().stream().map(VistaTecnicos.FilaApoyo::idTec).toList());
+        assertEquals(16.0, v.media(), 1e-9);
+        var p = v.produccion();
+        assertEquals(1.0, p.puntos(), 1e-9);            // la batería de las 10:00
+        assertEquals(1, p.telefonos());
+        assertEquals(1.0, p.puntosExtra(), 1e-9);       // la de las 20:30
+        assertEquals(1, p.telefonosExtra());
+        assertEquals(1.5, p.puntosApoyo(), 1e-9);       // la pantalla del apoyo
+        assertEquals(1, p.telefonosApoyo());
+        assertEquals(1.0 / 11, v.taller().esteMes(), 1e-9);   // del 1 al 15/12, 11 días laborables; sin extra ni apoyo
+        var ap = v.apoyo().get(0);
+        assertEquals(1.5, ap.puntosMes(), 1e-9);
+        assertEquals(1, ap.telefonosMes());
+        assertEquals(1.5, ap.puntosSemana(), 1e-9);
+        assertEquals(0, ap.telefonosMesAnterior());
+    }
+
+    @Test void unTelefonoConLineasEnHorarioYFueraCuentaEnHorario() {
+        LocalDate mar = LocalDate.of(2026, 12, 15);
+        when(dao.filas(any(), any())).thenReturn(List.of(
+                new RendimientoDAO.Fila(new FilaTrabajo("R1", 1, A, mar.atTime(10, 0), "bati13", null), false),
+                new RendimientoDAO.Fila(new FilaTrabajo("R2", 1, A, mar.atTime(20, 30), "lcdi13", null), false)));
+        var p = s.vistaTecnicos().produccion();
+        assertEquals(1, p.telefonos());
+        assertEquals(0, p.telefonosExtra());
+        assertTrue(p.puntosExtra() > 0);
     }
 
     @Test void laMedianaDeHoyNoCuentaApoyoNiLosQueNoLlegaranAlMinimo() {
@@ -148,8 +183,8 @@ class RendimientoServiceTest {
                 new Tecnico(2, "Técnico B", true, true, false), new Tecnico(3, "Técnico C", true, true, false),
                 new Tecnico(4, "Técnico D", true, true, false)));
         when(dao.niveles(DIC)).thenReturn(Map.of(
-                1, new RendimientoDAO.NivelGuardado(1, "REPARACION", 1120, 70, 16.0, false, null, null, 16.0),
-                2, new RendimientoDAO.NivelGuardado(2, "REPARACION", 300, 30, 10.0, false, null, null, null),
+                1, new RendimientoDAO.NivelGuardado(1, "TALLER", 1120, 70, 16.0, false, null, null, 16.0),
+                2, new RendimientoDAO.NivelGuardado(2, "TALLER", 300, 30, 10.0, false, null, null, null),
                 3, new RendimientoDAO.NivelGuardado(3, "APOYO", 4000, 100, 40.0, false, null, null, null)));
         when(dao.estimacionVigente()).thenReturn(Map.of());
         var c = s.cargaDeHoy(List.of(), tecnicoDao.getAllActivos(), id -> 8.0);
@@ -158,9 +193,9 @@ class RendimientoServiceTest {
 
     @Test void unInactivoNoEntraEnLaMedianaDeHoy() {
         when(dao.niveles(DIC)).thenReturn(Map.of(
-                1, new RendimientoDAO.NivelGuardado(1, "REPARACION", 1120, 70, 16.0, false, null, null, 16.0),
-                9, new RendimientoDAO.NivelGuardado(9, "REPARACION", 5000, 100, 50.0, false, null, null, null),
-                8, new RendimientoDAO.NivelGuardado(8, "REPARACION", 5000, 100, 52.0, false, null, null, null)));
+                1, new RendimientoDAO.NivelGuardado(1, "TALLER", 1120, 70, 16.0, false, null, null, 16.0),
+                9, new RendimientoDAO.NivelGuardado(9, "TALLER", 5000, 100, 50.0, false, null, null, null),
+                8, new RendimientoDAO.NivelGuardado(8, "TALLER", 5000, 100, 52.0, false, null, null, null)));
         when(dao.estimacionVigente()).thenReturn(Map.of());
         var c = s.cargaDeHoy(List.of(), tecnicoDao.getAllActivos(), id -> 8.0);
         assertEquals(16.0, c.total().get(2).cien(), 1e-9);                   // mediana de solo el activo, no 50 ni 52

@@ -39,7 +39,7 @@ class RendimientoRitmoTest {
         when(calendario.festivos()).thenReturn(Set.of());
         when(tecnicoDao.getAllActivos()).thenReturn(List.of(new Tecnico(1, "Técnico A", true, true, false),
                 new Tecnico(2, "Técnico B", true, true, false)));
-        when(dao.papeles()).thenReturn(Map.of(1, "REPARACION", 2, "CRISTAL"));
+        when(dao.papeles()).thenReturn(Map.of(1, "TALLER", 2, "APOYO"));
         when(dao.filas(any(), any())).thenReturn(List.of());
     }
 
@@ -50,12 +50,18 @@ class RendimientoRitmoTest {
         var r = s.ritmo(LocalDate.of(2026, 11, 30), LocalDate.of(2026, 11, 30), true);
         var t1 = r.stream().filter(x -> x.idTec() == 1).findFirst().orElseThrow();
         assertEquals("Técnico A", t1.nombre());
-        assertEquals("REPARACION", t1.papel());
+        assertEquals("TALLER", t1.papel());
         assertEquals(1.0, t1.puntos(), 1e-9);
         assertEquals(1.125, t1.jornadas(), 1e-9);    // lunes con horario del taller: 9 h / 8 = 1,125 (JornadasTest)
         var t2 = r.stream().filter(x -> x.idTec() == 2).findFirst().orElseThrow();
-        assertEquals("CRISTAL", t2.papel());
+        assertEquals("APOYO", t2.papel());
         assertEquals(0.0, t2.puntos(), 1e-9);
+    }
+
+    @Test void sinGrupoGuardadoVaEnTaller() {
+        when(dao.papeles()).thenReturn(Map.of(1, "APOYO"));
+        var r = s.ritmo(LocalDate.of(2026, 11, 30), LocalDate.of(2026, 11, 30), true);
+        assertEquals("TALLER", r.stream().filter(x -> x.idTec() == 2).findFirst().orElseThrow().papel());
     }
 
     @Test void sinV7UsaLaTablaVigente() {
@@ -92,13 +98,13 @@ class RendimientoRitmoTest {
     @Test void quienYaNoEstaPeroTrabajoEnElRangoSigueContando() {
         var baja = new Tecnico(3, "Técnico C", false, true, true);
         when(tecnicoDao.getAll()).thenReturn(List.of(new Tecnico(1, "Técnico A", true, true, false), baja));
-        when(dao.papeles()).thenReturn(Map.of(1, "REPARACION", 2, "CRISTAL", 3, "CRISTAL"));
+        when(dao.papeles()).thenReturn(Map.of(1, "TALLER", 2, "APOYO", 3, "APOYO"));
         when(dao.filas(LocalDate.of(2026, 11, 27), LocalDate.of(2026, 11, 30))).thenReturn(List.of(new RendimientoDAO.Fila(
                 new FilaTrabajo("R1", 3, "350000000000001", LocalDateTime.of(2026, 11, 30, 10, 0), "bati13", null), false)));
         var r = s.ritmo(LocalDate.of(2026, 11, 30), LocalDate.of(2026, 11, 30), true);
         var c = r.stream().filter(x -> x.idTec() == 3).findFirst().orElseThrow();
         assertEquals("Técnico C", c.nombre());
-        assertEquals("CRISTAL", c.papel());
+        assertEquals("APOYO", c.papel());
         assertEquals(1.0, c.puntos(), 1e-9);
         assertEquals(3, r.size());    // A y B (activos, a cero) y C (de baja, con trabajo)
     }

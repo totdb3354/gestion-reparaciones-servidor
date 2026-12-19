@@ -47,7 +47,7 @@ class RendimientoCambiosTest {
         when(calendario.festivos()).thenReturn(Set.of());
         when(tecnicoDao.getAllActivos()).thenReturn(List.of(new Tecnico(1, "Técnico A", true, true, false),
                 new Tecnico(2, "Técnico B", true, true, false), new Tecnico(3, "Técnico C", true, true, false)));
-        when(dao.papeles()).thenReturn(Map.of(1, "REPARACION", 2, "REPARACION", 3, "REPARACION"));
+        when(dao.papeles()).thenReturn(Map.of(1, "TALLER", 2, "TALLER", 3, "TALLER"));
         when(dao.parametros()).thenReturn(Niveles.Parametros.porDefecto());
         when(dao.filas(any(), any())).thenReturn(List.of());
     }
@@ -108,9 +108,9 @@ class RendimientoCambiosTest {
 
     @Test void laVistaPreviaUsaLosNivelesGuardados() {
         when(dao.niveles(DIC)).thenReturn(Map.of(
-                1, new RendimientoDAO.NivelGuardado(1, "REPARACION", 1078, 70, 15.4, false, 17.6, 20.2, 16.58),
-                2, new RendimientoDAO.NivelGuardado(2, "REPARACION", 975, 65, 15.0, false, null, null, null),
-                3, new RendimientoDAO.NivelGuardado(3, "REPARACION", 1616, 80, 20.2, false, null, null, 20.2)));
+                1, new RendimientoDAO.NivelGuardado(1, "TALLER", 1078, 70, 15.4, false, 17.6, 20.2, 16.58),
+                2, new RendimientoDAO.NivelGuardado(2, "TALLER", 975, 65, 15.0, false, null, null, null),
+                3, new RendimientoDAO.NivelGuardado(3, "TALLER", 1616, 80, 20.2, false, null, null, 20.2)));
         var p = s.previaObjetivos(new VistasRendimiento.Objetivos(0, 50, 60, 20));
         var t1 = p.stream().filter(x -> x.idTec() == 1).findFirst().orElseThrow();
         assertEquals("Técnico A", t1.nombre());
@@ -121,8 +121,8 @@ class RendimientoCambiosTest {
 
     @Test void laVistaPreviaDejaFueraALosInactivos() {
         when(dao.niveles(DIC)).thenReturn(Map.of(
-                1, new RendimientoDAO.NivelGuardado(1, "REPARACION", 1078, 70, 15.4, false, null, null, 15.4),
-                9, new RendimientoDAO.NivelGuardado(9, "REPARACION", 5000, 100, 50.0, false, null, null, null)));
+                1, new RendimientoDAO.NivelGuardado(1, "TALLER", 1078, 70, 15.4, false, null, null, 15.4),
+                9, new RendimientoDAO.NivelGuardado(9, "TALLER", 5000, 100, 50.0, false, null, null, null)));
         var p = s.previaObjetivos(new VistasRendimiento.Objetivos(10, 20, 60, 20));
         assertEquals(1, p.size());
         assertEquals(15.4, p.get(0).objetivoNuevo(), 1e-9);                  // sin el 50 del inactivo como «mejor»

@@ -22,6 +22,7 @@ import java.sql.Timestamp;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Predicate;
 import java.util.function.ToDoubleFunction;
 import java.util.stream.Collectors;
 
@@ -106,7 +107,7 @@ public class RendimientoService {
         Map<Integer, String> guardados = dao.papeles();
         Map<Integer, Papel> out = new LinkedHashMap<>();
         for (Tecnico t : tecnicoDao.getAllActivos())
-            out.put(t.getIdTec(), Papel.valueOf(guardados.getOrDefault(t.getIdTec(), Papel.REPARACION.name())));
+            out.put(t.getIdTec(), Papel.valueOf(guardados.getOrDefault(t.getIdTec(), Papel.TALLER.name())));
         return out;
     }
 
@@ -132,7 +133,7 @@ public class RendimientoService {
         Jornadas.Horarios h = horarios();
         List<Evento> ev = datos(desde.minusDays(v.unionDias()), hasta, v, h, calendario.festivos()).eventos();
         Set<Integer> tecs = papeles().entrySet().stream()
-                .filter(e -> e.getValue() != Papel.APOYO && e.getValue() != Papel.NO_CUENTA)
+                .filter(e -> e.getValue().cuentaEnEquipo())
                 .map(Map.Entry::getKey).collect(Collectors.toSet());
         Map<String, CalibracionFilas.Medida> medidas = CalibracionFilas.medir(ev, hasta, tecs);
         String detalle = detalleCalibracion(medidas, puntosDao.getFilas());
@@ -278,35 +279,51 @@ public class RendimientoService {
         Map<Integer, Horario> vigentes = horarioDao.vigentes(hoy);
         Niveles.Parametros p = dao.parametros();
         List<Tecnico> tecnicos = tecnicoDao.getAllActivos();
-        List<VistaTecnicos.Grupo> grupos = new ArrayList<>();
-        for (Papel g : List.of(Papel.REPARACION, Papel.CRISTAL, Papel.POSVENTA)) {
-            List<VistaTecnicos.FilaTecnico> filas = new ArrayList<>();
-            for (Tecnico t : tecnicos) {
-                int id = t.getIdTec();
-                if (pap.get(id) != g) continue;
-                RendimientoDAO.NivelGuardado n = niv.get(id);
-                filas.add(new VistaTecnicos.FilaTecnico(id, t.getNombre(), n == null ? 0 : n.nivel(),
-                        n == null ? 0 : n.jornadas(), n == null || n.usaMediana(), n == null ? null : n.objetivo(),
-                        porJornada(mes, id), porJornada(mesAnt, id), porJornada(sem, id), porJornada(semAnt, id),
-                        mes.containsKey(id) ? mes.get(id).horasExtra() : 0,
-                        vigentes.getOrDefault(id, Horario.TALLER).propio(),
-                        n == null ? null : n.mediaGrupo(), n == null ? null : n.mejorGrupo(),
-                        porCategoria(ev, id, iniMes, ayer)));
+        // apoyo: también los inactivos, porque su trabajo pasado sigue fuera de la línea «Taller»
+        Set<Integer> apoyo = dao.papeles().entrySet().stream().filter(e -> Papel.APOYO.name().equals(e.getValue()))
+                .map(Map.Entry::getKey).collect(Collectors.toSet());
+        Predicate<Evento> delEquipo = e -> !apoyo.contains(e.idTec());
+        java.text.Collator orden = java.text.Collator.getInstance(new Locale("es"));
+        List<VistaTecnicos.FilaTecnico> filas = new ArrayList<>();
+        List<VistaTecnicos.FilaApoyo> filasApoyo = new ArrayList<>();
+        for (Tecnico t : tecnicos) {
+            int id = t.getIdTec();
+            if (pap.get(id) == Papel.APOYO) {
+                Predicate<Evento> suyo = e -> e.idTec() == id;
+                filasApoyo.add(new VistaTecnicos.FilaApoyo(id, t.getNombre(),
+                        puntos(ev, suyo, iniMes, ayer), telefonos(ev, suyo, iniMes, ayer).size(),
+                        puntos(ev, suyo, iniMesAnt, iniMes.minusDays(1)), telefonos(ev, suyo, iniMesAnt, iniMes.minusDays(1)).size(),
+                        puntos(ev, suyo, iniSem, ayer), telefonos(ev, suyo, iniSem, ayer).size(),
+                        puntos(ev, suyo, iniSemAnt, iniSem.minusDays(1)), telefonos(ev, suyo, iniSemAnt, iniSem.minusDays(1)).size()));
+                continue;
             }
-            if (filas.isEmpty()) continue;
-            filas.sort(Comparator.comparing(VistaTecnicos.FilaTecnico::nombre, java.text.Collator.getInstance(new Locale("es"))));
-            Double media = null, mejor = null;
-            if (g != Papel.POSVENTA) {
-                List<VistaTecnicos.FilaTecnico> delEquipo = cuentanEnEquipo(filas, p.minEquipo());
-                media = media(delEquipo.stream().map(f -> (Double) f.nivel()).toList());
-                mejor = delEquipo.stream().map(VistaTecnicos.FilaTecnico::nivel).max(Double::compare).orElse(null);
-            }
-            grupos.add(new VistaTecnicos.Grupo(g.name(), media, mejor, filas, equipo(filas, p.minEquipo())));
+            RendimientoDAO.NivelGuardado n = niv.get(id);
+            filas.add(new VistaTecnicos.FilaTecnico(id, t.getNombre(), n == null ? 0 : n.nivel(),
+                    n == null ? 0 : n.jornadas(), n == null || n.usaMediana(), n == null ? null : n.objetivo(),
+                    porJornada(mes, id), porJornada(mesAnt, id), porJornada(sem, id), porJornada(semAnt, id),
+                    mes.containsKey(id) ? mes.get(id).horasExtra() : 0,
+                    vigentes.getOrDefault(id, Horario.TALLER).propio(),
+                    n == null ? null : n.mediaGrupo(), n == null ? null : n.mejorGrupo(),
+                    porCategoria(ev, id, iniMes, ayer)));
         }
+        filas.sort(Comparator.comparing(VistaTecnicos.FilaTecnico::nombre, orden));
+        filasApoyo.sort(Comparator.comparing(VistaTecnicos.FilaApoyo::nombre, orden));
+        List<VistaTecnicos.FilaTecnico> cuentan = cuentanEnEquipo(filas, p.minEquipo());
+        Double media = media(cuentan.stream().map(f -> (Double) f.nivel()).toList());
+        Double mejor = cuentan.stream().map(VistaTecnicos.FilaTecnico::nivel).max(Double::compare).orElse(null);
+        List<Evento> evEquipo = ev.stream().filter(delEquipo).toList();
         VistaTecnicos.Taller taller = new VistaTecnicos.Taller(
-                porDiaLaborable(ev, iniMes, ayer, fest), porDiaLaborable(ev, iniMesAnt, iniMes.minusDays(1), fest),
-                porDiaLaborable(ev, iniSem, ayer, fest), porDiaLaborable(ev, iniSemAnt, iniSem.minusDays(1), fest));
-        VistaTecnicos out = new VistaTecnicos(ayer, taller, grupos);
+                porDiaLaborable(evEquipo, iniMes, ayer, fest), porDiaLaborable(evEquipo, iniMesAnt, iniMes.minusDays(1), fest),
+                porDiaLaborable(evEquipo, iniSem, ayer, fest), porDiaLaborable(evEquipo, iniSemAnt, iniSem.minusDays(1), fest));
+        Set<String> telHorario = telefonos(ev, delEquipo.and(e -> !e.extra()), iniMes, ayer);
+        Set<String> telExtra = new HashSet<>(telefonos(ev, delEquipo.and(Evento::extra), iniMes, ayer));
+        telExtra.removeAll(telHorario);
+        Predicate<Evento> deApoyo = e -> apoyo.contains(e.idTec());
+        VistaTecnicos.Produccion produccion = new VistaTecnicos.Produccion(
+                puntos(ev, delEquipo.and(e -> !e.extra()), iniMes, ayer), telHorario.size(),
+                puntos(ev, delEquipo.and(Evento::extra), iniMes, ayer), telExtra.size(),
+                puntos(ev, deApoyo, iniMes, ayer), telefonos(ev, deApoyo, iniMes, ayer).size());
+        VistaTecnicos out = new VistaTecnicos(ayer, taller, produccion, media, mejor, filas, equipo(filas, p.minEquipo()), filasApoyo);
         if (gen.get() == genInicial) cache = new Cache(hoy, genInicial, out);   // si se invalidó mientras se construía, no se guarda
         return out;
     }
@@ -346,6 +363,22 @@ public class RendimientoService {
         return suma / dias;
     }
 
+    /** Puntos de los eventos que pasan el filtro entre dos días (incluidos); 0 si el periodo está vacío. */
+    static double puntos(List<Evento> ev, Predicate<Evento> filtro, LocalDate desde, LocalDate hasta) {
+        double s = 0;
+        for (Evento e : ev) if (filtro.test(e) && !e.dia().isBefore(desde) && !e.dia().isAfter(hasta)) s += e.puntos();
+        return s;
+    }
+
+    /** Teléfonos (reparaciones distintas: técnico + reparación) de los eventos que pasan el filtro entre dos días. */
+    static Set<String> telefonos(List<Evento> ev, Predicate<Evento> filtro, LocalDate desde, LocalDate hasta) {
+        Set<String> out = new HashSet<>();
+        for (Evento e : ev)
+            if (filtro.test(e) && !e.dia().isBefore(desde) && !e.dia().isAfter(hasta))
+                out.add(e.idTec() + "|" + (e.repTec() != null ? e.repTec() : e.imei() + "|" + e.dia()));
+        return out;
+    }
+
     static List<VistaTecnicos.PorCategoria> porCategoria(List<Evento> ev, int idTec, LocalDate desde, LocalDate hasta) {
         Map<String, Double> suma = new HashMap<>();
         for (Evento e : ev)
@@ -375,7 +408,7 @@ public class RendimientoService {
         for (int id : ids) {
             Niveles.Ritmo x = r.getOrDefault(id, new Niveles.Ritmo(0, 0, 0, 0));
             out.add(new VistasRendimiento.RitmoTecnico(id, nombres.getOrDefault(id, "Técnico " + id),
-                    papeles.getOrDefault(id, Papel.REPARACION.name()), x.puntos(), x.jornadas(), x.puntosExtra(), x.horasExtra()));
+                    papeles.getOrDefault(id, Papel.TALLER.name()), x.puntos(), x.jornadas(), x.puntosExtra(), x.horasExtra()));
         }
         return out;
     }
