@@ -13,6 +13,8 @@ SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS = 0;
 
 DROP TABLE IF EXISTS Ausencia;
+DROP TABLE IF EXISTS Objetivo_mes;
+DROP TABLE IF EXISTS Carga_estimacion;
 DROP TABLE IF EXISTS Horario_Dia;
 DROP TABLE IF EXISTS Horario_Periodo;
 DROP TABLE IF EXISTS Pedido_asociacion_revisar;

@@ -113,6 +113,16 @@ class UsuariosRendimientoTest {
                 .andExpect(jsonPath("$[1].ausenciaHasta").value("2026-12-23"));
     }
 
+    @Test void quienYaNoEsTecnicoNoSaleAusenteAunqueConserveLaFicha() throws Exception {
+        UsuarioVista exTecnico = new UsuarioVista(13, "Persona C", "personac", List.of("LOGISTICA"), true, 23, false, false,
+                "TALLER", null, null, false, null, null);
+        when(usuariosDao.listar()).thenReturn(List.of(exTecnico));
+        when(ausenciaDao.entre(any(), any())).thenReturn(Map.of(23, Set.of(HOY)));
+        mvc.perform(get("/api/usuarios").header("Authorization", token(Set.of(Rol.ADMIN))))
+                .andExpect(jsonPath("$[0].ausenteHoy").value(false))
+                .andExpect(jsonPath("$[0].ausenciaDesde").value(org.hamcrest.Matchers.nullValue()));
+    }
+
     @Test void siFallanLasAusenciasLaListaSaleIgual() throws Exception {
         when(usuariosDao.listar()).thenReturn(List.of(tecnico(11, "Técnico A", 21)));
         when(ausenciaDao.entre(any(), any())).thenThrow(new RuntimeException("sin base"));

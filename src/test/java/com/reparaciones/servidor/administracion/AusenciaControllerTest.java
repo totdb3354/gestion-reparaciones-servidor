@@ -144,6 +144,80 @@ class AusenciaControllerTest {
         verify(rendimiento, never()).rehacerMes(any());
     }
 
+    private org.springframework.test.web.servlet.ResultActions ponerCon(String token, String cuerpo) throws Exception {
+        return mvc.perform(put("/api/usuarios/5/ausencias").header("Authorization", token)
+                .contentType(MediaType.APPLICATION_JSON).content(cuerpo));
+    }
+
+    private void rechazo422(String cuerpo, String mensaje) throws Exception {
+        var r = ponerCon(rendimiento(), cuerpo).andExpect(status().isUnprocessableEntity()).andReturn();
+        assertEquals(mensaje, ((ResponseStatusException) r.getResolvedException()).getReason());
+    }
+
+    @Test void lasOtrasReglasDelPutSon422() throws Exception {
+        rechazo422("{\"marcar\":[null],\"quitar\":[]}", "Falta una fecha.");
+        rechazo422("{\"marcar\":[\"2026-12-22\"],\"quitar\":[\"2026-12-22\"]}", "El 22/12 está para marcar y para quitar.");
+        rechazo422("{\"marcar\":[\"2027-12-20\"],\"quitar\":[]}", "Solo se puede marcar hasta un año antes o después de hoy.");
+        rechazo422("{\"marcar\":[],\"quitar\":[\"2025-12-16\"]}", "Solo se puede marcar hasta un año antes o después de hoy.");
+        verify(ausenciaDao, never()).cambiar(anyInt(), any(), any(), anyInt());
+        verifyNoInteractions(logDao);
+    }
+
+    @Test void sinUnaDeLasDosListasTambienVale() throws Exception {
+        ponerCon(rendimiento(), "{\"marcar\":[\"2026-12-22\"]}").andExpect(status().isNoContent());
+        verify(ausenciaDao).cambiar(21, List.of(LocalDate.of(2026, 12, 22)), List.of(), 1);
+        ponerCon(rendimiento(), "{}").andExpect(status().isNoContent());
+        verify(ausenciaDao, times(1)).cambiar(anyInt(), any(), any(), anyInt());
+    }
+
+    @Test void soloHaciaDelanteNoRehaceElMes() throws Exception {
+        ponerCon(rendimiento(), "{\"marcar\":[\"2026-12-22\"],\"quitar\":[]}").andExpect(status().isNoContent());
+        verify(logDao).insertar(1, "AUSENCIA", "marcó que Técnico A no viene el 22/12");
+        verify(rendimiento, never()).rehacerMes(any());
+    }
+
+    @Test void siRehacerElMesFallaLoMarcadoQuedaGuardado() throws Exception {
+        when(rendimiento.rehacerMes(any())).thenThrow(new RuntimeException("sin base"));
+        ponerCon(rendimiento(), "{\"marcar\":[\"2026-12-16\"],\"quitar\":[]}").andExpect(status().isNoContent());
+        verify(ausenciaDao).cambiar(21, List.of(LocalDate.of(2026, 12, 16)), List.of(), 1);
+        verify(logDao).insertar(1, "AUSENCIA", "marcó que Técnico A no viene el 16/12");
+        verify(rendimiento).rehacerMes(YearMonth.of(2026, 12));
+    }
+
+    @Test void elAdminTambienEntra() throws Exception {
+        String admin = token(Set.of(Rol.ADMIN));
+        mvc.perform(get("/api/usuarios/5/ausencias?desde=2026-12-01&hasta=2026-12-31").header("Authorization", admin))
+                .andExpect(status().isOk());
+        ponerCon(admin, "{\"marcar\":[\"2026-12-22\"],\"quitar\":[]}").andExpect(status().isNoContent());
+        verify(ausenciaDao).cambiar(21, List.of(LocalDate.of(2026, 12, 22)), List.of(), 1);
+    }
+
+    @Test void unUsuarioQueNoExisteEs404() throws Exception {
+        when(usuariosDao.estado(9)).thenReturn(Optional.empty());
+        mvc.perform(get("/api/usuarios/9/ausencias?desde=2026-12-01&hasta=2026-12-31").header("Authorization", rendimiento()))
+                .andExpect(status().isNotFound());
+        mvc.perform(put("/api/usuarios/9/ausencias").header("Authorization", rendimiento()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"marcar\":[\"2026-12-22\"],\"quitar\":[]}")).andExpect(status().isNotFound());
+        verifyNoInteractions(ausenciaDao);
+    }
+
+    @Test void sinRolTecnicoEs409AunqueConserveLaFicha() throws Exception {
+        when(usuariosDao.estado(7)).thenReturn(Optional.of(new UsuariosDAO.Estado(7, "Persona C", Set.of(Rol.LOGISTICA), true, 23)));
+        mvc.perform(get("/api/usuarios/7/ausencias?desde=2026-12-01&hasta=2026-12-31").header("Authorization", rendimiento()))
+                .andExpect(status().isConflict());
+        mvc.perform(put("/api/usuarios/7/ausencias").header("Authorization", rendimiento()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"marcar\":[\"2026-12-22\"],\"quitar\":[]}")).andExpect(status().isConflict());
+        verifyNoInteractions(ausenciaDao);
+    }
+
+    @Test void sinTecnicoEs409EnElPut() throws Exception {
+        when(usuariosDao.estado(6)).thenReturn(Optional.of(new UsuariosDAO.Estado(6, "Persona B", Set.of(Rol.LOGISTICA), true, null)));
+        var r = mvc.perform(put("/api/usuarios/6/ausencias").header("Authorization", rendimiento()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"marcar\":[\"2026-12-22\"],\"quitar\":[]}")).andExpect(status().isConflict()).andReturn();
+        assertEquals("Solo los técnicos tienen días que no viene.", ((ResponseStatusException) r.getResolvedException()).getReason());
+        verifyNoInteractions(ausenciaDao);
+    }
+
     @Test void sinTecnicoEs409() throws Exception {
         when(usuariosDao.estado(6)).thenReturn(Optional.of(new UsuariosDAO.Estado(6, "Persona B", Set.of(Rol.LOGISTICA), true, null)));
         mvc.perform(get("/api/usuarios/6/ausencias?desde=2026-12-01&hasta=2026-12-31").header("Authorization", rendimiento()))

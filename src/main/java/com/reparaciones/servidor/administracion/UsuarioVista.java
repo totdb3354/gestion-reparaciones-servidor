@@ -8,7 +8,10 @@ import java.util.List;
  *  de técnico, sus marcas de glass y estadísticas y su papel (grupo) en el rendimiento (spec
  *  2026-12-17-carga-por-puntos §9.3). Desde la 1.11.0, si hoy tiene un horario propio, desde cuándo y sus
  *  días (dos campos sueltos y no un objeto: un $ref no puede ser nulo en el contrato OpenAPI 3.0). Con la carga por
- *  puntos, si hoy no viene y su próximo tramo de días que no viene (§17), también en campos sueltos. */
+ *  puntos, si hoy no viene y su próximo tramo de días que no viene (§17), también en campos sueltos.
+ *  {@code ausenciaDesde} empieza como muy pronto hoy, a propósito: la lista lee los días de hoy en adelante, así que un tramo
+ *  que empezó antes sale desde hoy («no viene hasta el …»). No es el principio real del tramo; ese está en el calendario
+ *  ({@code GET /api/usuarios/{idUsu}/ausencias}). */
 public record UsuarioVista(int idUsu, String nombre, String nombreUsuario, List<String> roles, boolean activo,
                            @Schema(nullable = true) Integer idTec,
                            @Schema(nullable = true) Boolean esGlass,

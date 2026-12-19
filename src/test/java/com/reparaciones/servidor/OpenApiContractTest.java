@@ -182,6 +182,7 @@ class OpenApiContractTest {
         // Días que no viene (spec 2026-12-17-carga-por-puntos §17): GET y PUT, y tres campos sueltos al final de UsuarioVista.
         assertTrue(paths.path("/api/usuarios/{idUsu}/ausencias").has("get"), "falta GET …/ausencias");
         assertTrue(paths.path("/api/usuarios/{idUsu}/ausencias").has("put"), "falta PUT …/ausencias");
+        assertCodigos(paths, "/api/usuarios/{idUsu}/ausencias", "get", "200", "404", "409", "422");
         assertCodigos(paths, "/api/usuarios/{idUsu}/ausencias", "put", "204", "404", "409", "422");
         assertNoNullable(esquemas, "UsuarioVista", "ausenteHoy");
         assertNullable(esquemas, "UsuarioVista", "ausenciaDesde", "ausenciaHasta");

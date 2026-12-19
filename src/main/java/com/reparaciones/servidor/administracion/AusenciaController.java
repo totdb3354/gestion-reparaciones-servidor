@@ -6,6 +6,7 @@ import com.reparaciones.servidor.dao.HorarioDAO;
 import com.reparaciones.servidor.dao.LogDAO;
 import com.reparaciones.servidor.pedidos.CalendarioLaboral;
 import com.reparaciones.servidor.rendimiento.RendimientoService;
+import com.reparaciones.servidor.security.Rol;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -94,8 +95,9 @@ public class AusenciaController {
     public void cambiar(@PathVariable int idUsu, @RequestBody Ausencias.Cambio c, @AuthenticationPrincipal UsuarioPrincipal principal) {
         UsuariosDAO.Estado e = exigir(idUsu);
         int idTec = tecnico(e);
-        List<LocalDate> marcar = c.marcar() == null ? List.of() : c.marcar();
-        List<LocalDate> quitar = c.quitar() == null ? List.of() : c.quitar();
+        // ArrayList y no List.of(): contains(null) en una lista inmutable lanza NullPointerException (un 500).
+        List<LocalDate> marcar = c.marcar() == null ? new ArrayList<>() : c.marcar();
+        List<LocalDate> quitar = c.quitar() == null ? new ArrayList<>() : c.quitar();
         if (marcar.contains(null) || quitar.contains(null)) throw regla("Falta una fecha.");
         for (LocalDate d : marcar) if (quitar.contains(d)) throw regla("El " + d.format(Ausencias.DM) + " está para marcar y para quitar.");
         LocalDate hoy = rendimiento.hoy();
@@ -140,9 +142,10 @@ public class AusenciaController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, UsuariosController.MSG_NO_ENCONTRADO));
     }
 
-    /** Su ficha de técnico; 409 si no tiene. */
+    /** Su ficha de técnico; 409 si no tiene o ya no tiene el rol Técnico (lo mismo que HorarioController.guardar). */
     private static int tecnico(UsuariosDAO.Estado e) {
-        if (e.idTec() == null) throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_NO_TECNICO);
+        if (e.idTec() == null || !e.marcados().contains(Rol.TECNICO))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_NO_TECNICO);
         return e.idTec();
     }
 

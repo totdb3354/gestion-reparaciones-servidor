@@ -52,13 +52,49 @@ public class AusenciaDAO {
         return jdbc.update("DELETE FROM Ausencia WHERE ID_TEC = ? AND FECHA = ?", idTec, Date.valueOf(dia)) > 0;
     }
 
-    /** Días con trabajo (una reparación, glass o pulido terminado a su nombre) y la hora de Madrid de la primera línea. */
+    /**
+     * Filas cerradas del técnico en el rango, con lo que hace falta para saber si las registró él desde el formulario:
+     * <ul>
+     *   <li>{@code ES_ABRIR}: la R… es el «Abrir» automático de una entrega a glass (la apunta una AG por {@code ID_REP_ABRIR});</li>
+     *   <li>{@code CON_ASIGNACION}: cuando se cerró, tenía abierta una asignación suya (A… o AG…) del mismo móvil. El formulario
+     *       solo guarda dentro de una asignación propia y abierta (ReparacionDAO.insertarCompleta y guardarFilaIndividual
+     *       lo comprueban con FOR UPDATE); la corrección de LOGISTICA va sin asignación.</li>
+     * </ul>
+     */
+    static final String SQL_TRABAJADOS = """
+            SELECT r.ID_REP, r.FECHA_FIN,
+                   r.ID_REP IN (SELECT g.ID_REP_ABRIR FROM Reparacion g
+                                 WHERE g.ID_REP LIKE 'AG%' AND g.ID_REP_ABRIR IS NOT NULL) AS ES_ABRIR,
+                   EXISTS (SELECT 1 FROM Reparacion a
+                            WHERE a.IMEI = r.IMEI AND a.ID_TEC = r.ID_TEC
+                              AND a.ID_REP LIKE 'A%' AND a.ID_REP NOT LIKE 'AP%'
+                              AND a.FECHA_ASIG <= r.FECHA_FIN
+                              AND (a.FECHA_FIN IS NULL OR a.FECHA_FIN >= r.FECHA_FIN)) AS CON_ASIGNACION
+              FROM Reparacion r
+             WHERE r.ID_TEC = ? AND r.FECHA_FIN >= ? AND r.FECHA_FIN < ?
+               AND (r.ID_REP LIKE 'R%' OR r.ID_REP LIKE 'G%' OR r.ID_REP LIKE 'P%' OR r.ID_REP LIKE 'A%')""";
+
+    /**
+     * ¿La registró el técnico desde el formulario? El mismo criterio que quita sola la marca (AusenciaAlRegistrar, spec
+     * 2026-12-17-carga-por-puntos §17): terminar su asignación (la A… o AG… cerrada), una R… o G… guardada dentro de su
+     * asignación, o un pulido completado (la P…; su AP… no cuenta aparte). No cuentan el «Abrir» automático de glass, que
+     * lo crea el ERP, ni la corrección de LOGISTICA, que va sin asignación.
+     */
+    static boolean delFormulario(String idRep, boolean esAbrir, boolean conAsignacion) {
+        if (idRep.startsWith("P")) return true;
+        if (idRep.startsWith("AP")) return false;
+        if (idRep.startsWith("A")) return true;
+        return !esAbrir && conAsignacion;
+    }
+
+    /** Días con trabajo registrado por el técnico desde el formulario ({@link #delFormulario}) y la hora de Madrid de la
+     *  primera línea de cada uno. Es lo que dice «ese día sí vino». */
     public Map<LocalDate, LocalTime> trabajados(int idTec, LocalDate desde, LocalDate hasta) {
         Map<LocalDate, LocalTime> out = new TreeMap<>();
-        jdbc.query("SELECT FECHA_FIN FROM Reparacion WHERE ID_TEC = ?"
-                        + " AND (ID_REP LIKE 'R%' OR ID_REP LIKE 'G%' OR ID_REP LIKE 'P%') AND FECHA_FIN >= ? AND FECHA_FIN < ?",
+        jdbc.query(SQL_TRABAJADOS,
                 rs -> {
-                    LocalDateTime t = Jornada.aMadrid(rs.getTimestamp(1)).toLocalDateTime();
+                    if (!delFormulario(rs.getString("ID_REP"), rs.getBoolean("ES_ABRIR"), rs.getBoolean("CON_ASIGNACION"))) return;
+                    LocalDateTime t = Jornada.aMadrid(rs.getTimestamp("FECHA_FIN")).toLocalDateTime();
                     out.merge(t.toLocalDate(), t.toLocalTime(), (a, b) -> a.isBefore(b) ? a : b);
                 }, idTec, inicio(desde), inicio(hasta.plusDays(1)));
         return out;

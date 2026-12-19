@@ -156,7 +156,7 @@ public class UsuariosController {
                             .map(p -> u.conHorario(p.desde(), ValidacionHorario.diasDe(p.horario())))
                             .orElse(u);
             Set<LocalDate> d = ausencias.get(u.idTec());
-            if (d == null || d.isEmpty()) return v;
+            if (d == null || d.isEmpty() || !u.roles().contains(Rol.TECNICO.name())) return v;
             com.reparaciones.servidor.util.Periodos suyos =
                     periodos.getOrDefault(u.idTec(), new com.reparaciones.servidor.util.Periodos(List.of()));
             Ausencias.Tramo t = Ausencias.proximo(Ausencias.tramos(d, Ausencias.laborable(suyos, festivos)), hoy);
