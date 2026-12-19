@@ -1,5 +1,6 @@
 package com.reparaciones.servidor.rendimiento;
 
+import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.reparaciones.servidor.dao.DificultadPuntosDAO;
 import com.reparaciones.servidor.dao.HorarioDAO;
 import com.reparaciones.servidor.dao.LogDAO;
@@ -31,6 +32,7 @@ class RendimientoCambiosTest {
     final CalendarioLaboral calendario = mock(CalendarioLaboral.class);
     final TecnicoDAO tecnicoDao = mock(TecnicoDAO.class);
     final LogDAO logDao = mock(LogDAO.class);
+    final AusenciaDAO ausenciaDao = mock(AusenciaDAO.class);
     RendimientoService s;
 
     static DificultadPuntosDAO.FilaPuntos fila(String clave, double puntos, Double erp, boolean aMano) {
@@ -38,7 +40,7 @@ class RendimientoCambiosTest {
     }
 
     @BeforeEach void montar() {
-        s = new RendimientoService(dao, puntosDao, horarioDao, calendario, tecnicoDao, logDao,
+        s = new RendimientoService(dao, puntosDao, horarioDao, calendario, tecnicoDao, logDao, ausenciaDao,
                 Clock.fixed(HOY.atTime(10, 0).atZone(Jornada.MADRID).toInstant(), Jornada.MADRID));
         when(puntosDao.getValores()).thenReturn(Valores.v7().mapa());
         when(puntosDao.getFilas()).thenReturn(List.of(fila("pantalla", 1.47, 1.47, false), fila("otro", 0.75, 1.2, true),

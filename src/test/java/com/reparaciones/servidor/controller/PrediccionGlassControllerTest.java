@@ -136,6 +136,15 @@ class PrediccionGlassControllerTest {
                 .andExpect(jsonPath("$.idTec").value(2));
     }
 
+    @Test void laGlassAutomaticaNoLeDaNadaAQuienNoViene() throws Exception {
+        // dos técnicos de glass activos, 1 y 2, sin carga; el 1 no viene hoy
+        dosHabilitados();
+        when(ausenciaDao.ausentesEl(any())).thenReturn(java.util.Set.of(1));
+        predecir(supertecnico(), """
+                {"imei":"350000000000001","conCliente":false,"verdes":[]}""")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.idTec").value(2));
+    }
+
     @Test void imeiNuloEs422() throws Exception {
         // Con candidatos y asignaciones abiertas de por medio para que, sin la validación, PrediccionGlass.elegir
         // llegue a comparar el imei (null) contra r.getImei() y reviente con NPE (500) en vez de devolver 422.

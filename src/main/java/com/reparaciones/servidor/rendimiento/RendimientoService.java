@@ -1,5 +1,6 @@
 package com.reparaciones.servidor.rendimiento;
 
+import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.reparaciones.servidor.dao.DificultadPuntosDAO;
 import com.reparaciones.servidor.dao.HorarioDAO;
 import com.reparaciones.servidor.dao.LogDAO;
@@ -48,6 +49,7 @@ public class RendimientoService {
     private final CalendarioLaboral calendario;
     private final TecnicoDAO tecnicoDao;
     private final LogDAO logDao;
+    private final AusenciaDAO ausenciaDao;
     private final Clock clock;
 
     private record Cache(LocalDate dia, long gen, VistaTecnicos vista) {}
@@ -57,18 +59,19 @@ public class RendimientoService {
 
     @Autowired
     public RendimientoService(RendimientoDAO dao, DificultadPuntosDAO puntosDao, HorarioDAO horarioDao,
-                              CalendarioLaboral calendario, TecnicoDAO tecnicoDao, LogDAO logDao) {
-        this(dao, puntosDao, horarioDao, calendario, tecnicoDao, logDao, Clock.system(Jornada.MADRID));
+                              CalendarioLaboral calendario, TecnicoDAO tecnicoDao, LogDAO logDao, AusenciaDAO ausenciaDao) {
+        this(dao, puntosDao, horarioDao, calendario, tecnicoDao, logDao, ausenciaDao, Clock.system(Jornada.MADRID));
     }
 
     RendimientoService(RendimientoDAO dao, DificultadPuntosDAO puntosDao, HorarioDAO horarioDao, CalendarioLaboral calendario,
-                       TecnicoDAO tecnicoDao, LogDAO logDao, Clock clock) {
+                       TecnicoDAO tecnicoDao, LogDAO logDao, AusenciaDAO ausenciaDao, Clock clock) {
         this.dao = dao;
         this.puntosDao = puntosDao;
         this.horarioDao = horarioDao;
         this.calendario = calendario;
         this.tecnicoDao = tecnicoDao;
         this.logDao = logDao;
+        this.ausenciaDao = ausenciaDao;
         this.clock = clock;
     }
 
@@ -102,6 +105,11 @@ public class RendimientoService {
         return new Datos(ev, conCliente);
     }
 
+    /** Días que no viene cada técnico entre dos días (incluidos), spec §17. */
+    DiasAusente ausencias(LocalDate desde, LocalDate hasta) {
+        return DiasAusente.de(ausenciaDao.entre(desde, hasta));
+    }
+
     /** Papel de cada técnico activo con el rol Técnico (en el orden de TecnicoDAO). */
     Map<Integer, Papel> papeles() {
         Map<Integer, String> guardados = dao.papeles();
@@ -117,9 +125,9 @@ public class RendimientoService {
         Valores v = valores();
         Jornadas.Horarios h = horarios();
         Set<LocalDate> fest = calendario.festivos();
-        List<Evento> ev = hasta.isBefore(desde) ? List.of()
-                : datos(desde.minusDays(v.unionDias()), hasta, v, h, fest).eventos();
-        Map<Integer, Niveles.Ritmo> ritmos = Niveles.ritmo(ev, h, fest, desde, hasta);
+        Map<Integer, Niveles.Ritmo> ritmos = hasta.isBefore(desde) ? Map.of()
+                : Niveles.ritmo(datos(desde.minusDays(v.unionDias()), hasta, v, h, fest).eventos(), h, fest, desde, hasta,
+                        ausencias(desde, hasta));
         List<Niveles.Nivel> niveles = Niveles.calcular(ritmos, papeles(), dao.parametros());
         dao.guardarNiveles(mes, niveles, ritmos);
         invalidar();
@@ -270,10 +278,11 @@ public class RendimientoService {
         Set<LocalDate> fest = calendario.festivos();
         LocalDate desde = (iniMesAnt.isBefore(iniSemAnt) ? iniMesAnt : iniSemAnt).minusDays(v.unionDias());
         List<Evento> ev = datos(desde, ayer, v, h, fest).eventos();
-        Map<Integer, Niveles.Ritmo> mes = iniMes.isAfter(ayer) ? Map.of() : Niveles.ritmo(ev, h, fest, iniMes, ayer);
-        Map<Integer, Niveles.Ritmo> mesAnt = Niveles.ritmo(ev, h, fest, iniMesAnt, iniMes.minusDays(1));
-        Map<Integer, Niveles.Ritmo> sem = iniSem.isAfter(ayer) ? Map.of() : Niveles.ritmo(ev, h, fest, iniSem, ayer);
-        Map<Integer, Niveles.Ritmo> semAnt = Niveles.ritmo(ev, h, fest, iniSemAnt, iniSem.minusDays(1));
+        DiasAusente aus = ausencias(iniMesAnt.isBefore(iniSemAnt) ? iniMesAnt : iniSemAnt, ayer);
+        Map<Integer, Niveles.Ritmo> mes = iniMes.isAfter(ayer) ? Map.of() : Niveles.ritmo(ev, h, fest, iniMes, ayer, aus);
+        Map<Integer, Niveles.Ritmo> mesAnt = Niveles.ritmo(ev, h, fest, iniMesAnt, iniMes.minusDays(1), aus);
+        Map<Integer, Niveles.Ritmo> sem = iniSem.isAfter(ayer) ? Map.of() : Niveles.ritmo(ev, h, fest, iniSem, ayer, aus);
+        Map<Integer, Niveles.Ritmo> semAnt = Niveles.ritmo(ev, h, fest, iniSemAnt, iniSem.minusDays(1), aus);
         Map<Integer, RendimientoDAO.NivelGuardado> niv = dao.niveles(YearMonth.from(hoy));
         Map<Integer, Papel> pap = papeles();
         Map<Integer, Horario> vigentes = horarioDao.vigentes(hoy);
@@ -396,7 +405,8 @@ public class RendimientoService {
         Valores v = v7 ? Valores.v7() : valores();
         Jornadas.Horarios h = horarios();
         Set<LocalDate> fest = calendario.festivos();
-        Map<Integer, Niveles.Ritmo> r = Niveles.ritmo(datos(desde.minusDays(v.unionDias()), hasta, v, h, fest).eventos(), h, fest, desde, hasta);
+        Map<Integer, Niveles.Ritmo> r = Niveles.ritmo(datos(desde.minusDays(v.unionDias()), hasta, v, h, fest).eventos(), h, fest,
+                desde, hasta, ausencias(desde, hasta));
         Map<Integer, String> papeles = dao.papeles();
         Map<Integer, String> nombres = new LinkedHashMap<>();
         Set<Integer> activos = new HashSet<>();

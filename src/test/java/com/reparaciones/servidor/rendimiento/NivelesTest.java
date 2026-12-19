@@ -51,6 +51,16 @@ class NivelesTest {
         assertEquals(4.0 / 1.875, r.porJornada(), 1e-9);
     }
 
+    @Test void unDiaQueNoVieneNoEsJornadaYSusPuntosNoEntranEnElNivel() {
+        var ev = List.of(e(1, LUN.atTime(10, 0), 1.0, false), e(1, VIE.atTime(10, 0), 3.0, false));
+        DiasAusente aus = DiasAusente.de(Map.of(1, Set.of(VIE)));
+        var r = Niveles.ritmo(ev, TALLER, Set.of(), LUN, VIE, aus).get(1);
+        assertEquals(1.0, r.puntos(), 1e-9);
+        assertEquals(1.125, r.jornadas(), 1e-9);        // solo el lunes (9 h)
+        assertEquals(3.0, r.puntosExtra(), 1e-9);       // lo editado ese día: fuera del nivel, como lo de fuera de horario
+        assertEquals(0.0, r.horasExtra(), 1e-9);        // y no suma horas extra
+    }
+
     @Test void objetivoConLaMediaDelRestoYElMejor() {
         // el ejemplo del spec: media del resto 17,6 y mejor 20,2
         Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.4, 70), 2, r(15.0, 65), 3, r(20.2, 80));

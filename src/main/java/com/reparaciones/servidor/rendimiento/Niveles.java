@@ -45,15 +45,27 @@ public final class Niveles {
     /** Ritmo por técnico entre dos días (incluidos). Los eventos ya llevan puntos y la marca de hora extra. */
     public static Map<Integer, Ritmo> ritmo(List<Evento> marcados, Jornadas.Horarios horarios, Set<LocalDate> festivos,
                                             LocalDate desde, LocalDate hasta) {
-        List<Evento> en = marcados.stream().filter(e -> !e.dia().isBefore(desde) && !e.dia().isAfter(hasta)).toList();
+        return ritmo(marcados, horarios, festivos, desde, hasta, DiasAusente.NINGUNO);
+    }
+
+    /** Ritmo por técnico entre dos días (incluidos). Un día que no viene (spec §7 y §17) no es jornada, y lo que tenga ese
+     *  día (solo puede venir de editar) no entra en su nivel ni en sus horas extra: sus puntos van a puntosExtra, que es lo
+     *  que no cuenta en el nivel pero sí en lo que genera el taller. */
+    public static Map<Integer, Ritmo> ritmo(List<Evento> marcados, Jornadas.Horarios horarios, Set<LocalDate> festivos,
+                                            LocalDate desde, LocalDate hasta, DiasAusente ausente) {
+        List<Evento> cuentan = new ArrayList<>();
         Map<Integer, double[]> acc = new HashMap<>();
-        for (Evento e : en) {
+        for (Evento e : marcados) {
+            if (e.dia().isBefore(desde) || e.dia().isAfter(hasta)) continue;
             double[] a = acc.computeIfAbsent(e.idTec(), k -> new double[4]);
-            if (e.extra()) a[2] += e.puntos(); else a[0] += e.puntos();
+            boolean noVino = ausente.en(e.idTec(), e.dia());
+            if (noVino || e.extra()) a[2] += e.puntos();
+            else a[0] += e.puntos();
+            if (!noVino) cuentan.add(e);
         }
-        for (Jornadas.DiaJornada d : Jornadas.jornadas(en, horarios))
+        for (Jornadas.DiaJornada d : Jornadas.jornadas(cuentan, horarios))
             acc.computeIfAbsent(d.idTec(), k -> new double[4])[1] += d.jornadas();
-        for (Jornadas.HorasExtra h : Jornadas.horasExtra(en, horarios, festivos))
+        for (Jornadas.HorasExtra h : Jornadas.horasExtra(cuentan, horarios, festivos))
             acc.computeIfAbsent(h.idTec(), k -> new double[4])[3] += h.horas();
         Map<Integer, Ritmo> out = new HashMap<>();
         acc.forEach((id, a) -> out.put(id, new Ritmo(a[0], a[1], a[2], a[3])));

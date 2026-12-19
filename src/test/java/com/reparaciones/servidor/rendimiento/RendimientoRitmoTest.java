@@ -1,5 +1,6 @@
 package com.reparaciones.servidor.rendimiento;
 
+import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.reparaciones.servidor.dao.DificultadPuntosDAO;
 import com.reparaciones.servidor.dao.HorarioDAO;
 import com.reparaciones.servidor.dao.LogDAO;
@@ -29,11 +30,12 @@ class RendimientoRitmoTest {
     final CalendarioLaboral calendario = mock(CalendarioLaboral.class);
     final TecnicoDAO tecnicoDao = mock(TecnicoDAO.class);
     final LogDAO logDao = mock(LogDAO.class);
+    final AusenciaDAO ausenciaDao = mock(AusenciaDAO.class);
     final Clock reloj = Clock.fixed(LocalDate.of(2026, 12, 16).atTime(10, 0).atZone(Jornada.MADRID).toInstant(), Jornada.MADRID);
     RendimientoService s;
 
     @BeforeEach void montar() {
-        s = new RendimientoService(dao, puntosDao, horarioDao, calendario, tecnicoDao, logDao, reloj);
+        s = new RendimientoService(dao, puntosDao, horarioDao, calendario, tecnicoDao, logDao, ausenciaDao, reloj);
         when(horarioDao.todos()).thenReturn(Map.of());
         when(horarioDao.vigentes(any())).thenReturn(Map.of());
         when(calendario.festivos()).thenReturn(Set.of());
@@ -56,6 +58,18 @@ class RendimientoRitmoTest {
         var t2 = r.stream().filter(x -> x.idTec() == 2).findFirst().orElseThrow();
         assertEquals("APOYO", t2.papel());
         assertEquals(0.0, t2.puntos(), 1e-9);
+    }
+
+    @Test void unDiaQueNoVieneNoEsJornadaEnElRitmoDelRango() {
+        when(dao.filas(LocalDate.of(2026, 11, 27), LocalDate.of(2026, 11, 30))).thenReturn(List.of(new RendimientoDAO.Fila(
+                new FilaTrabajo("R1", 1, "350000000000001", LocalDateTime.of(2026, 11, 30, 10, 0), "bati13", null), false)));
+        when(ausenciaDao.entre(LocalDate.of(2026, 11, 30), LocalDate.of(2026, 11, 30)))
+                .thenReturn(Map.of(1, Set.of(LocalDate.of(2026, 11, 30))));
+        var t1 = s.ritmo(LocalDate.of(2026, 11, 30), LocalDate.of(2026, 11, 30), true).stream()
+                .filter(x -> x.idTec() == 1).findFirst().orElseThrow();
+        assertEquals(0.0, t1.puntos(), 1e-9);
+        assertEquals(0.0, t1.jornadas(), 1e-9);
+        assertEquals(1.0, t1.puntosExtra(), 1e-9);   // lo editado ese día sale aparte: el script lo enseña como diferencia
     }
 
     @Test void sinGrupoGuardadoVaEnTaller() {

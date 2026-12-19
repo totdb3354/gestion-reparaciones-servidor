@@ -182,14 +182,15 @@ public class ReparacionController {
                     CargaPuntos.Fila p = enPuntos == null ? null : enPuntos.get(t.getIdTec());
                     double pctHecho = p == null ? dt.pctHecho() : p.pctHecho();
                     double pctPendiente = p == null ? dt.pctPendiente() : p.pctPendiente();
-                    boolean conPuntos = verPuntos && p != null;
+                    boolean ausente = estado.ausentes().contains(t.getIdTec());
+                    boolean conPuntos = verPuntos && p != null && !ausente;
                     var nivel = conPuntos ? carga.niveles().get(t.getIdTec()) : null;
                     return new CargaTecnicosRespuesta.FilaCarga(
-                            t.getIdTec(), t.getNombre(), pctHecho, pctPendiente,
+                            t.getIdTec(), t.getNombre(), ausente ? 0 : pctHecho, ausente ? 0 : pctPendiente,
                             dto(dt.hecho()), dto(dt.pendiente()), dt.sinJornada(), horas, horario.propio(),
                             conPuntos ? p.hecho() : null, conPuntos ? p.pendiente() : null, conPuntos ? p.cien() : null,
                             conPuntos ? carga.objetivoDia().get(t.getIdTec()) : null,
-                            conPuntos ? (nivel == null || nivel.usaMediana()) : null);
+                            conPuntos ? (nivel == null || nivel.usaMediana()) : null, ausente);
                 })
                 .toList();
     }

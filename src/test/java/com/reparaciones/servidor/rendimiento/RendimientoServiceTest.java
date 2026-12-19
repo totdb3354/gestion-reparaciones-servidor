@@ -1,5 +1,6 @@
 package com.reparaciones.servidor.rendimiento;
 
+import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.reparaciones.servidor.dao.DificultadPuntosDAO;
 import com.reparaciones.servidor.dao.HorarioDAO;
 import com.reparaciones.servidor.dao.LogDAO;
@@ -32,11 +33,12 @@ class RendimientoServiceTest {
     final CalendarioLaboral calendario = mock(CalendarioLaboral.class);
     final TecnicoDAO tecnicoDao = mock(TecnicoDAO.class);
     final LogDAO logDao = mock(LogDAO.class);
+    final AusenciaDAO ausenciaDao = mock(AusenciaDAO.class);
     final Clock reloj = Clock.fixed(HOY.atTime(10, 0).atZone(Jornada.MADRID).toInstant(), Jornada.MADRID);
     RendimientoService s;
 
     @BeforeEach void montar() {
-        s = new RendimientoService(dao, puntosDao, horarioDao, calendario, tecnicoDao, logDao, reloj);
+        s = new RendimientoService(dao, puntosDao, horarioDao, calendario, tecnicoDao, logDao, ausenciaDao, reloj);
         when(puntosDao.getValores()).thenReturn(Valores.v7().mapa());
         when(horarioDao.todos()).thenReturn(Map.of());
         when(horarioDao.vigentes(any())).thenReturn(Map.of());
@@ -98,6 +100,37 @@ class RendimientoServiceTest {
         when(dao.estimacionVigente()).thenReturn(Map.of());
         var c = s.cargaDeHoy(List.of(), tecnicoDao.getAllActivos(), id -> 8.0);
         assertEquals(16.0, c.total().get(2).cien(), 1e-9);
+    }
+
+    @Test void rehacerElMesLeeLosDiasQueNoVieneDeLaVentana() {
+        s.rehacerMes(DIC);
+        verify(ausenciaDao).entre(LocalDate.of(2026, 7, 6), LocalDate.of(2026, 11, 30));
+    }
+
+    @Test void unDiaQueNoVieneNoCuentaEnElEsteMesDeLaVista() {
+        LocalDate lun = LocalDate.of(2026, 12, 14), mar = LocalDate.of(2026, 12, 15);
+        when(dao.filas(any(), any())).thenReturn(List.of(
+                new RendimientoDAO.Fila(new FilaTrabajo("R1", 1, A, lun.atTime(10, 0), "bati13", null), false),
+                new RendimientoDAO.Fila(new FilaTrabajo("R2", 1, "350000000000002", mar.atTime(10, 0), "bati13", null), false)));
+        when(ausenciaDao.entre(any(), any())).thenReturn(Map.of(1, Set.of(mar)));
+        var f = s.vistaTecnicos().filas().stream().filter(x -> x.idTec() == 1).findFirst().orElseThrow();
+        assertEquals(1.0 / 1.125, f.estaSemana(), 1e-9);   // solo el lunes es jornada
+        assertEquals(2.0, s.vistaTecnicos().produccion().puntos(), 1e-9);   // lo que genera el taller cuenta los dos
+    }
+
+    @Test void losPuntosDelDiaQueNoVieneNoSubenSuRitmo() {
+        // la prueba de arriba da lo mismo con y sin el día (1 / 1,125 = 2 / 2,25): aquí el martes tiene más puntos
+        LocalDate lun = LocalDate.of(2026, 12, 14), mar = LocalDate.of(2026, 12, 15);
+        when(dao.filas(any(), any())).thenReturn(List.of(
+                new RendimientoDAO.Fila(new FilaTrabajo("R1", 1, A, lun.atTime(10, 0), "bati13", null), false),
+                new RendimientoDAO.Fila(new FilaTrabajo("R2", 1, "350000000000002", mar.atTime(10, 0), "bati13", null), false),
+                new RendimientoDAO.Fila(new FilaTrabajo("R3", 1, "350000000000003", mar.atTime(11, 0), "bati13", null), false)));
+        when(ausenciaDao.entre(any(), any())).thenReturn(Map.of(1, Set.of(mar)));
+        var v = s.vistaTecnicos();
+        var f = v.filas().stream().filter(x -> x.idTec() == 1).findFirst().orElseThrow();
+        assertEquals(1.0 / 1.125, f.estaSemana(), 1e-9);
+        assertEquals(1.0 / 1.125, f.esteMes(), 1e-9);
+        assertEquals(3.0, v.produccion().puntos(), 1e-9);
     }
 
     @Test void laVistaSeGuardaHastaQueSeInvalida() {

@@ -25,7 +25,9 @@ import java.util.List;
 
 import static org.hamcrest.Matchers.closeTo;
 import static org.hamcrest.Matchers.everyItem;
+import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -306,6 +308,23 @@ class CargaTecnicosControllerTest {
                     .andExpect(jsonPath("$.total[?(@.idTec == 1)].objetivoDia").value(19.125))
                     .andExpect(jsonPath("$.total[?(@.idTec == 1)].usaMediana").value(false))
                     .andExpect(jsonPath("$.total[?(@.idTec == 2)].usaMediana").value(true));
+    }
+
+    @Test void quienNoVieneHoySaleAusenteSinPorcentajesNiPuntos() throws Exception {
+        mockearTecnicosActivos();
+        // el 2 con % y puntos distintos de cero, para que el «ausente» se note
+        var fila1 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(1, 9.0, 3.0, 18.0, 50.0, 16.6667);
+        var fila2 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(2, 4.0, 2.0, 16.0, 25.0, 12.5);
+        when(rendimiento.cargaDeHoy(any(), any(), any())).thenReturn(new com.reparaciones.servidor.rendimiento.RendimientoService.CargaHoy(
+                java.util.Map.of(1, fila1, 2, fila2), java.util.Map.of(1, fila1, 2, fila2), java.util.Map.of(), java.util.Map.of()));
+        when(ausenciaDao.ausentesEl(any())).thenReturn(java.util.Set.of(2));
+        mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", rendimiento()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total[?(@.idTec == 2)].ausente", hasItem(true)))
+                .andExpect(jsonPath("$.total[?(@.idTec == 2)].pctHecho", hasItem(0.0)))
+                .andExpect(jsonPath("$.total[?(@.idTec == 2)].puntosCien", hasItem(nullValue())))
+                .andExpect(jsonPath("$.total[?(@.idTec == 1)].ausente", hasItem(false)))
+                .andExpect(jsonPath("$.pedidos[?(@.idTec == 2)].ausente", hasItem(true)));
     }
 
     @Test void siLosPuntosFallanVaLaCargaDeAntes() throws Exception {
