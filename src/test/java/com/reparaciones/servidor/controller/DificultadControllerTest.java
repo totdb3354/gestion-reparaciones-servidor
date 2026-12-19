@@ -44,7 +44,7 @@ class DificultadControllerTest {
 
     @Test void elLogLlevaTresDecimales() {
         when(dao.getValores()).thenReturn(Map.of("glass", 0.5));
-        when(dao.actualizar("glass", 0.625)).thenReturn(1);
+        when(dao.fijarAMano("glass", 0.625)).thenReturn(1);
         ctl.actualizarValores(List.of(new ValorDificultad("glass", 0.625)), admin);
         verify(logDao).insertar(eq(1), eq("EDITAR_PUNTOS"), contains("glass: 0,5 -> 0,625"));
     }
@@ -74,14 +74,22 @@ class DificultadControllerTest {
     }
 
     @Test void unaClaveMedibleSeFijaAManoYUnaNoMedibleSeActualizaSinMarca() {
-        when(dao.getValores()).thenReturn(Map.of("bateria", 1.0, "glass", 0.5));
+        when(dao.getValores()).thenReturn(Map.of("bateria", 1.0, "revision", 0.2));
         when(rendimiento.hoy()).thenReturn(LocalDate.of(2026, 12, 16));
-        ctl.actualizarValores(List.of(new ValorDificultad("bateria", 2.0), new ValorDificultad("glass", 0.75)), admin);
+        ctl.actualizarValores(List.of(new ValorDificultad("bateria", 2.0), new ValorDificultad("revision", 0.25)), admin);
         verify(dao).fijarAMano("bateria", 2.0);
-        verify(dao, never()).fijarAMano(eq("glass"), anyDouble());
-        verify(dao).actualizar("glass", 0.75);
+        verify(dao, never()).fijarAMano(eq("revision"), anyDouble());
+        verify(dao).actualizar("revision", 0.25);
         verify(dao, never()).actualizar(eq("bateria"), anyDouble());
         verify(rendimiento).rehacerMes(java.time.YearMonth.of(2026, 12));
+    }
+
+    @Test void glassMarcoYLaserQuedanAManoPorqueLosIgualaElErp() {
+        when(dao.getValores()).thenReturn(Map.of("glass", 0.625, "laser", 0.25));
+        ctl.actualizarValores(List.of(new ValorDificultad("glass", 0.7), new ValorDificultad("laser", 0.3)), admin);
+        verify(dao).fijarAMano("glass", 0.7);
+        verify(dao).fijarAMano("laser", 0.3);
+        verify(dao, never()).actualizar(anyString(), anyDouble());
     }
 
     @Test void sinCambiosNoRehaceElMes() {

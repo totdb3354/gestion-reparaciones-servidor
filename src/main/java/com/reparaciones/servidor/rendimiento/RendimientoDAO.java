@@ -160,6 +160,25 @@ public class RendimientoDAO {
                     CLAVES_OBJ.get(i), (int) Math.round(v[i]));
     }
 
+    // ── Igualación de glass, marco y láser (spec §10.3) ───────────────────────
+
+    public boolean hayIgualacion(YearMonth mes) {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM Igualacion_glass WHERE MES = ?", Integer.class, mes.toString());
+        return n != null && n > 0;
+    }
+
+    public void guardarIgualacion(YearMonth mes, IgualacionGlass.Medida m) {
+        jdbc.update("REPLACE INTO Igualacion_glass (MES, R, G, DIAS_R, DIAS_G, FACTOR, CALCULADO_AT) VALUES (?,?,?,?,?,?,NOW())",
+                mes.toString(), m.r(), m.g(), m.diasR(), m.diasG(), m.factor());
+    }
+
+    /** La última medida (el mes más reciente); null si aún no hay ninguna. */
+    public IgualacionGlass.Medida ultimaIgualacion() {
+        List<IgualacionGlass.Medida> l = jdbc.query("SELECT R, G, DIAS_R, DIAS_G FROM Igualacion_glass ORDER BY MES DESC LIMIT 1",
+                (rs, i) -> new IgualacionGlass.Medida(dbl(rs, "R"), dbl(rs, "G"), rs.getInt("DIAS_R"), rs.getInt("DIAS_G")));
+        return l.isEmpty() ? null : l.get(0);
+    }
+
     // ── Papeles y registro ────────────────────────────────────────────────────
 
     public Map<Integer, String> papeles() {
@@ -169,10 +188,12 @@ public class RendimientoDAO {
         return out;
     }
 
-    /** Últimos cambios de las tablas, los objetivos y los papeles, con la calibración del día 1. Fechas como las de Logs. */
+    /** Últimos cambios de las tablas, los objetivos, los papeles y los días que no viene (cambian niveles), con la calibración
+     *  y la igualación del día 1. Fechas como las de Logs. */
     public List<Cambio> registro(int limite) {
         return jdbc.query("SELECT FECHA, NOMBRE_USUARIO, ACCION, DETALLE FROM Log_Actividad WHERE ACCION IN"
-                        + " ('PUNTOS_FILA','ESTIMACION_CARGA','OBJETIVOS_RENDIMIENTO','CALIBRACION_PUNTOS','PAPEL_ESTADISTICA')"
+                        + " ('PUNTOS_FILA','ESTIMACION_CARGA','OBJETIVOS_RENDIMIENTO','CALIBRACION_PUNTOS','PAPEL_ESTADISTICA',"
+                        + "'IGUALACION_GLASS','AUSENCIA')"
                         + " ORDER BY FECHA DESC, ID_LOG DESC LIMIT ?",
                 (rs, i) -> new Cambio(rs.getTimestamp("FECHA").toLocalDateTime(), rs.getString("NOMBRE_USUARIO"),
                         rs.getString("ACCION"), rs.getString("DETALLE")), limite);

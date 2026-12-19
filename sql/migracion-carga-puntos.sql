@@ -94,6 +94,17 @@ CREATE TABLE Ausencia (
     CONSTRAINT FK_AUSENCIA_TEC FOREIGN KEY (ID_TEC) REFERENCES Tecnico (ID_TEC) ON DELETE CASCADE
 );
 
+-- Igualación de glass, marco y láser del día 1 (spec §10.3): la medida de cada mes, para la pestaña «Puntos por fila».
+CREATE TABLE Igualacion_glass (
+    MES          CHAR(7)      NOT NULL PRIMARY KEY,   -- '2026-12'
+    R            DECIMAL(6,3) NULL,                   -- puntos por jornada de los días de reparación
+    G            DECIMAL(6,3) NULL,                   -- lo mismo en los días de glass (con la v7)
+    DIAS_R       INT          NOT NULL,
+    DIAS_G       INT          NOT NULL,
+    FACTOR       DECIMAL(6,4) NULL,                   -- NULL: pocos días; se quedó el valor anterior
+    CALCULADO_AT DATETIME     NOT NULL
+);
+
 -- 3) Comprobación ─────────────────────────────────────────────────────────────
 SELECT CLAVE, PUNTOS, PUNTOS_ERP, A_MANO FROM Dificultad_puntos ORDER BY CLAVE;   -- 21 filas, valores v7, A_MANO 0
 SELECT PAPEL_ESTADISTICA, COUNT(*) AS N FROM Tecnico GROUP BY PAPEL_ESTADISTICA;  -- todos TALLER
@@ -101,6 +112,7 @@ SELECT * FROM Carga_estimacion;                                                 
 SELECT CLAVE, VALOR FROM Parametro WHERE CLAVE LIKE 'OBJ_%';                      -- 4 filas
 SELECT FECHA, NOMBRE FROM Calendario_festivo WHERE FECHA BETWEEN '2026-07-06' AND '2026-12-31' ORDER BY FECHA;
 SELECT COUNT(*) AS AUSENCIAS FROM Ausencia;  -- 0
+SELECT COUNT(*) AS IGUALACIONES FROM Igualacion_glass;  -- 0 (la primera la hace la tarea de cada hora)
 
 -- Vuelta atrás a la versión anterior (solo si hace falta):
 --   1. DELETE FROM Usuario_Rol WHERE ROL = 'RENDIMIENTO';   -- la versión anterior no conoce el rol y esa persona no podría entrar

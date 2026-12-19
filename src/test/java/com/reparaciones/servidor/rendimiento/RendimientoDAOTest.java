@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowCallbackHandler;
+import org.springframework.jdbc.core.RowMapper;
 
 import java.time.YearMonth;
 import java.util.List;
@@ -38,6 +39,18 @@ class RendimientoDAOTest {
     @Test void sinParametrosGuardadosVanLosDeFabrica() {
         assertEquals(Niveles.Parametros.porDefecto(), dao.parametros());
         verify(jdbc).query(contains("OBJ_PESO_MEDIA"), any(RowCallbackHandler.class));
+    }
+
+    @Test void elRegistroIncluyeLaIgualacionYLosDiasQueNoViene() {
+        dao.registro(30);
+        verify(jdbc).query(argThat((String q) -> q.contains("'IGUALACION_GLASS'") && q.contains("'AUSENCIA'")
+                && q.contains("'CALIBRACION_PUNTOS'") && q.contains("'PUNTOS_FILA'")), any(RowMapper.class), eq(30));
+    }
+
+    @Test void laIgualacionSeGuardaPorMesConSuFactor() {
+        dao.guardarIgualacion(DIC, new IgualacionGlass.Medida(16.4, 15.1, 412, 184));
+        verify(jdbc).update(contains("REPLACE INTO Igualacion_glass"), eq("2026-12"), eq(16.4), eq(15.1), eq(412), eq(184),
+                eq(16.4 / 15.1));
     }
 
     @Test void lasFilasSonDeRGYPCerradas() {

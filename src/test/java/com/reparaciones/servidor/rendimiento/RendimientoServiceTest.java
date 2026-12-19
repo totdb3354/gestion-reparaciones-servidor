@@ -12,6 +12,7 @@ import com.reparaciones.servidor.pedidos.CalendarioLaboral;
 import com.reparaciones.servidor.util.Jornada;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.*;
 import java.util.*;
@@ -49,6 +50,7 @@ class RendimientoServiceTest {
         when(dao.parametros()).thenReturn(Niveles.Parametros.porDefecto());
         when(dao.filas(any(), any())).thenReturn(List.of());
         when(dao.asignacionesCerradas(any(), any())).thenReturn(List.of());
+        when(dao.hayIgualacion(any())).thenReturn(true);
     }
 
     @Test void sinNivelesDelMesCalibraYLosCalcula() {
@@ -240,7 +242,7 @@ class RendimientoServiceTest {
         when(dao.estimacionCalculadaEl()).thenReturn(HOY.minusDays(1));
         doThrow(new RuntimeException("sin base")).when(dao).guardarNiveles(any(), any(), any());
         when(puntosDao.getFilas()).thenReturn(List.of(), List.of(new DificultadPuntosDAO.FilaPuntos(
-                "bati13", 1.0, 1.0, false, 15.0, 30, HOY.atTime(10, 1))));
+                "bateria", 1.0, 1.0, false, 15.0, 30, HOY.atTime(10, 1))));   // una medible: calibradoEsteMes solo mira esas
         s.tareaHoraria();
         s.tareaHoraria();
         verify(logDao, times(1)).insertarIntento(eq("ERP"), eq("CALIBRACION_PUNTOS"), anyString());
@@ -286,6 +288,99 @@ class RendimientoServiceTest {
         when(dao.niveles(DIC)).thenReturn(Map.of());
         when(dao.estimacionVigente()).thenReturn(Map.of());
         assertThrows(IllegalStateException.class, () -> s.cargaDeHoy(List.of(), tecnicoDao.getAllActivos(), id -> 8.0));
+    }
+
+    @Test void elDiaUnoIgualaDespuesDeCalibrarYRehaceElMes() {
+        when(dao.hayNiveles(DIC)).thenReturn(true);
+        when(dao.hayIgualacion(DIC)).thenReturn(false);
+        when(dao.estimacionCalculadaEl()).thenReturn(HOY);
+        when(puntosDao.getFilas()).thenReturn(List.of(new DificultadPuntosDAO.FilaPuntos("bateria", 1, 1.0, false, 20.0, 40,
+                LocalDateTime.of(2026, 12, 1, 7, 0))));
+        s.tareaHoraria();
+        verify(dao).guardarIgualacion(eq(DIC), any());
+        verify(logDao).insertarIntento(eq("ERP"), eq("IGUALACION_GLASS"), contains("pocos días"));
+        verify(puntosDao, never()).guardarIgualado(any(), anyDouble());     // sin datos: se quedan los valores
+        verify(dao).guardarNiveles(eq(DIC), any(), anyMap());              // aunque ya hubiera niveles
+    }
+
+    @Test void conNivelesCalibracionEIgualacionDelMesNoRehaceNada() {
+        when(dao.hayNiveles(DIC)).thenReturn(true);
+        when(dao.estimacionCalculadaEl()).thenReturn(HOY);
+        when(puntosDao.getFilas()).thenReturn(List.of(new DificultadPuntosDAO.FilaPuntos("bateria", 1, 1.0, false, 20.0, 40,
+                LocalDateTime.of(2026, 12, 1, 0, 30))));   // 00:30 de Madrid del día 1
+        s.tareaHoraria();
+        verify(logDao, never()).insertarIntento(any(), eq("CALIBRACION_PUNTOS"), any());
+        verify(dao, never()).guardarNiveles(any(), any(), any());
+    }
+
+    @Test void calibradoEsteMesSoloMiraLasMedibles() {
+        when(puntosDao.getFilas()).thenReturn(List.of(new DificultadPuntosDAO.FilaPuntos("glass", 0.679, 0.679, false, null, null,
+                LocalDateTime.of(2026, 12, 1, 7, 0))));
+        assertFalse(s.calibradoEsteMes());
+    }
+
+    @Test void laTablaDiceComoSeIguala() {
+        when(puntosDao.getFilas()).thenReturn(List.of(new DificultadPuntosDAO.FilaPuntos("glass", 0.679, 0.679, false, null, null, null)));
+        when(dao.ultimaIgualacion()).thenReturn(new IgualacionGlass.Medida(16.4, 15.1, 412, 184));
+        var f = s.tablaPuntos().filas().stream().filter(x -> x.clave().equals("glass")).findFirst().orElseThrow();
+        assertTrue(f.medible());
+        assertEquals("igualado: día de glass 15,1 → día de reparación 16,4 (factor 1,09; 184 y 412 días)", f.igualado());
+    }
+
+    @Test void elDetalleDeLaIgualacionDiceAntesYDespuesYLoPuestoAMano() {
+        var med = new IgualacionGlass.Medida(16.4, 15.1, 412, 184);
+        var antes = List.of(
+                new DificultadPuntosDAO.FilaPuntos("glass", 0.625, null, false, null, null, null),
+                new DificultadPuntosDAO.FilaPuntos("marco", 0.625, null, false, null, null, null),
+                new DificultadPuntosDAO.FilaPuntos("laser", 0.25, null, false, null, null, null));
+        var despues = List.of(
+                new DificultadPuntosDAO.FilaPuntos("glass", 0.679, 0.679, false, null, null, null),
+                new DificultadPuntosDAO.FilaPuntos("marco", 0.679, 0.679, false, null, null, null),
+                new DificultadPuntosDAO.FilaPuntos("laser", 0.272, 0.272, false, null, null, null));
+        assertEquals("Igualación de glass: día de glass 15,1 → día de reparación 16,4 (factor 1,09; 184 y 412 días). "
+                + "glass 0,625 → 0,679; marco 0,625 → 0,679; laser 0,25 → 0,272",
+                RendimientoService.detalleIgualacion(med, antes, despues));
+        var aMano = List.of(
+                new DificultadPuntosDAO.FilaPuntos("glass", 0.7, 0.679, true, null, null, null),
+                new DificultadPuntosDAO.FilaPuntos("marco", 0.625, 0.625, false, null, null, null),
+                new DificultadPuntosDAO.FilaPuntos("laser", 0.25, 0.25, false, null, null, null));
+        assertEquals("Igualación de glass: día de glass 15,1 → día de reparación 16,4 (factor 1,09; 184 y 412 días). "
+                + "glass 0,7 (a mano; el ERP calcula 0,679)",
+                RendimientoService.detalleIgualacion(med, antes, aMano));
+        assertEquals("Igualación de glass: pocos días para igualar (12 de glass y 40 de reparación; hacen falta 30 de cada). "
+                + "Se quedan los valores de antes",
+                RendimientoService.detalleIgualacion(new IgualacionGlass.Medida(16.2, 15.0, 40, 12), antes, antes));
+    }
+
+    @Test void conFactorGuardaLosTresValoresDelErp() {
+        // 30 días de reparación (técnico 1) y 30 de glass (técnico 3) desde el lunes 06/07/2026, todos del grupo Taller
+        when(tecnicoDao.getAllActivos()).thenReturn(List.of(new Tecnico(1, "Técnico A", true, true, false),
+                new Tecnico(3, "Técnico C", true, true, false)));
+        when(dao.papeles()).thenReturn(Map.of(1, "TALLER", 3, "TALLER"));
+        List<RendimientoDAO.Fila> filas = new ArrayList<>();
+        int n = 0;
+        for (LocalDate d = LocalDate.of(2026, 7, 6); n < 30; d = d.plusDays(1)) {
+            if (d.getDayOfWeek().getValue() > 5) continue;
+            n++;
+            filas.add(new RendimientoDAO.Fila(new FilaTrabajo("R" + n, 1, "3500000000001" + (10 + n), d.atTime(10, 0), "bati13", null), false));
+            filas.add(new RendimientoDAO.Fila(new FilaTrabajo("G" + n, 3, "3500000000002" + (10 + n), d.atTime(10, 0), "gi13negra", null), false));
+        }
+        when(dao.filas(any(), any())).thenReturn(filas);
+        var med = s.igualarGlass(DIC);
+        assertEquals(30, med.diasR());
+        assertEquals(30, med.diasG());
+        assertNotNull(med.factor());
+        verify(puntosDao).guardarIgualado(eq("glass"), anyDouble());
+        verify(puntosDao).guardarIgualado(eq("marco"), anyDouble());
+        verify(puntosDao).guardarIgualado(eq("laser"), anyDouble());
+        verify(dao).guardarIgualacion(DIC, med);
+        verify(logDao).insertarIntento(eq("ERP"), eq("IGUALACION_GLASS"), startsWith("Igualación de glass: día de glass"));
+    }
+
+    @Test void laEscalaDeGlassValidaElRango() {
+        var e = assertThrows(ResponseStatusException.class,
+                () -> s.escalaGlass(LocalDate.of(2026, 1, 1), LocalDate.of(2027, 3, 1), true));
+        assertEquals("Rango de 1 a 400 días.", e.getReason());
     }
 
     @Test void laTareaSePuedeApagarConLaPropiedad() {

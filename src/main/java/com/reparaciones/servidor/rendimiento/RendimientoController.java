@@ -4,6 +4,7 @@ import com.reparaciones.servidor.security.UsuarioPrincipal;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -29,6 +30,14 @@ public class RendimientoController {
     public List<VistasRendimiento.RitmoTecnico> ritmo(@RequestParam LocalDate desde, @RequestParam LocalDate hasta,
                                                       @RequestParam(defaultValue = "false") boolean v7) {
         return servicio.ritmo(desde, hasta, v7);
+    }
+
+    @GetMapping("/escala-glass")
+    @ApiResponses({@ApiResponse(responseCode = "200"), @ApiResponse(responseCode = "422", content = @Content)})
+    public VistasRendimiento.EscalaGlass escalaGlass(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate desde,
+                                                     @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate hasta,
+                                                     @RequestParam(defaultValue = "false") boolean v7) {
+        return servicio.escalaGlass(desde, hasta, v7);
     }
 
     @GetMapping("/tecnicos")

@@ -3,7 +3,7 @@ package com.reparaciones.servidor.controller;
 import com.reparaciones.servidor.dao.DificultadPuntosDAO;
 import com.reparaciones.servidor.dao.LogDAO;
 import com.reparaciones.servidor.model.ValorDificultad;
-import com.reparaciones.servidor.rendimiento.CalibracionFilas;
+import com.reparaciones.servidor.rendimiento.IgualacionGlass;
 import com.reparaciones.servidor.rendimiento.RendimientoService;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
 import org.springframework.http.HttpStatus;
@@ -56,8 +56,8 @@ public class DificultadController {
         for (ValorDificultad v : valores) {
             double antes = actuales.get(v.getClave());
             if (Math.abs(antes - v.getPuntos()) < 0.001) continue;
-            // Las que se miden por tiempo quedan a mano: si no, la calibración mensual pisaría el cambio.
-            if (CalibracionFilas.MEDIBLES.containsKey(v.getClave())) dao.fijarAMano(v.getClave(), v.getPuntos());
+            // Las que calcula el ERP (medidas por tiempo e igualadas) quedan a mano: si no, el día 1 pisaría el cambio.
+            if (IgualacionGlass.calculaElErp(v.getClave())) dao.fijarAMano(v.getClave(), v.getPuntos());
             else dao.actualizar(v.getClave(), v.getPuntos());
             if (detalle.length() > 0) detalle.append(", ");
             detalle.append(v.getClave()).append(": ")

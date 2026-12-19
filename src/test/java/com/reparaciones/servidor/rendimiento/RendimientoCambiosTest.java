@@ -64,12 +64,25 @@ class RendimientoCambiosTest {
     }
 
     @Test void loQueNoSeMideSeCambiaSinMarcaYNoSePuedeDevolverAlErp() {
-        s.cambiarPuntos(List.of(new VistasRendimiento.CambioValor("glass", 0.7)), 7);
-        verify(puntosDao).actualizar("glass", 0.7);
+        s.cambiarPuntos(List.of(new VistasRendimiento.CambioValor("comb_segunda", 0.6)), 7);
+        verify(puntosDao).actualizar("comb_segunda", 0.6);
         verify(puntosDao, never()).fijarAMano(any(), anyDouble());
         var e = assertThrows(ResponseStatusException.class,
-                () -> s.cambiarPuntos(List.of(new VistasRendimiento.CambioValor("glass", null)), 7));
+                () -> s.cambiarPuntos(List.of(new VistasRendimiento.CambioValor("comb_segunda", null)), 7));
         assertEquals(422, e.getStatusCode().value());
+    }
+
+    @Test void elGlassSePuedeQuitarDeAManoPorqueElErpLoCalcula() {
+        // glass a mano 0,7 con valor del ERP 0,679
+        when(puntosDao.getFilas()).thenReturn(List.of(fila("glass", 0.7, 0.679, true)));
+        s.cambiarPuntos(List.of(new VistasRendimiento.CambioValor("glass", null)), 1);
+        verify(puntosDao).quitarAMano("glass");
+    }
+
+    @Test void elGlassCambiadoQuedaAManoParaQueLaIgualacionNoLoPise() {
+        s.cambiarPuntos(List.of(new VistasRendimiento.CambioValor("glass", 0.7)), 7);
+        verify(puntosDao).fijarAMano("glass", 0.7);
+        verify(puntosDao, never()).actualizar(any(), anyDouble());
     }
 
     @Test void validaAntesDeEscribirNada() {

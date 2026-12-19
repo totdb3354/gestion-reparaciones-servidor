@@ -49,6 +49,9 @@ class RendimientoControllerTest {
     private String tecnico()      { return "Bearer " + jwtUtil.generateToken(new UsuarioPrincipal(8, "tecnico_n", "", "TECNICO", 4)); }
     private String supertecnico() { return "Bearer " + jwtUtil.generateToken(new UsuarioPrincipal(7, "tecnico_f", "", "SUPERTECNICO", 3)); }
     private String admin()        { return "Bearer " + jwtUtil.generateToken(new UsuarioPrincipal(1, "admin", "", "ADMIN", null)); }
+    private String logistica()    {
+        return "Bearer " + jwtUtil.generateToken(new UsuarioPrincipal(10, "logistica_l", "", Set.of(Rol.LOGISTICA), null, 0));
+    }
     private String rendimiento()  {
         return "Bearer " + jwtUtil.generateToken(new UsuarioPrincipal(9, "rendimiento_r", "", Set.of(Rol.RENDIMIENTO), null, 0));
     }
@@ -84,5 +87,15 @@ class RendimientoControllerTest {
         var res = mvc.perform(get("/api/rendimiento/ritmo?desde=2026-11-30&hasta=2026-11-01").header("Authorization", admin()))
                 .andExpect(status().isUnprocessableEntity()).andReturn().getResponse();
         org.junit.jupiter.api.Assertions.assertEquals("Rango de 1 a 400 días.", res.getErrorMessage());
+    }
+
+    @Test void escalaDeGlassSoloParaRendimiento() throws Exception {
+        var desde = java.time.LocalDate.of(2026, 11, 1);
+        var hasta = java.time.LocalDate.of(2026, 11, 30);
+        when(rendimiento.escalaGlass(desde, hasta, true)).thenReturn(new VistasRendimiento.EscalaGlass(16.4, 15.1, 20, 8, null));
+        mvc.perform(get("/api/rendimiento/escala-glass?desde=2026-11-01&hasta=2026-11-30&v7=true").header("Authorization", rendimiento()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.r").value(16.4)).andExpect(jsonPath("$.diasG").value(8));
+        mvc.perform(get("/api/rendimiento/escala-glass?desde=2026-11-01&hasta=2026-11-30&v7=true").header("Authorization", logistica()))
+                .andExpect(status().isForbidden());
     }
 }

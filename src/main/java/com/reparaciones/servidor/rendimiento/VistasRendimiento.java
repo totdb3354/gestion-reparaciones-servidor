@@ -10,11 +10,12 @@ public final class VistasRendimiento {
 
     private VistasRendimiento() {}
 
-    /** Una tarea de la tabla de puntos por fila. medible = el ERP la calcula (si no, solo a mano y sin «×»). */
+    /** Una tarea de la tabla de puntos por fila. medible = el ERP la calcula (si no, solo a mano y sin «×»). igualado = cómo
+     *  se igualó con la línea de reparación (solo glass, marco y láser; spec §10.3). */
     public record FilaPuntosVista(String clave, String nombre, double puntos, @Schema(nullable = true) Double puntosErp,
                                   boolean aMano, boolean medible, boolean principal,
                                   @Schema(nullable = true) Double minutos, @Schema(nullable = true) Integer casos,
-                                  String reconoce) {}
+                                  String reconoce, @Schema(nullable = true) String igualado) {}
 
     public record Regla(String clave, String nombre, double valor, String explicacion) {}
 
@@ -40,4 +41,8 @@ public final class VistasRendimiento {
     /** Ritmo de un técnico en un rango; papel = su grupo actual (para medir la escala por grupo). */
     public record RitmoTecnico(int idTec, String nombre, String papel, double puntos, double jornadas, double puntosExtra,
                                double horasExtra) {}
+
+    /** R y G de un rango (spec §10.3 y §14.3). */
+    public record EscalaGlass(@Schema(nullable = true) Double r, @Schema(nullable = true) Double g, int diasR, int diasG,
+                              @Schema(nullable = true) Double factor) {}
 }

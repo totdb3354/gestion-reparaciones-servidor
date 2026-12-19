@@ -12,6 +12,7 @@ SET NAMES utf8mb4;
 
 SET FOREIGN_KEY_CHECKS = 0;
 
+DROP TABLE IF EXISTS Igualacion_glass;
 DROP TABLE IF EXISTS Ausencia;
 DROP TABLE IF EXISTS Objetivo_mes;
 DROP TABLE IF EXISTS Carga_estimacion;
@@ -891,4 +892,15 @@ CREATE TABLE Ausencia (
     PRIMARY KEY (ID_TEC, FECHA),
     KEY idx_ausencia_fecha (FECHA),
     CONSTRAINT FK_AUSENCIA_TEC FOREIGN KEY (ID_TEC) REFERENCES Tecnico (ID_TEC) ON DELETE CASCADE
+);
+
+-- Igualación de glass, marco y láser del día 1 (spec §10.3): la medida de cada mes, para la pestaña «Puntos por fila».
+CREATE TABLE Igualacion_glass (
+    MES          CHAR(7)      NOT NULL PRIMARY KEY,   -- '2026-12'
+    R            DECIMAL(6,3) NULL,                   -- puntos por jornada de los días de reparación
+    G            DECIMAL(6,3) NULL,                   -- lo mismo en los días de glass (con la v7)
+    DIAS_R       INT          NOT NULL,
+    DIAS_G       INT          NOT NULL,
+    FACTOR       DECIMAL(6,4) NULL,                   -- NULL: pocos días; se quedó el valor anterior
+    CALCULADO_AT DATETIME     NOT NULL
 );

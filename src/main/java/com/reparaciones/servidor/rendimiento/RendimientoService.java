@@ -140,10 +140,7 @@ public class RendimientoService {
         Valores v = valores();
         Jornadas.Horarios h = horarios();
         List<Evento> ev = datos(desde.minusDays(v.unionDias()), hasta, v, h, calendario.festivos()).eventos();
-        Set<Integer> tecs = papeles().entrySet().stream()
-                .filter(e -> e.getValue().cuentaEnEquipo())
-                .map(Map.Entry::getKey).collect(Collectors.toSet());
-        Map<String, CalibracionFilas.Medida> medidas = CalibracionFilas.medir(ev, hasta, tecs);
+        Map<String, CalibracionFilas.Medida> medidas = CalibracionFilas.medir(ev, hasta, equipo());
         String detalle = detalleCalibracion(medidas, puntosDao.getFilas());
         medidas.forEach((clave, m) -> puntosDao.guardarErp(clave, m.puntos(), m.minutos(), m.casos()));
         logDao.insertarIntento(ACTOR, "CALIBRACION_PUNTOS", detalle);
@@ -167,11 +164,76 @@ public class RendimientoService {
         return det.length() == 0 ? "sin cambios en los puntos (medidas: " + medidas.size() + ")" : det.toString();
     }
 
-    /** Ya se calibró este mes: alguna clave tiene CALCULADO_AT en el mes en curso (estado guardado, no depende de los niveles). */
+    /** Ya se calibró este mes: alguna clave medible por tiempo tiene CALCULADO_AT en el mes en curso (estado guardado, no
+     *  depende de los niveles). Las igualadas no cuentan: su CALCULADO_AT lo pone la igualación, no la calibración. */
     boolean calibradoEsteMes() {
         YearMonth mes = YearMonth.from(hoy());
-        return puntosDao.getFilas().stream().map(DificultadPuntosDAO.FilaPuntos::calculadoAt)
-                .anyMatch(t -> t != null && YearMonth.from(t).equals(mes));
+        return puntosDao.getFilas().stream().filter(f -> CalibracionFilas.MEDIBLES.containsKey(f.clave()))
+                .map(DificultadPuntosDAO.FilaPuntos::calculadoAt).anyMatch(t -> t != null && YearMonth.from(t).equals(mes));
+    }
+
+    /** Técnicos activos del grupo Taller (el apoyo no entra en la calibración ni en la igualación). */
+    Set<Integer> equipo() {
+        return papeles().entrySet().stream().filter(e -> e.getValue().cuentaEnEquipo()).map(Map.Entry::getKey)
+                .collect(Collectors.toSet());
+    }
+
+    /** Igualación del día 1 (spec §10.3), después de la calibración. Ventana: la del nivel (6 meses, desde el suelo). Equipo:
+     *  los técnicos activos del grupo Taller. Tabla: la vigente, con glass, marco y láser en su v7 (G se mide en v7; en los
+     *  días de reparación casi no pesan). Con factor, guarda el valor del ERP de las tres (sin tocar las puestas a mano). La
+     *  medida se guarda siempre y va al Log con antes y después. */
+    public IgualacionGlass.Medida igualarGlass(YearMonth mes) {
+        LocalDate desde = Niveles.desde(mes), hasta = Niveles.hasta(mes);
+        Map<String, Double> m = new HashMap<>(puntosDao.getValores());
+        Map<String, Double> v7 = Valores.v7().mapa();
+        for (String c : IgualacionGlass.CLAVES) m.put(c, v7.get(c));
+        Valores v = new Valores(m);
+        Jornadas.Horarios h = horarios();
+        Set<LocalDate> fest = calendario.festivos();
+        List<Evento> ev = hasta.isBefore(desde) ? List.of() : datos(desde.minusDays(v.unionDias()), hasta, v, h, fest).eventos();
+        IgualacionGlass.Medida med = IgualacionGlass.medir(ev, h, equipo(), ausencias(desde, hasta), desde, hasta);
+        List<DificultadPuntosDAO.FilaPuntos> antes = puntosDao.getFilas();
+        if (med.factor() != null) IgualacionGlass.valores(med.factor()).forEach(puntosDao::guardarIgualado);
+        dao.guardarIgualacion(mes, med);
+        logDao.insertarIntento(ACTOR, "IGUALACION_GLASS", detalleIgualacion(med, antes, puntosDao.getFilas()));
+        return med;
+    }
+
+    /** Qué hizo la igualación (spec §10.3): R, G y el factor, y las claves cuyo valor vigente cambia con el antes y el después.
+     *  Las puestas a mano no cambian: salen con lo que calcula el ERP. Sin factor (pocos días), lo dice y no toca nada. */
+    static String detalleIgualacion(IgualacionGlass.Medida med, List<DificultadPuntosDAO.FilaPuntos> antes,
+                                    List<DificultadPuntosDAO.FilaPuntos> despues) {
+        if (med.factor() == null)
+            return "Igualación de glass: pocos días para igualar (" + med.diasG() + " de glass y " + med.diasR()
+                    + " de reparación; hacen falta " + IgualacionGlass.MIN_DIAS + " de cada). Se quedan los valores de antes";
+        Map<String, DificultadPuntosDAO.FilaPuntos> previas = new HashMap<>(), nuevas = new HashMap<>();
+        for (DificultadPuntosDAO.FilaPuntos f : antes) previas.put(f.clave(), f);
+        for (DificultadPuntosDAO.FilaPuntos f : despues) nuevas.put(f.clave(), f);
+        List<String> cambios = new ArrayList<>();
+        for (String c : IgualacionGlass.CLAVES) {
+            DificultadPuntosDAO.FilaPuntos a = previas.get(c), d = nuevas.get(c);
+            if (a == null || d == null) continue;
+            if (d.aMano())
+                cambios.add(c + " " + Formato.num(d.puntos()) + " (a mano; el ERP calcula "
+                        + Formato.num(d.puntosErp() == null ? d.puntos() : d.puntosErp()) + ")");
+            else if (Math.abs(a.puntos() - d.puntos()) >= 0.0005)
+                cambios.add(c + " " + Formato.num(a.puntos()) + " → " + Formato.num(d.puntos()));
+        }
+        return String.format(new Locale("es"),
+                "Igualación de glass: día de glass %.1f → día de reparación %.1f (factor %.2f; %d y %d días). ",
+                med.g(), med.r(), med.factor(), med.diasG(), med.diasR())
+                + (cambios.isEmpty() ? "Sin cambios en los valores" : String.join("; ", cambios));
+    }
+
+    /** R y G de un rango para el script de comparación (spec §14.3): con v7, todo en v7; sin ella, con la tabla vigente
+     *  (ya igualada), para ver si la igualación junta las dos escalas. Mismo cálculo que la igualación del día 1. */
+    public VistasRendimiento.EscalaGlass escalaGlass(LocalDate desde, LocalDate hasta, boolean v7) {
+        if (hasta.isBefore(desde) || desde.plusDays(399).isBefore(hasta)) throw regla("Rango de 1 a 400 días.");
+        Valores v = v7 ? Valores.v7() : valores();
+        Jornadas.Horarios h = horarios();
+        List<Evento> ev = datos(desde.minusDays(v.unionDias()), hasta, v, h, calendario.festivos()).eventos();
+        IgualacionGlass.Medida m = IgualacionGlass.medir(ev, h, equipo(), ausencias(desde, hasta), desde, hasta);
+        return new VistasRendimiento.EscalaGlass(m.r(), m.g(), m.diasR(), m.diasG(), m.factor());
     }
 
     /** Estimación de la noche (spec §10.2): media real de los últimos 6 meses (nunca antes del suelo), hasta ayer. */
@@ -191,8 +253,10 @@ public class RendimientoService {
         invalidar();
     }
 
-    /** Cada hora (TareaRendimiento): calibración (una vez al mes), base del mes y estimación del día si faltan. Cada paso va
-     *  por separado: si uno falla se apunta y los demás siguen (sin calibrar quedan los últimos valores). Nunca lanza. */
+    /** Cada hora (TareaRendimiento): calibración e igualación de glass (una vez al mes), base del mes y estimación del día si
+     *  faltan. La calibración y la igualación van fuera de «si no hay niveles»: si algo rehízo el mes el día 1 antes que la
+     *  tarea (un cambio de grupo, por ejemplo), se hacen igual, y si cambian la tabla se rehace el mes. Cada paso va por
+     *  separado: si uno falla se apunta y los demás siguen (sin calibrar quedan los últimos valores). Nunca lanza. */
     public void tareaHoraria() {
         YearMonth mes = YearMonth.from(hoy());
         boolean hayNiveles;
@@ -202,12 +266,18 @@ public class RendimientoService {
             log.warn("Rendimiento: no se pudo leer si hay niveles del mes; se reintenta en una hora", e);
             return;
         }
-        if (!hayNiveles) {
-            try {
-                if (!calibradoEsteMes()) calibrar();
-            } catch (RuntimeException e) {
-                log.warn("Rendimiento: la calibración falló; se siguen usando los últimos valores", e);
-            }
+        boolean cambioTabla = false;
+        try {
+            if (!calibradoEsteMes()) { calibrar(); cambioTabla = calibradoEsteMes(); }   // sin casos no guarda nada
+        } catch (RuntimeException e) {
+            log.warn("Rendimiento: la calibración falló; se siguen usando los últimos valores", e);
+        }
+        try {
+            if (calibradoEsteMes() && !dao.hayIgualacion(mes)) { igualarGlass(mes); cambioTabla = true; }   // después de calibrar
+        } catch (RuntimeException e) {
+            log.warn("Rendimiento: la igualación de glass falló; se reintenta en una hora", e);
+        }
+        if (!hayNiveles || cambioTabla) {
             try {
                 rehacerMes(mes);
             } catch (RuntimeException e) {
@@ -439,12 +509,14 @@ public class RendimientoService {
     public VistasRendimiento.TablaPuntos tablaPuntos() {
         Map<String, DificultadPuntosDAO.FilaPuntos> filas = new HashMap<>();
         for (DificultadPuntosDAO.FilaPuntos f : puntosDao.getFilas()) filas.put(f.clave(), f);
+        IgualacionGlass.Medida ig = dao.ultimaIgualacion();
         List<VistasRendimiento.FilaPuntosVista> tareas = new ArrayList<>();
         TextosPuntos.TAREAS.forEach((clave, t) -> {
             DificultadPuntosDAO.FilaPuntos f = filas.get(clave);
             if (f == null) return;
             tareas.add(new VistasRendimiento.FilaPuntosVista(clave, t.nombre(), f.puntos(), f.puntosErp(), f.aMano(),
-                    CalibracionFilas.MEDIBLES.containsKey(clave), t.principal(), f.minutos(), f.casos(), t.reconoce()));
+                    IgualacionGlass.calculaElErp(clave), t.principal(), f.minutos(), f.casos(), t.reconoce(),
+                    textoIgualado(clave, ig)));
         });
         List<VistasRendimiento.Regla> reglas = new ArrayList<>();
         TextosPuntos.REGLAS.forEach((clave, r) -> {
@@ -456,19 +528,30 @@ public class RendimientoService {
         return new VistasRendimiento.TablaPuntos(tareas, reglas, registro);
     }
 
+    /** La columna «Medido» de glass, marco y láser (spec §10.3); null en las demás claves. */
+    static String textoIgualado(String clave, IgualacionGlass.Medida ig) {
+        if (!IgualacionGlass.CLAVES.contains(clave)) return null;
+        if (ig == null) return "se iguala el día 1 con la línea de reparación";
+        if (ig.factor() == null)
+            return "igualado: pocos días (" + ig.diasG() + " de glass y " + ig.diasR() + " de reparación; hacen falta "
+                    + IgualacionGlass.MIN_DIAS + " de cada)";
+        return String.format(new Locale("es"), "igualado: día de glass %.1f → día de reparación %.1f (factor %.2f; %d y %d días)",
+                ig.g(), ig.r(), ig.factor(), ig.diasG(), ig.diasR());
+    }
+
     public void cambiarPuntos(List<VistasRendimiento.CambioValor> cambios, int idUsu) {
         Map<String, DificultadPuntosDAO.FilaPuntos> filas = new HashMap<>();
         for (DificultadPuntosDAO.FilaPuntos f : puntosDao.getFilas()) filas.put(f.clave(), f);
         for (VistasRendimiento.CambioValor c : cambios) {
             if (c.clave() == null || !filas.containsKey(c.clave())) throw regla("Clave desconocida: " + c.clave());
             validarRango(c.clave(), c.puntos());
-            if (c.puntos() == null && !CalibracionFilas.MEDIBLES.containsKey(c.clave()))
+            if (c.puntos() == null && !IgualacionGlass.calculaElErp(c.clave()))
                 throw regla(c.clave() + " no se mide por tiempo: no tiene valor del ERP al que volver.");
         }
         StringBuilder det = new StringBuilder();
         for (VistasRendimiento.CambioValor c : cambios) {
             DificultadPuntosDAO.FilaPuntos f = filas.get(c.clave());
-            boolean medible = CalibracionFilas.MEDIBLES.containsKey(c.clave());
+            boolean medible = IgualacionGlass.calculaElErp(c.clave());
             String antes = Formato.num(f.puntos()) + (f.aMano() ? " (a mano)" : "");
             if (c.puntos() == null) {
                 if (!f.aMano()) continue;

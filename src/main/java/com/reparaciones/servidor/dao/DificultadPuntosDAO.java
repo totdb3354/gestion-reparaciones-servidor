@@ -1,6 +1,7 @@
 package com.reparaciones.servidor.dao;
 
 import com.reparaciones.servidor.model.ValorDificultad;
+import com.reparaciones.servidor.util.Jornada;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -34,7 +35,7 @@ public class DificultadPuntosDAO {
 
     /** Una fila de la tabla (spec 2026-12-17-carga-por-puntos §10.1). puntos = el vigente; puntosErp = el último cálculo del
      *  ERP (null si la clave no se mide o aún no se calculó); aMano = lo puso una persona y el ERP no lo toca. calculadoAt en
-     *  la zona de la JVM, como las demás fechas de la base. */
+     *  hora de Madrid (la base va en UTC: sin pasarla, el día 1 entre las 00:00 y la 01:00 contaría como el mes anterior). */
     public record FilaPuntos(String clave, double puntos, Double puntosErp, boolean aMano, Double minutos, Integer casos,
                              java.time.LocalDateTime calculadoAt) {}
 
@@ -47,7 +48,7 @@ public class DificultadPuntosDAO {
                             rs.getBoolean("A_MANO"),
                             rs.getObject("MINUTOS") == null ? null : rs.getDouble("MINUTOS"),
                             rs.getObject("CASOS") == null ? null : rs.getInt("CASOS"),
-                            ts == null ? null : ts.toLocalDateTime());
+                            ts == null ? null : Jornada.aMadrid(ts).toLocalDateTime());
                 });
     }
 
@@ -55,6 +56,12 @@ public class DificultadPuntosDAO {
     public void guardarErp(String clave, double puntos, double minutos, int casos) {
         jdbc.update("UPDATE Dificultad_puntos SET PUNTOS_ERP = ?, MINUTOS = ?, CASOS = ?, CALCULADO_AT = NOW(),"
                 + " PUNTOS = IF(A_MANO, PUNTOS, ?) WHERE CLAVE = ?", puntos, minutos, casos, puntos, clave);
+    }
+
+    /** Valor del ERP de glass, marco o láser tras la igualación (spec §10.3). No toca minutos ni casos (no se miden). */
+    public void guardarIgualado(String clave, double puntos) {
+        jdbc.update("UPDATE Dificultad_puntos SET PUNTOS_ERP = ?, CALCULADO_AT = NOW(), PUNTOS = IF(A_MANO, PUNTOS, ?)"
+                + " WHERE CLAVE = ?", puntos, puntos, clave);
     }
 
     /** @return filas afectadas (0 si la clave no existe). */
