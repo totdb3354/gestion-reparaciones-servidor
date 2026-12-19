@@ -145,6 +145,8 @@ CREATE TABLE Usuario (
     ROL               ENUM('ADMIN','SUPERTECNICO','TECNICO') NOT NULL,
     ID_TEC            INT          NULL,
     PASSWORD_TEMPORAL TINYINT(1)   NOT NULL DEFAULT 0,
+    -- Color de la cuenta (spec 2026-12-18-color-cuenta): NULL = azul.
+    COLOR             VARCHAR(20)  NULL,
     PRIMARY KEY (ID_USU),
     CONSTRAINT fk_usuario_tecnico FOREIGN KEY (ID_TEC) REFERENCES Tecnico (ID_TEC)
 );

@@ -243,6 +243,25 @@ public class UsuarioController {
         return new ValorTexto(password);
     }
 
+    /** Color de la cuenta (spec 2026-12-18-color-cuenta): cualquier usuario con sesión cambia solo el suyo, que sale del
+     *  token (nunca de la URL ni del cuerpo). 422 si no es uno de los 6 de {@link ColoresCuenta}; «azul» se guarda como
+     *  NULL. Sin log de actividad: es una preferencia, no una operación. */
+    @PutMapping("/yo/color")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @ApiResponses({
+        @ApiResponse(responseCode = "204", content = @Content),
+        @ApiResponse(responseCode = "422", content = @Content)
+    })
+    public void cambiarColor(@RequestBody ColorRequest req, @AuthenticationPrincipal UsuarioPrincipal principal) {
+        if (!ColoresCuenta.valido(req.color())) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, ColoresCuenta.MSG_NO_VALIDO);
+        }
+        dao.guardarColor(principal.getIdUsu(), ColoresCuenta.aGuardar(req.color()));
+    }
+
+    /** Cuerpo de {@link #cambiarColor}. Package-private para los tests, como {@link RegistrarTecnicoRequest}. */
+    record ColorRequest(String color) {}
+
     /** Package-private (no private) para que los tests lo construyan; springdoc lo publica con el mismo nombre. Un
      *  "password" en el cuerpo (cliente antiguo) se ignora: la contraseña del alta la genera el servidor. */
     record RegistrarTecnicoRequest(String nombreTecnico, String nombreUsuario, String rol) {}
