@@ -1,6 +1,7 @@
 package com.reparaciones.servidor.administracion;
 
 import com.reparaciones.servidor.controller.ValidacionUsuarios;
+import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.reparaciones.servidor.dao.LogDAO;
 import com.reparaciones.servidor.dao.ReparacionDAO;
 import com.reparaciones.servidor.dao.UsuarioDAO;
@@ -8,6 +9,7 @@ import com.reparaciones.servidor.estadisticas.Papel;
 import com.reparaciones.servidor.idempotencia.RegistroIdempotencia;
 import com.reparaciones.servidor.model.ContadoresPendientes;
 import com.reparaciones.servidor.model.ValorTexto;
+import com.reparaciones.servidor.pedidos.CalendarioLaboral;
 import com.reparaciones.servidor.rendimiento.RendimientoService;
 import com.reparaciones.servidor.security.EstadoUsuarioService;
 import com.reparaciones.servidor.security.PasswordTemporal;
@@ -18,6 +20,8 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -37,12 +41,14 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 /**
- * Gestión › Usuarios con roles que se suman (spec 2026-12-03 §5.5). Solo ADMIN. Los administradores no salen en la lista
+ * Gestión › Usuarios con roles que se suman (spec 2026-12-03 §5.5). Solo ADMIN, salvo la lista, que también ve RENDIMIENTO
+ * (spec 2026-12-17-carga-por-puntos §11.4). Los administradores no salen en la lista
  * ni se cambia nada sobre ellos, y el rol ADMIN no se da desde aquí ({@link ReglasRoles}). Cada escritura retira el estado
  * cacheado de la persona (EstadoUsuarioService) y queda en el registro de actividad. Sustituirá a las rutas de
  * {@code /api/usuarios/tecnicos/**} cuando la web cambie de pantalla.
@@ -51,6 +57,8 @@ import java.util.Set;
 @RequestMapping("/api/usuarios")
 @PreAuthorize("hasRole('ADMIN')")
 public class UsuariosController {
+
+    private static final Logger log = LoggerFactory.getLogger(UsuariosController.class);
 
     static final String OP_ALTA = "alta-usuario";
     static final String MSG_NO_ENCONTRADO = "Usuario no encontrado.";
@@ -68,11 +76,13 @@ public class UsuariosController {
     private final PasswordEncoder       passwordEncoder;
     private final com.reparaciones.servidor.dao.HorarioDAO horarioDao;
     private final RendimientoService rendimiento;
+    private final AusenciaDAO ausenciaDao;
+    private final CalendarioLaboral calendario;
 
     public UsuariosController(UsuariosDAO dao, UsuarioDAO usuarioDao, ReparacionDAO reparacionDao, LogDAO logDao,
                               RegistroIdempotencia idempotencia, EstadoUsuarioService estadoUsuario,
                               PasswordEncoder passwordEncoder, com.reparaciones.servidor.dao.HorarioDAO horarioDao,
-                              RendimientoService rendimiento) {
+                              RendimientoService rendimiento, AusenciaDAO ausenciaDao, CalendarioLaboral calendario) {
         this.dao             = dao;
         this.usuarioDao      = usuarioDao;
         this.reparacionDao   = reparacionDao;
@@ -82,6 +92,8 @@ public class UsuariosController {
         this.passwordEncoder = passwordEncoder;
         this.horarioDao      = horarioDao;
         this.rendimiento     = rendimiento;
+        this.ausenciaDao     = ausenciaDao;
+        this.calendario      = calendario;
     }
 
     static final String MSG_PAPEL_SIN_TECNICO = "Solo las personas con el rol Técnico tienen grupo.";
@@ -117,16 +129,38 @@ public class UsuariosController {
         }
     }
 
+    /** La lista. La ve también RENDIMIENTO (para el horario y los días que no viene): esta anotación manda sobre la de la
+     *  clase. Si fallan los días que no viene, la lista sale sin ellos. */
     @GetMapping
+    @PreAuthorize("hasAnyRole('ADMIN','RENDIMIENTO')")
     public List<UsuarioVista> listar() {
         Map<Integer, com.reparaciones.servidor.util.Periodos> periodos = horarioDao.todos();
-        java.time.LocalDate hoy = java.time.LocalDate.now(com.reparaciones.servidor.util.Jornada.MADRID);
+        LocalDate hoy = rendimiento.hoy();
+        Map<Integer, Set<LocalDate>> aus;
+        Set<LocalDate> fest;
+        try {
+            aus = ausenciaDao.entre(hoy, hoy.plusDays(AusenciaController.MAX_DIAS_CAMBIO));
+            fest = aus.isEmpty() ? Set.of() : calendario.festivos();
+        } catch (RuntimeException e) {
+            log.warn("Usuarios: no se pudieron leer los días que no viene; la lista sale sin ellos", e);
+            aus = Map.of();
+            fest = Set.of();
+        }
+        Map<Integer, Set<LocalDate>> ausencias = aus;
+        Set<LocalDate> festivos = fest;
         return dao.listar().stream().map(u -> {
-            if (u.idTec() == null || !u.roles().contains(Rol.TECNICO.name()) || !periodos.containsKey(u.idTec())) return u;
-            return periodos.get(u.idTec()).vigente(hoy)
-                    .filter(p -> p.horario().propio())
-                    .map(p -> u.conHorario(p.desde(), ValidacionHorario.diasDe(p.horario())))
-                    .orElse(u);
+            if (u.idTec() == null) return u;
+            UsuarioVista v = !u.roles().contains(Rol.TECNICO.name()) || !periodos.containsKey(u.idTec()) ? u
+                    : periodos.get(u.idTec()).vigente(hoy)
+                            .filter(p -> p.horario().propio())
+                            .map(p -> u.conHorario(p.desde(), ValidacionHorario.diasDe(p.horario())))
+                            .orElse(u);
+            Set<LocalDate> d = ausencias.get(u.idTec());
+            if (d == null || d.isEmpty()) return v;
+            com.reparaciones.servidor.util.Periodos suyos =
+                    periodos.getOrDefault(u.idTec(), new com.reparaciones.servidor.util.Periodos(List.of()));
+            Ausencias.Tramo t = Ausencias.proximo(Ausencias.tramos(d, Ausencias.laborable(suyos, festivos)), hoy);
+            return v.conAusencia(d.contains(hoy), t == null ? null : t.desde(), t == null ? null : t.hasta());
         }).toList();
     }
 

@@ -12,6 +12,7 @@ SET NAMES utf8mb4;
 
 SET FOREIGN_KEY_CHECKS = 0;
 
+DROP TABLE IF EXISTS Ausencia;
 DROP TABLE IF EXISTS Horario_Dia;
 DROP TABLE IF EXISTS Horario_Periodo;
 DROP TABLE IF EXISTS Pedido_asociacion_revisar;
@@ -877,4 +878,15 @@ CREATE TABLE Objetivo_mes (
     CALCULADO_AT DATETIME     NOT NULL,
     PRIMARY KEY (MES, ID_TEC),
     CONSTRAINT FK_OBJETIVO_MES_TEC FOREIGN KEY (ID_TEC) REFERENCES Tecnico (ID_TEC) ON DELETE CASCADE
+);
+
+-- Días enteros que no viene un técnico (spec §17). Se marcan a mano en Gestión › Usuarios › ⏱.
+CREATE TABLE Ausencia (
+    ID_TEC     INT      NOT NULL,
+    FECHA      DATE     NOT NULL,
+    CREADO_POR INT      NULL,                              -- ID_USU de quien lo marcó
+    CREADO_AT  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (ID_TEC, FECHA),
+    KEY idx_ausencia_fecha (FECHA),
+    CONSTRAINT FK_AUSENCIA_TEC FOREIGN KEY (ID_TEC) REFERENCES Tecnico (ID_TEC) ON DELETE CASCADE
 );

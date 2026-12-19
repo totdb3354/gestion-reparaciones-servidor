@@ -50,7 +50,7 @@ public class UsuariosDAO {
                     textos(marcados(rs.getString("ROLES"))), rs.getBoolean("ACTIVO"), idTec,
                     idTec == null ? null : rs.getBoolean("ES_GLASS"),
                     idTec == null ? null : rs.getBoolean("ES_ESTADISTICA"),
-                    idTec == null ? null : rs.getString("PAPEL_ESTADISTICA"), null, null);
+                    idTec == null ? null : rs.getString("PAPEL_ESTADISTICA"), null, null, false, null, null);
         });
     }
 

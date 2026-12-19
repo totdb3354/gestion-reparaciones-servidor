@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 
@@ -28,7 +29,8 @@ class GuardadoReparacionTest {
     private static final LocalDateTime UPDATED = LocalDateTime.of(2026, 9, 16, 7, 2);
     private final ReparacionDAO dao = mock(ReparacionDAO.class);
     private final TallerReparaciones taller = mock(TallerReparaciones.class);
-    private final GuardadoReparacion guardado = new GuardadoReparacion(dao, taller);
+    private final AusenciaAlRegistrar ausencias = mock(AusenciaAlRegistrar.class);
+    private final GuardadoReparacion guardado = new GuardadoReparacion(dao, taller, ausencias);
 
     private static FilaReparacion fila(int idCom, boolean reutilizado, boolean solicitud) {
         FilaReparacion f = new FilaReparacion();
@@ -199,6 +201,49 @@ class GuardadoReparacionTest {
         verify(dao, never()).editarReparacion(any(), anyInt(), anyBoolean(), any(), anyInt(), any());
     }
 
+    // ---------------------------------------------------------------- días que no viene: la marca de hoy se quita (spec §17)
+
+    @Test void terminarSuAsignacionQuitaLaMarcaDeHoy() {
+        when(dao.insertarCompleta(any(), any(), anyInt(), any(), any(), any())).thenReturn(List.of("R1"));
+        guardado.insertarCompleta(List.of(fila(131, false, false)), IMEI, 21, null, "A1", "NORMAL", 1);
+        verify(ausencias).alRegistrar(21);
+    }
+
+    @Test void unaCorreccionSinAsignacionNoLaQuita() {
+        when(dao.insertarCompleta(any(), any(), anyInt(), any(), any(), any())).thenReturn(List.of("R1"));
+        guardado.insertarCompleta(List.of(fila(131, false, false)), IMEI, 21, null, null, "NORMAL", 1);
+        verify(ausencias, never()).alRegistrar(anyInt());
+    }
+
+    @Test void guardarUnaFilaLaQuita() {
+        when(dao.guardarFilaIndividual(any(), any(), anyInt(), any(), any())).thenReturn("R1");
+        guardado.guardarFilaIndividual(List.of(fila(131, false, false)), IMEI, 21, null, "A1", 1);
+        verify(ausencias).alRegistrar(21);
+    }
+
+    @Test void completarPulidosLaQuitaACadaTecnico() {
+        when(dao.completarPulidoLote(List.of("AP1", "AP2"))).thenReturn(new LinkedHashSet<>(List.of(21, 22)));
+        guardado.completarPulidos(List.of("AP1", "AP2"));
+        verify(ausencias).alRegistrar(21);
+        verify(ausencias).alRegistrar(22);
+    }
+
+    @Test void editarNoLaQuita() {
+        TallerDAO.PiezaDeReparacion antes = new TallerDAO.PiezaDeReparacion("R20260916_5", IMEI, 131, false);
+        existe("R20260916_5");
+        when(taller.pieza("R20260916_5")).thenReturn(Optional.of(antes));
+        guardado.editarReparacion("R20260916_5", 133, true, "obs", 0, UPDATED, 7);
+        verify(ausencias, never()).alRegistrar(anyInt());
+    }
+
+    @Test void siElDaoFallaNoSeQuitaNada() {
+        when(dao.insertarCompleta(any(), any(), anyInt(), any(), any(), any()))
+                .thenThrow(new ResponseStatusException(HttpStatus.CONFLICT, "Stock insuficiente"));
+        assertThrows(ResponseStatusException.class, () -> guardado.insertarCompleta(List.of(fila(131, false, false)), IMEI, 21,
+                null, "A1", "NORMAL", 1));
+        verifyNoInteractions(ausencias);
+    }
+
     // ---------------------------------------------------------------- emparejar filas y reparaciones
 
     @Test void sinTantasReparacionesComoFilasConUsoNoSeEmpareja() {
@@ -245,5 +290,6 @@ class GuardadoReparacionTest {
         assertNotNull(GuardadoReparacion.class.getMethod("editarReparacion", String.class, int.class, boolean.class,
                 String.class, int.class, LocalDateTime.class, int.class).getAnnotation(Transactional.class));
         assertNotNull(GuardadoReparacion.class.getMethod("eliminar", String.class, int.class).getAnnotation(Transactional.class));
+        assertNotNull(GuardadoReparacion.class.getMethod("completarPulidos", List.class).getAnnotation(Transactional.class));
     }
 }

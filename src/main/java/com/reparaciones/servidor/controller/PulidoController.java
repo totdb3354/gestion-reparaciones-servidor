@@ -6,6 +6,7 @@ import com.reparaciones.servidor.dao.TelefonoDAO;
 import com.reparaciones.servidor.model.ReparacionResumen;
 import com.reparaciones.servidor.security.FiltroTecnico;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
+import com.reparaciones.servidor.service.GuardadoReparacion;
 import com.reparaciones.servidor.nsys.DescripcionMovil;
 import com.reparaciones.servidor.nsys.ModeloNsys;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -28,14 +29,17 @@ public class PulidoController {
     private final ModeloNsys modeloNsys;
     /** 0.9.21: la capacidad y el color de NSYS en el historial y las asignaciones de pulido. */
     private final DescripcionMovil descripcion;
+    /** «Completar»: cierra los pulidos y quita la marca de hoy de «no viene» (spec 2026-12-17-carga-por-puntos §17). */
+    private final GuardadoReparacion guardado;
 
     public PulidoController(ReparacionDAO dao, LogDAO logDao, TelefonoDAO telefonoDAO, ModeloNsys modeloNsys,
-                            DescripcionMovil descripcion) {
+                            DescripcionMovil descripcion, GuardadoReparacion guardado) {
         this.dao    = dao;
         this.logDao = logDao;
         this.telefonoDAO = telefonoDAO;
         this.modeloNsys = modeloNsys;
         this.descripcion = descripcion;
+        this.guardado = guardado;
     }
 
     @GetMapping("/asignaciones")
@@ -74,7 +78,7 @@ public class PulidoController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void completarLote(@RequestBody LoteRequest req,
                                @AuthenticationPrincipal UsuarioPrincipal principal) {
-        dao.completarPulidoLote(req.ids());
+        guardado.completarPulidos(req.ids());
         logDao.insertar(principal.getIdUsu(), "COMPLETAR_PULIDO_LOTE",
                 "IDS: " + String.join(",", req.ids()));
     }

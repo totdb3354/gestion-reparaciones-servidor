@@ -1,6 +1,7 @@
 package com.reparaciones.servidor.administracion;
 
 import com.reparaciones.servidor.UsuariosOperativosTestConfig;
+import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.reparaciones.servidor.dao.HorarioDAO;
 import com.reparaciones.servidor.dao.LogDAO;
 import com.reparaciones.servidor.security.JwtUtil;
@@ -31,7 +32,7 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-/** /api/usuarios/{idUsu}/horario (1.11.0): solo ADMIN; leer, guardar (crear o sustituir) y borrar periodos, con su log. */
+/** /api/usuarios/{idUsu}/horario (1.11.0): ADMIN y, desde la carga por puntos, RENDIMIENTO; leer, guardar (crear o sustituir) y borrar periodos, con su log. */
 @SpringBootTest
 @AutoConfigureMockMvc
 @Import(UsuariosOperativosTestConfig.class)
@@ -50,6 +51,7 @@ class HorarioControllerTest {
     @MockBean UsuariosDAO usuariosDao;
     @MockBean HorarioDAO horarioDao;
     @MockBean LogDAO logDao;
+    @MockBean AusenciaDAO ausenciaDao;
 
     private static final LocalDate SEP = LocalDate.of(2026, 9, 1);
     private static final String CUERPO_MANANA = """
@@ -77,6 +79,27 @@ class HorarioControllerTest {
             mvc.perform(delete("/api/usuarios/5/horario/2026-09-01").header("Authorization", t)).andExpect(status().isForbidden());
         }
         verifyNoInteractions(horarioDao, logDao);
+    }
+
+    @Test void rendimientoTambienVeYCambiaElHorario() throws Exception {
+        tecnico(5, 21, Set.of(Rol.TECNICO));
+        when(horarioDao.periodos(21)).thenReturn(new Periodos(List.of()));
+        mvc.perform(get("/api/usuarios/5/horario").header("Authorization", token(Set.of(Rol.RENDIMIENTO)))).andExpect(status().isOk());
+    }
+
+    @Test void rendimientoGuardaYBorraUnPeriodoConSuLog() throws Exception {
+        tecnico(5, 21, Set.of(Rol.TECNICO));
+        when(horarioDao.periodos(21)).thenReturn(new Periodos(List.of(new Periodos.Periodo(SEP, manana()))));
+        when(horarioDao.borrar(21, SEP)).thenReturn(true);
+        String t = token(Set.of(Rol.RENDIMIENTO));
+        mvc.perform(put("/api/usuarios/5/horario/2026-11-01").header("Authorization", t)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"taller\":true,\"dias\":null}"))
+                .andExpect(status().isOk());
+        mvc.perform(delete("/api/usuarios/5/horario/2026-09-01").header("Authorization", t)).andExpect(status().isNoContent());
+        verify(horarioDao).guardar(21, LocalDate.of(2026, 11, 1), null);
+        verify(horarioDao).borrar(21, SEP);
+        verify(logDao).insertar(eq(1), eq("CAMBIAR_HORARIO"), anyString());
+        verify(logDao).insertar(eq(1), eq("BORRAR_HORARIO"), anyString());
     }
 
     @Test void leeLosPeriodosDelMasNuevoAlMasViejoConSuHasta() throws Exception {

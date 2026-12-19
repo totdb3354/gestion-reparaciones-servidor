@@ -1,11 +1,13 @@
 package com.reparaciones.servidor.administracion;
 
+import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.reparaciones.servidor.dao.HorarioDAO;
 import com.reparaciones.servidor.dao.LogDAO;
 import com.reparaciones.servidor.dao.ReparacionDAO;
 import com.reparaciones.servidor.dao.UsuarioDAO;
 import com.reparaciones.servidor.estadisticas.Papel;
 import com.reparaciones.servidor.idempotencia.RegistroIdempotencia;
+import com.reparaciones.servidor.pedidos.CalendarioLaboral;
 import com.reparaciones.servidor.rendimiento.RendimientoService;
 import com.reparaciones.servidor.security.EstadoUsuarioService;
 import com.reparaciones.servidor.security.Rol;
@@ -31,7 +33,7 @@ class PapelEstadisticaTest {
     final RendimientoService rendimiento = mock(RendimientoService.class);
     final UsuariosController ctl = new UsuariosController(dao, mock(UsuarioDAO.class), mock(ReparacionDAO.class), logDao,
             mock(RegistroIdempotencia.class), mock(EstadoUsuarioService.class), mock(PasswordEncoder.class),
-            mock(HorarioDAO.class), rendimiento);
+            mock(HorarioDAO.class), rendimiento, mock(AusenciaDAO.class), mock(CalendarioLaboral.class));
     final UsuarioPrincipal admin = new UsuarioPrincipal(1, "admin", "", Set.of(Rol.ADMIN), null, 0);
 
     @Test void cambiaElPapelLoApuntaYRehaceElMes() {

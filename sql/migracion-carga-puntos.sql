@@ -83,12 +83,24 @@ INSERT IGNORE INTO Calendario_festivo (FECHA, NOMBRE, AMBITO) VALUES
     ('2026-11-02', 'Traslado de Todos los Santos', 'COMUNIDAD'),
     ('2026-11-09', 'La Almudena', 'COMUNIDAD');
 
+-- Días enteros que no viene un técnico (spec §17). Se marcan a mano en Gestión › Usuarios › ⏱.
+CREATE TABLE Ausencia (
+    ID_TEC     INT      NOT NULL,
+    FECHA      DATE     NOT NULL,
+    CREADO_POR INT      NULL,                              -- ID_USU de quien lo marcó
+    CREADO_AT  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (ID_TEC, FECHA),
+    KEY idx_ausencia_fecha (FECHA),
+    CONSTRAINT FK_AUSENCIA_TEC FOREIGN KEY (ID_TEC) REFERENCES Tecnico (ID_TEC) ON DELETE CASCADE
+);
+
 -- 3) Comprobación ─────────────────────────────────────────────────────────────
 SELECT CLAVE, PUNTOS, PUNTOS_ERP, A_MANO FROM Dificultad_puntos ORDER BY CLAVE;   -- 21 filas, valores v7, A_MANO 0
 SELECT PAPEL_ESTADISTICA, COUNT(*) AS N FROM Tecnico GROUP BY PAPEL_ESTADISTICA;  -- todos TALLER
 SELECT * FROM Carga_estimacion;                                                   -- 4 filas
 SELECT CLAVE, VALOR FROM Parametro WHERE CLAVE LIKE 'OBJ_%';                      -- 4 filas
 SELECT FECHA, NOMBRE FROM Calendario_festivo WHERE FECHA BETWEEN '2026-07-06' AND '2026-12-31' ORDER BY FECHA;
+SELECT COUNT(*) AS AUSENCIAS FROM Ausencia;  -- 0
 
 -- Vuelta atrás a la versión anterior (solo si hace falta):
 --   1. DELETE FROM Usuario_Rol WHERE ROL = 'RENDIMIENTO';   -- la versión anterior no conoce el rol y esa persona no podría entrar

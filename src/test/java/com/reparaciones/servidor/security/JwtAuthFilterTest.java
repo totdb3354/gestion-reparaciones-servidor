@@ -1,5 +1,6 @@
 package com.reparaciones.servidor.security;
 
+import com.reparaciones.servidor.dao.AusenciaDAO;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.Test;
@@ -33,6 +34,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "springdoc.api-docs.enabled=true"
 })
 class JwtAuthFilterTest {
+
+    /** Días que no viene (carga por puntos): sin él, lo que lo use esperaría 30 s a la base. */
+    @MockBean AusenciaDAO ausenciaDao;
 
     @Autowired MockMvc mvc;
     @Autowired JwtUtil jwtUtil;

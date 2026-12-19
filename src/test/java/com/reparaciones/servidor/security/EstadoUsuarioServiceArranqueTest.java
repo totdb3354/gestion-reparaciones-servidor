@@ -1,5 +1,7 @@
 package com.reparaciones.servidor.security;
 
+import org.springframework.boot.test.mock.mockito.MockBean;
+import com.reparaciones.servidor.dao.AusenciaDAO;
 import org.junit.jupiter.api.Test;
 import org.mockito.internal.util.MockUtil;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -27,6 +29,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
         "springdoc.api-docs.enabled=true"
 })
 class EstadoUsuarioServiceArranqueTest {
+
+    /** Días que no viene (carga por puntos): sin él, lo que lo use esperaría 30 s a la base. */
+    @MockBean AusenciaDAO ausenciaDao;
 
     @Autowired EstadoUsuarioService servicio;
 

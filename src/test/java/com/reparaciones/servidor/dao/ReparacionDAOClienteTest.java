@@ -86,6 +86,11 @@ class ReparacionDAOClienteTest {
         assertEquals(IMEI, pieza.get(pieza.size() - 1));
     }
 
+    @Test void completarPulidoDevuelveElTecnicoYElLoteLosTecnicosSinRepetir() {
+        assertEquals(4, dao(jdbcQueDejaPasar()).completarPulido("AP20260916_1"));
+        assertEquals(List.of(4), List.copyOf(dao(jdbcQueDejaPasar()).completarPulidoLote(List.of("AP20260916_1", "AP20260916_2"))));
+    }
+
     @Test void pulidoHechoGuardaElClienteEnElPYEnSuAP() {
         JdbcTemplate jdbc = jdbcQueDejaPasar();
         dao(jdbc).completarPulido("AP20260916_1");

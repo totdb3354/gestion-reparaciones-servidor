@@ -39,22 +39,27 @@ public class GuardadoReparacion {
 
     private final ReparacionDAO dao;
     private final TallerReparaciones taller;
+    private final AusenciaAlRegistrar ausencias;
 
-    public GuardadoReparacion(ReparacionDAO dao, TallerReparaciones taller) {
+    public GuardadoReparacion(ReparacionDAO dao, TallerReparaciones taller, AusenciaAlRegistrar ausencias) {
         this.dao = dao;
         this.taller = taller;
+        this.ausencias = ausencias;
     }
 
-    /** «Terminar asignación» y las filas nuevas de «Guardar cambios»: un guardado, en el orden de sus filas. */
+    /** «Terminar asignación» y las filas nuevas de «Guardar cambios»: un guardado, en el orden de sus filas. Con asignación,
+     *  quita la marca de hoy de «no viene» (spec 2026-12-17-carga-por-puntos §17); sin ella es la corrección de LOGISTICA,
+     *  una edición, y no la quita. */
     @Transactional
     public void insertarCompleta(List<FilaReparacion> filas, String imei, int idTec, String idRepAnterior,
                                  String idAsignacion, String categoria, int idUsu) {
         taller.bloquear(imei);
         List<String> creadas = dao.insertarCompleta(filas, imei, idTec, idRepAnterior, idAsignacion, categoria);
         taller.aplicar(imei, guardado(filas, creadas), idUsu);
+        if (idAsignacion != null) ausencias.alRegistrar(idTec);
     }
 
-    /** «✓ Guardar fila» (la web manda una fila con uso; el DAO devuelve su R…). */
+    /** «✓ Guardar fila» (la web manda una fila con uso; el DAO devuelve su R…). Quita la marca de hoy de «no viene» (§17). */
     @Transactional
     public String guardarFilaIndividual(List<FilaReparacion> filas, String imei, int idTec, String idRepAnterior,
                                         String idAsignacion, int idUsu) {
@@ -65,7 +70,14 @@ public class GuardadoReparacion {
             FilaReparacion f = conUso.get(conUso.size() - 1);
             taller.aplicar(imei, List.of(new TallerReparaciones.PiezaGuardada(idRep, f.idCom, f.reutilizado)), idUsu);
         }
+        ausencias.alRegistrar(idTec);
         return idRep;
+    }
+
+    /** «Completar» de Pulidos: cierra los pulidos y quita la marca de hoy de cada técnico (spec §17). */
+    @Transactional
+    public void completarPulidos(List<String> ids) {
+        for (int idTec : dao.completarPulidoLote(ids)) ausencias.alRegistrar(idTec);
     }
 
     /** «Guardar cambios» de una reparación: la pieza de antes se lee antes de editar; si cambia, el taller deshace lo suyo y

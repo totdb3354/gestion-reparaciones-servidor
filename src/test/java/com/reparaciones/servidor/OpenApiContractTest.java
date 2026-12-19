@@ -1,5 +1,7 @@
 package com.reparaciones.servidor;
 
+import org.springframework.boot.test.mock.mockito.MockBean;
+import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -49,6 +51,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
         "springdoc.api-docs.enabled=true"
 })
 class OpenApiContractTest {
+
+    /** Días que no viene (carga por puntos): sin él, lo que lo use esperaría 30 s a la base. */
+    @MockBean AusenciaDAO ausenciaDao;
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -174,6 +179,12 @@ class OpenApiContractTest {
         assertTrue(paths.path("/api/rendimiento/puntos-fila").has("put"), "falta PUT /api/rendimiento/puntos-fila");
         assertFalse(paths.has("/api/reparaciones/estadisticas/puntos"), "sigue el endpoint de puntos antiguo");
         assertTrue(esquemas.path("UsuarioVista").path("properties").has("papelEstadistica"));
+        // Días que no viene (spec 2026-12-17-carga-por-puntos §17): GET y PUT, y tres campos sueltos al final de UsuarioVista.
+        assertTrue(paths.path("/api/usuarios/{idUsu}/ausencias").has("get"), "falta GET …/ausencias");
+        assertTrue(paths.path("/api/usuarios/{idUsu}/ausencias").has("put"), "falta PUT …/ausencias");
+        assertCodigos(paths, "/api/usuarios/{idUsu}/ausencias", "put", "204", "404", "409", "422");
+        assertNoNullable(esquemas, "UsuarioVista", "ausenteHoy");
+        assertNullable(esquemas, "UsuarioVista", "ausenciaDesde", "ausenciaHasta");
         assertTrue(esquemas.path("CargaTecnicosRespuestaFilaCarga").path("properties").has("puntosCien"));
 
         // Fix tras revisión (spec §5.3): comentario/motivo genuinamente opcionales en los cuerpos
