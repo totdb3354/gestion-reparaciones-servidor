@@ -4,7 +4,7 @@ Fuente de verdad: `sql/crear_bd.sql` (y las migraciones de `sql/` para entornos 
 Tablas (generado con grep el 2026-09-14):
 
 - `Componente`
-- `Tecnico`
+- `Tecnico` (1.15.0: `PAPEL_ESTADISTICA` —`REPARACION`, `CRISTAL`, `POSVENTA`, `APOYO` o `NO_CUENTA`—, cómo cuenta en Estadísticas › Rendimiento; sustituye a `ES_ESTADISTICA`, que se queda sin uso para poder volver atrás; ver `sql/migracion-estadisticas-base.sql`)
 - `Cliente`
 - `Telefono`
 - `Usuario` (1.4.0: `NOMBRE` —nombre visible—, `ACTIVO` —puede entrar— y `VERSION_ROLES` —sube con cada cambio de roles y cierra las sesiones con los de antes—; `ROL`, el rol único de antes, se mantiene al día solo para poder volver a la 1.3.1 y se quitará en una 1.3.x)
@@ -19,7 +19,8 @@ Tablas (generado con grep el 2026-09-14):
 - `Proveedor`
 - `Lote`
 - `TipoCambio`
-- `Dificultad_puntos`
+- `Dificultad_puntos` (valores de puntos por clave, editables por el admin; 1.15.0: `PUNTOS` pasa a `DECIMAL(5,3)` con la valoración v7 y entran las claves `laser`, `revision`, `puerto_carga`, `face_id`, `digitalizador` y las de combinación `comb_segunda`, `comb_bateria_chasis`, `comb_tope_otro`, `comb_tope_telefono` y `union_dias`)
+- `Calendario_festivo` (festivos por fecha; los usan Pedidos y, desde la 1.15.0, las Estadísticas: un cierre en festivo es hora extra)
 - `Parametro`
 - `Bloque_compra` (0.9.9: cabecera de pedido a un proveedor; `Compra_componente.ID_BLOQUE` y, desde la 0.9.15, `Compra_otro.ID_BLOQUE` apuntan a ella)
 - `Proveedor_tipo` (0.9.9: tipos de pieza que vende cada proveedor, por prefijo de la referencia; la usa la previsión por proveedor de «Nuevo pedido»)
