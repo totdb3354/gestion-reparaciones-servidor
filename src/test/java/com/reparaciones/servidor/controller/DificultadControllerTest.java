@@ -6,9 +6,14 @@ import com.reparaciones.servidor.model.ValorDificultad;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
 import com.reparaciones.servidor.rendimiento.RendimientoService;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.List;
 import java.util.Map;
 
@@ -90,6 +95,34 @@ class DificultadControllerTest {
         verify(dao).fijarAMano("glass", 0.7);
         verify(dao).fijarAMano("laser", 0.3);
         verify(dao, never()).actualizar(anyString(), anyDouble());
+    }
+
+    @Test void dentroDeUnaTransaccionElMesSeRehaceDespuesDelCommit() {
+        // si se rehiciese dentro, leería 6 meses con las filas bloqueadas y podría dar el error 1020 de MariaDB
+        when(dao.getValores()).thenReturn(Map.of("bateria", 1.0));
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            ctl.actualizarValores(List.of(new ValorDificultad("bateria", 2.0)), admin);
+            verify(dao).fijarAMano("bateria", 2.0);
+            verify(rendimiento, never()).rehacerMes(any());
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+            verify(rendimiento).rehacerMes(YearMonth.of(2026, 12));
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test void siRehacerElMesFallaLosValoresQuedanGuardados() {
+        when(dao.getValores()).thenReturn(Map.of("bateria", 1.0));
+        when(rendimiento.rehacerMes(any())).thenThrow(new RuntimeException("sin base"));   // lo rehace la tarea de cada hora
+        assertDoesNotThrow(() -> ctl.actualizarValores(List.of(new ValorDificultad("bateria", 2.0)), admin));
+        verify(dao).fijarAMano("bateria", 2.0);
+    }
+
+    @Test void laTransaccionEsReadCommitted() throws Exception {
+        // leer y luego actualizar las mismas filas en REPEATABLE READ da el error 1020 de MariaDB si otra las cambia entre medias
+        var m = DificultadController.class.getMethod("actualizarValores", List.class, UsuarioPrincipal.class);
+        assertEquals(Isolation.READ_COMMITTED, m.getAnnotation(Transactional.class).isolation());
     }
 
     @Test void sinCambiosNoRehaceElMes() {

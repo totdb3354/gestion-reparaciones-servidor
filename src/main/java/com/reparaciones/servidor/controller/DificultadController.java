@@ -6,12 +6,19 @@ import com.reparaciones.servidor.model.ValorDificultad;
 import com.reparaciones.servidor.rendimiento.IgualacionGlass;
 import com.reparaciones.servidor.rendimiento.RendimientoService;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.YearMonth;
 import java.util.List;
 import java.util.Map;
 
@@ -19,6 +26,8 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/valores-dificultad")
 public class DificultadController {
+
+    private static final Logger log = LoggerFactory.getLogger(DificultadController.class);
 
     private final DificultadPuntosDAO dao;
     private final LogDAO logDao;
@@ -37,8 +46,11 @@ public class DificultadController {
         return dao.getAll();
     }
 
+    /** READ COMMITTED como el resto del proyecto que lee y luego actualiza las mismas filas: en REPEATABLE READ, MariaDB da
+     *  el error 1020 si la tarea de cada hora cambia una fila entre la lectura y el UPDATE. El mes se rehace después del
+     *  commit, fuera de la transacción (no bloquea las filas mientras lee 6 meses ni deja ver datos sin confirmar). */
     @PreAuthorize("hasRole('ADMIN')")
-    @org.springframework.transaction.annotation.Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     @PutMapping
     public void actualizarValores(@RequestBody List<ValorDificultad> valores,
                                   @AuthenticationPrincipal UsuarioPrincipal principal) {
@@ -65,8 +77,20 @@ public class DificultadController {
         }
         if (detalle.length() == 0) return;
         logDao.insertar(principal.getIdUsu(), "EDITAR_PUNTOS", detalle.toString());
-        // Dentro de la misma transacción: si no se puede rehacer el mes, los puntos tampoco se guardan (todo o nada).
-        rendimiento.rehacerMes(java.time.YearMonth.from(rendimiento.hoy()));
+        YearMonth mes = YearMonth.from(rendimiento.hoy());
+        Runnable rehacer = () -> {
+            try {
+                rendimiento.rehacerMes(mes);
+            } catch (RuntimeException x) {
+                // los puntos ya están guardados; el mes queda por rehacer y lo rehace la tarea de cada hora
+                log.warn("No se pudo rehacer el mes tras editar los puntos; lo hará la tarea de cada hora", x);
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive())
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override public void afterCommit() { rehacer.run(); }
+            });
+        else rehacer.run();
     }
 
     private static String formatear(double v) {
