@@ -1,15 +1,21 @@
 package com.reparaciones.servidor.controller;
 
+import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.reparaciones.servidor.dao.DificultadPuntosDAO;
+import com.reparaciones.servidor.dao.HorarioDAO;
 import com.reparaciones.servidor.dao.LogDAO;
+import com.reparaciones.servidor.dao.TecnicoDAO;
 import com.reparaciones.servidor.model.ValorDificultad;
+import com.reparaciones.servidor.pedidos.CalendarioLaboral;
+import com.reparaciones.servidor.rendimiento.Niveles;
+import com.reparaciones.servidor.rendimiento.RendimientoDAO;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
 import com.reparaciones.servidor.rendimiento.RendimientoService;
+import com.reparaciones.servidor.service.ValoresDificultadService;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
@@ -25,7 +31,8 @@ class DificultadControllerTest {
     private final DificultadPuntosDAO dao = mock(DificultadPuntosDAO.class);
     private final LogDAO logDao = mock(LogDAO.class);
     private final RendimientoService rendimiento = mock(RendimientoService.class);
-    private final DificultadController ctl = new DificultadController(dao, logDao, rendimiento);
+    private final ValoresDificultadService valores = spy(new ValoresDificultadService(dao, logDao));
+    private final DificultadController ctl = new DificultadController(dao, valores, rendimiento);
     private final UsuarioPrincipal admin = new UsuarioPrincipal(1, "admin", "x", "ADMIN", null);
 
     @org.junit.jupiter.api.BeforeEach void hoy() { when(rendimiento.hoy()).thenReturn(LocalDate.of(2026, 12, 16)); }
@@ -97,32 +104,47 @@ class DificultadControllerTest {
         verify(dao, never()).actualizar(anyString(), anyDouble());
     }
 
-    @Test void dentroDeUnaTransaccionElMesSeRehaceDespuesDelCommit() {
-        // si se rehiciese dentro, leería 6 meses con las filas bloqueadas y podría dar el error 1020 de MariaDB
+    @Test void elMesSeRehaceCuandoElGuardadoYaHaTerminado() {
+        // el guardado (con su transacción) termina antes: rehacerMes no corre dentro de ella (error 1020, filas bloqueadas
+        // mientras lee 6 meses y la vista viendo datos sin confirmar)
         when(dao.getValores()).thenReturn(Map.of("bateria", 1.0));
-        TransactionSynchronizationManager.initSynchronization();
-        try {
-            ctl.actualizarValores(List.of(new ValorDificultad("bateria", 2.0)), admin);
-            verify(dao).fijarAMano("bateria", 2.0);
-            verify(rendimiento, never()).rehacerMes(any());
-            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
-            verify(rendimiento).rehacerMes(YearMonth.of(2026, 12));
-        } finally {
-            TransactionSynchronizationManager.clearSynchronization();
-        }
+        ctl.actualizarValores(List.of(new ValorDificultad("bateria", 2.0)), admin);
+        InOrder orden = inOrder(valores, dao, logDao, rendimiento);
+        orden.verify(valores).guardar(anyList(), eq(1));
+        orden.verify(dao).fijarAMano("bateria", 2.0);
+        orden.verify(logDao).insertar(eq(1), eq("EDITAR_PUNTOS"), anyString());
+        orden.verify(rendimiento).rehacerMes(YearMonth.of(2026, 12));
     }
 
-    @Test void siRehacerElMesFallaLosValoresQuedanGuardados() {
-        when(dao.getValores()).thenReturn(Map.of("bateria", 1.0));
-        when(rendimiento.rehacerMes(any())).thenThrow(new RuntimeException("sin base"));   // lo rehace la tarea de cada hora
-        assertDoesNotThrow(() -> ctl.actualizarValores(List.of(new ValorDificultad("bateria", 2.0)), admin));
-        verify(dao).fijarAMano("bateria", 2.0);
-    }
-
-    @Test void laTransaccionEsReadCommitted() throws Exception {
+    @Test void laTransaccionEsLaDelGuardadoEnReadCommittedYElControladorNoTieneNinguna() throws Exception {
         // leer y luego actualizar las mismas filas en REPEATABLE READ da el error 1020 de MariaDB si otra las cambia entre medias
-        var m = DificultadController.class.getMethod("actualizarValores", List.class, UsuarioPrincipal.class);
-        assertEquals(Isolation.READ_COMMITTED, m.getAnnotation(Transactional.class).isolation());
+        var g = ValoresDificultadService.class.getMethod("guardar", List.class, int.class);
+        assertEquals(Isolation.READ_COMMITTED, g.getAnnotation(Transactional.class).isolation());
+        var put = DificultadController.class.getMethod("actualizarValores", List.class, UsuarioPrincipal.class);
+        assertNull(put.getAnnotation(Transactional.class));
+        assertNull(DificultadController.class.getAnnotation(Transactional.class));
+    }
+
+    @Test void siRehacerElMesFallaLosValoresQuedanGuardadosYElMesQuedaPendiente() {
+        // con el RendimientoService de verdad: el fallo deja el mes apuntado y la tarea de cada hora lo rehace (una vez)
+        RendimientoDAO rDao = mock(RendimientoDAO.class);
+        when(rDao.parametros()).thenReturn(Niveles.Parametros.porDefecto());
+        when(rDao.hayNiveles(any())).thenReturn(true);
+        when(rDao.calibracionIntentada(any())).thenReturn(true);
+        when(rDao.hayIgualacion(any())).thenReturn(true);
+        doThrow(new RuntimeException("sin base")).doNothing().when(rDao).guardarNiveles(any(), any(), any());
+        RendimientoService real = new RendimientoService(rDao, dao, mock(HorarioDAO.class), mock(CalendarioLaboral.class),
+                mock(TecnicoDAO.class), logDao, mock(AusenciaDAO.class));
+        DificultadController c = new DificultadController(dao, valores, real);
+        when(dao.getValores()).thenReturn(com.reparaciones.servidor.estadisticas.Valores.v7().mapa());   // bateria 1,0
+        assertDoesNotThrow(() -> c.actualizarValores(List.of(new ValorDificultad("bateria", 2.0)), admin));
+        verify(dao).fijarAMano("bateria", 2.0);
+        verify(logDao).insertar(eq(1), eq("EDITAR_PUNTOS"), contains("bateria: 1,0 -> 2,0"));
+        verify(rDao, times(1)).guardarNiveles(any(), any(), any());
+        real.tareaHoraria();
+        verify(rDao, times(2)).guardarNiveles(any(), any(), any());   // estaba pendiente
+        real.tareaHoraria();
+        verify(rDao, times(2)).guardarNiveles(any(), any(), any());   // ya no
     }
 
     @Test void sinCambiosNoRehaceElMes() {
