@@ -402,4 +402,5 @@ de `model/` conservan su nombre.
 - Registro sin petición (tarea de cada hora): `CALIBRACION_PUNTOS` (una vez al mes) e `IGUALACION_GLASS` (R, G, factor y
   días).
 - `PUT /api/valores-dificultad` (ADMIN): las claves que se miden por tiempo quedan «a mano» (la calibración mensual no las pisa)
-  y, si algo cambia, se rehace el mes en curso.
+  y, si algo cambia, se rehace el mes en curso después del commit (la transacción va en READ COMMITTED). Si ese rehacer
+  falla, los valores quedan guardados y el mes lo rehace la tarea de cada hora.
