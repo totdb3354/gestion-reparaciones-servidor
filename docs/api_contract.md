@@ -366,18 +366,40 @@ de `model/` conservan su nombre.
 - Regenerar el snapshot: `mvn test -Dtest='OpenApiContractTest'` deja el contrato en
   `target/openapi.json`; la web lo copia a `api/openapi.json` y ejecuta `npm run api:types:offline`.
 
-## Carga por puntos y rendimiento (1.13.0)
+## Carga por puntos y rendimiento
 
 - `GET /api/reparaciones/estadisticas/puntos` ya no existe: las estadísticas en puntos salen de `/api/rendimiento`.
 - `/api/rendimiento/**` (solo RENDIMIENTO): `GET /tecnicos`, `GET` y `PUT /puntos-fila`, `GET` y `PUT /estimacion`,
-  `GET` y `PUT /objetivos`, `POST /objetivos/previa` y `POST /calculadora`.
+  `GET` y `PUT /objetivos`, `POST /objetivos/previa` y `POST /calculadora`. Los `PUT` quedan en el registro
+  (`PUNTOS_FILA`, `ESTIMACION_CARGA`, `OBJETIVOS_RENDIMIENTO`).
+- `GET /api/rendimiento/escala-glass?desde=AAAA-MM-DD&hasta=AAAA-MM-DD&v7=true|false` (solo RENDIMIENTO): `{ r, g, diasR,
+  diasG, factor }` del rango (puntos por jornada de los días de reparación y de los de glass, y su cociente R/G; `null`
+  si no hay días bastantes). Rango de 1 a 400 días; si no, `422`.
 - `GET /api/rendimiento/ritmo?desde=AAAA-MM-DD&hasta=AAAA-MM-DD&v7=true|false` (solo RENDIMIENTO): puntos y jornadas de cada técnico
   activo y de quien tenga trabajo en el rango aunque ya no esté (`idTec`, `nombre`, `papel`, `puntos`, `jornadas`, `puntosExtra`, `horasExtra`) en un rango de hasta 400 días con los dos extremos incluidos (si no, `422`).
   Con `v7=true`, los valores de la migración y no la tabla vigente: sirve para comparar con el programa externo.
-- `PUT /api/usuarios/{idUsu}/papel-estadistica` (solo ADMIN), cuerpo `{ "papel": "POSVENTA" }`: `204`, `404` o `422` (sin rol
-  Técnico o grupo no válido). Queda en el registro como `PAPEL_ESTADISTICA` y rehace los niveles del mes en curso.
-- `GET /api/usuarios`: cada técnico trae `papelEstadistica` (REPARACION, CRISTAL, POSVENTA, APOYO o NO_CUENTA).
+- `PUT /api/usuarios/{idUsu}/papel-estadistica` (solo ADMIN), cuerpo `{ "papel": "TALLER" }` (`TALLER` o `APOYO`): `204`,
+  `404` o `422` («Solo las personas con el rol Técnico tienen grupo.» o «Grupo no válido.»). Queda en el registro como
+  `PAPEL_ESTADISTICA` y rehace los niveles del mes en curso.
+- `GET /api/usuarios` (ADMIN o RENDIMIENTO): cada técnico trae `papelEstadistica` (`TALLER` o `APOYO`), su horario propio
+  vigente (`horarioDesde`, `horarioDias`) y sus días que no viene: `ausenteHoy`, y `ausenciaDesde`/`ausenciaHasta` del
+  tramo de hoy o el siguiente (nulos si no hay). Si fallan los días que no viene, la lista sale sin ellos.
+- `GET`, `PUT` y `DELETE /api/usuarios/{idUsu}/horario/...`: ADMIN o RENDIMIENTO (antes solo ADMIN).
+- `GET /api/usuarios/{idUsu}/ausencias?desde=AAAA-MM-DD&hasta=AAAA-MM-DD` (ADMIN o RENDIMIENTO): `{ ausencias, trabajados,
+  festivos, sinHorario, tramos, desdeHoy }`. `trabajados` = días del rango hasta hoy con una reparación registrada en el
+  formulario (`{ fecha, primera: "9:15" }`); `tramos` = días marcados desde 90 días atrás agrupados (`{ desde, hasta,
+  dias }`); `desdeHoy` = días marcados de hoy en adelante. `404` si no existe, `409` «Solo los técnicos tienen días que
+  no viene.», `422` «Rango de 1 a 62 días.».
+- `PUT /api/usuarios/{idUsu}/ausencias` (ADMIN o RENDIMIENTO), cuerpo `{ "marcar": [fechas], "quitar": [fechas] }`:
+  `204`. `422` (sin cambiar nada) si una fecha falta, está en las dos listas, cae a más de un año de hoy, es festivo,
+  no trabaja según su horario o ya tiene una reparación («Ya ha registrado una reparación el dd/MM a las H:mm: ese día sí
+  vino.»). Queda en el registro como `AUSENCIA` («marcó que X no viene …; quitó que …»); si toca un día pasado, rehace
+  el mes. Al registrar una reparación en el formulario, el ERP quita solo la marca de hoy (registro `AUSENCIA`, «quitó
+  que X no viene el dd/MM: ha registrado una reparación a las H:mm»).
 - `GET /api/reparaciones/carga-tecnicos`: LOGISTICA o RENDIMIENTO; los porcentajes van en puntos; los campos `puntos*`,
-  `objetivoDia` y `usaMediana` solo llegan con RENDIMIENTO.
+  `objetivoDia` y `usaMediana` solo llegan con RENDIMIENTO y nunca para quien está `ausente` (`ausente: true` lleva los
+  porcentajes a 0). Si no hay nivel ni mediana, vuelven los porcentajes de antes.
+- Registro sin petición (tarea de cada hora): `CALIBRACION_PUNTOS` (una vez al mes) e `IGUALACION_GLASS` (R, G, factor y
+  días).
 - `PUT /api/valores-dificultad` (ADMIN): las claves que se miden por tiempo quedan «a mano» (la calibración mensual no las pisa)
   y, si algo cambia, se rehace el mes en curso.
