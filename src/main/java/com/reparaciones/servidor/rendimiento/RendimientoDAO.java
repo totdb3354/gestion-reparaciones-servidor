@@ -160,6 +160,25 @@ public class RendimientoDAO {
                     CLAVES_OBJ.get(i), (int) Math.round(v[i]));
     }
 
+    // ── Calibración intentada este mes ────────────────────────────────────────
+
+    /** Ya se intentó calibrar este mes, aunque ninguna clave llegase a 30 casos y no se guardase nada (Parametro
+     *  CALIBRACION_MES = aaaamm). Así la calibración y su línea del Log van una vez al mes y no cada hora. */
+    public boolean calibracionIntentada(YearMonth mes) {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM Parametro WHERE CLAVE = 'CALIBRACION_MES' AND VALOR = ?",
+                Integer.class, aaaamm(mes));
+        return n != null && n > 0;
+    }
+
+    public void apuntarCalibracion(YearMonth mes) {
+        jdbc.update("INSERT INTO Parametro (CLAVE, VALOR) VALUES ('CALIBRACION_MES', ?) ON DUPLICATE KEY UPDATE VALOR = VALUES(VALOR)",
+                aaaamm(mes));
+    }
+
+    private static int aaaamm(YearMonth mes) {
+        return mes.getYear() * 100 + mes.getMonthValue();
+    }
+
     // ── Igualación de glass, marco y láser (spec §10.3) ───────────────────────
 
     public boolean hayIgualacion(YearMonth mes) {

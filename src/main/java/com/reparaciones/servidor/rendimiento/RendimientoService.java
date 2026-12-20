@@ -22,6 +22,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.sql.Timestamp;
 import java.time.*;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Predicate;
 import java.util.function.ToDoubleFunction;
@@ -56,6 +57,8 @@ public class RendimientoService {
 
     private volatile Cache cache;
     private final AtomicLong gen = new AtomicLong();
+    /** Un rehacerMes falló o se dejó para luego: la tarea de cada hora rehace el mes (spec §4 y §7). */
+    private final AtomicBoolean rehacerPendiente = new AtomicBoolean();
 
     @Autowired
     public RendimientoService(RendimientoDAO dao, DificultadPuntosDAO puntosDao, HorarioDAO horarioDao,
@@ -119,19 +122,33 @@ public class RendimientoService {
         return out;
     }
 
-    /** Nivel y objetivo de un mes con lo que hay hoy en la base (tabla de puntos, papeles y parámetros vigentes). */
+    /** Nivel y objetivo de un mes con lo que hay hoy en la base (tabla de puntos, papeles y parámetros vigentes). Si falla,
+     *  el mes queda por rehacer ({@link #apuntarRehacer()}) y la excepción sigue hacia quien llamó. */
     public List<Niveles.Nivel> rehacerMes(YearMonth mes) {
-        LocalDate desde = Niveles.desde(mes), hasta = Niveles.hasta(mes);
-        Valores v = valores();
-        Jornadas.Horarios h = horarios();
-        Set<LocalDate> fest = calendario.festivos();
-        Map<Integer, Niveles.Ritmo> ritmos = hasta.isBefore(desde) ? Map.of()
-                : Niveles.ritmo(datos(desde.minusDays(v.unionDias()), hasta, v, h, fest).eventos(), h, fest, desde, hasta,
-                        ausencias(desde, hasta));
-        List<Niveles.Nivel> niveles = Niveles.calcular(ritmos, papeles(), dao.parametros());
-        dao.guardarNiveles(mes, niveles, ritmos);
+        try {
+            LocalDate desde = Niveles.desde(mes), hasta = Niveles.hasta(mes);
+            Valores v = valores();
+            Jornadas.Horarios h = horarios();
+            Set<LocalDate> fest = calendario.festivos();
+            Map<Integer, Niveles.Ritmo> ritmos = hasta.isBefore(desde) ? Map.of()
+                    : Niveles.ritmo(datos(desde.minusDays(v.unionDias()), hasta, v, h, fest).eventos(), h, fest, desde, hasta,
+                            ausencias(desde, hasta));
+            List<Niveles.Nivel> niveles = Niveles.calcular(ritmos, papeles(), dao.parametros());
+            dao.guardarNiveles(mes, niveles, ritmos);
+            invalidar();
+            return niveles;
+        } catch (RuntimeException e) {
+            apuntarRehacer();
+            throw e;
+        }
+    }
+
+    /** El mes en curso queda por rehacer: lo rehace la siguiente tarea de cada hora. Vale para un rehacerMes que falla o que
+     *  no se hace en el momento. También invalida la vista, que ya no cuadra con lo guardado (días que no viene, grupo o
+     *  tabla). Vive en memoria: si el servidor se reinicia se pierde, y el día 1 se rehace todo igual. */
+    public void apuntarRehacer() {
+        rehacerPendiente.set(true);
         invalidar();
-        return niveles;
     }
 
     /** Calibración del día 1 (spec §10.1): los minutos de las últimas 13 semanas, hasta ayer. */
@@ -255,8 +272,10 @@ public class RendimientoService {
 
     /** Cada hora (TareaRendimiento): calibración e igualación de glass (una vez al mes), base del mes y estimación del día si
      *  faltan. La calibración y la igualación van fuera de «si no hay niveles»: si algo rehízo el mes el día 1 antes que la
-     *  tarea (un cambio de grupo, por ejemplo), se hacen igual, y si cambian la tabla se rehace el mes. Cada paso va por
-     *  separado: si uno falla se apunta y los demás siguen (sin calibrar quedan los últimos valores). Nunca lanza. */
+     *  tarea (un cambio de grupo, por ejemplo), se hacen igual, y si cambian la tabla se rehace el mes. También se rehace si
+     *  quedó por rehacer ({@link #apuntarRehacer()}). La calibración se intenta una vez al mes aunque no guarde nada (ninguna
+     *  clave con 30 casos), y la igualación va detrás de ese intento. Cada paso va por separado: si uno falla se apunta y los
+     *  demás siguen (sin calibrar quedan los últimos valores). Nunca lanza. */
     public void tareaHoraria() {
         YearMonth mes = YearMonth.from(hoy());
         boolean hayNiveles;
@@ -266,20 +285,27 @@ public class RendimientoService {
             log.warn("Rendimiento: no se pudo leer si hay niveles del mes; se reintenta en una hora", e);
             return;
         }
-        boolean cambioTabla = false;
+        boolean cambioTabla = false, calibrado = false;
         try {
-            if (!calibradoEsteMes()) { calibrar(); cambioTabla = calibradoEsteMes(); }   // sin casos no guarda nada
+            calibrado = calibradoEsteMes() || dao.calibracionIntentada(mes);
+            if (!calibrado) {
+                calibrar();
+                cambioTabla = calibradoEsteMes();   // sin casos no guarda nada
+                calibrado = true;
+                dao.apuntarCalibracion(mes);        // y no se repite cada hora
+            }
         } catch (RuntimeException e) {
             log.warn("Rendimiento: la calibración falló; se siguen usando los últimos valores", e);
         }
         try {
-            if (calibradoEsteMes() && !dao.hayIgualacion(mes)) { igualarGlass(mes); cambioTabla = true; }   // después de calibrar
+            if (calibrado && !dao.hayIgualacion(mes)) { igualarGlass(mes); cambioTabla = true; }   // después de calibrar
         } catch (RuntimeException e) {
             log.warn("Rendimiento: la igualación de glass falló; se reintenta en una hora", e);
         }
-        if (!hayNiveles || cambioTabla) {
+        boolean pendiente = rehacerPendiente.getAndSet(false);
+        if (!hayNiveles || cambioTabla || pendiente) {
             try {
-                rehacerMes(mes);
+                rehacerMes(mes);   // si falla, vuelve a quedar por rehacer
             } catch (RuntimeException e) {
                 log.warn("Rendimiento: el nivel del mes falló; se reintenta en una hora", e);
             }
@@ -383,7 +409,7 @@ public class RendimientoService {
                     mes.containsKey(id) ? mes.get(id).horasExtra() : 0,
                     vigentes.getOrDefault(id, Horario.TALLER).propio(),
                     n == null ? null : n.mediaGrupo(), n == null ? null : n.mejorGrupo(),
-                    porCategoria(ev, id, iniMes, ayer)));
+                    porCategoria(ev, id, iniMes, ayer, aus)));
         }
         filas.sort(Comparator.comparing(VistaTecnicos.FilaTecnico::nombre, orden));
         filasApoyo.sort(Comparator.comparing(VistaTecnicos.FilaApoyo::nombre, orden));
@@ -458,10 +484,13 @@ public class RendimientoService {
         return out;
     }
 
-    static List<VistaTecnicos.PorCategoria> porCategoria(List<Evento> ev, int idTec, LocalDate desde, LocalDate hasta) {
+    /** Puntos en horario de un técnico por categoría; sin los días que no viene (spec §17), como «Este mes». */
+    static List<VistaTecnicos.PorCategoria> porCategoria(List<Evento> ev, int idTec, LocalDate desde, LocalDate hasta,
+                                                         DiasAusente aus) {
         Map<String, Double> suma = new HashMap<>();
         for (Evento e : ev)
-            if (e.idTec() == idTec && !e.extra() && e.puntos() > 0 && !e.dia().isBefore(desde) && !e.dia().isAfter(hasta))
+            if (e.idTec() == idTec && !e.extra() && e.puntos() > 0 && !e.dia().isBefore(desde) && !e.dia().isAfter(hasta)
+                    && !aus.en(idTec, e.dia()))
                 suma.merge(e.tarea().categoria(), e.puntos(), Double::sum);
         return suma.entrySet().stream().sorted(Map.Entry.<String, Double>comparingByValue().reversed())
                 .map(x -> new VistaTecnicos.PorCategoria(x.getKey(), Math.round(x.getValue() * 100) / 100.0)).toList();
@@ -570,7 +599,7 @@ public class RendimientoService {
         }
         if (det.length() == 0) return;
         logDao.insertar(idUsu, "PUNTOS_FILA", det.toString());
-        rehacerMes(YearMonth.from(hoy()));
+        rehacerMes(YearMonth.from(hoy()));   // si falla, los valores quedan guardados y el mes queda por rehacer (tarea de cada hora)
     }
 
     private static void anotar(StringBuilder det, String clave, String antes, String despues) {
@@ -642,6 +671,9 @@ public class RendimientoService {
         if (det.length() == 0) return;
         dao.guardarParametros(nuevo);
         logDao.insertar(idUsu, "OBJETIVOS_RENDIMIENTO", det.toString());
+        // los objetivos guardados no cambian hasta el día 1 (spec §8), pero «Media/Mejor del equipo» y la fila del equipo
+        // de la vista usan el mínimo vigente: se recalculan ya, no a medianoche
+        invalidar();
     }
 
     public List<VistasRendimiento.PreviaObjetivo> previaObjetivos(VistasRendimiento.Objetivos o) {

@@ -124,7 +124,7 @@ public class UsuariosController {
         try {
             rendimiento.rehacerMes(java.time.YearMonth.from(rendimiento.hoy()));
         } catch (RuntimeException x) {
-            // el papel ya está guardado; el mes se rehará el día 1 o al siguiente cambio
+            // el papel ya está guardado; el mes queda por rehacer y lo rehace la tarea de cada hora
             org.slf4j.LoggerFactory.getLogger(UsuariosController.class).warn("No se pudo rehacer el mes tras cambiar el papel", x);
         }
     }

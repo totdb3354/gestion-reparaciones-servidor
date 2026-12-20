@@ -53,6 +53,15 @@ class RendimientoDAOTest {
                 eq(16.4 / 15.1));
     }
 
+    @Test void laCalibracionIntentadaSeApuntaPorMesEnParametro() {
+        dao.apuntarCalibracion(DIC);
+        verify(jdbc).update(contains("INSERT INTO Parametro (CLAVE, VALOR) VALUES ('CALIBRACION_MES', ?) ON DUPLICATE KEY UPDATE"),
+                eq(202612));
+        when(jdbc.queryForObject(contains("CLAVE = 'CALIBRACION_MES' AND VALOR = ?"), eq(Integer.class), eq(202612))).thenReturn(1);
+        assertTrue(dao.calibracionIntentada(DIC));
+        assertFalse(dao.calibracionIntentada(YearMonth.of(2027, 1)));
+    }
+
     @Test void lasFilasSonDeRGYPCerradas() {
         assertTrue(RendimientoDAO.SQL_FILAS.contains("r.ID_REP LIKE 'R%' OR r.ID_REP LIKE 'G%' OR r.ID_REP LIKE 'P%'"));
         assertTrue(RendimientoDAO.SQL_FILAS.contains("rc.ES_SOLICITUD = 0"));
