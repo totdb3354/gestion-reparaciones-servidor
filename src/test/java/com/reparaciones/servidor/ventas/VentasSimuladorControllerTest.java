@@ -8,6 +8,7 @@ import com.reparaciones.servidor.pedidos.FilasDAO;
 import com.reparaciones.servidor.pedidos.ImeiDuplicadoException;
 import com.reparaciones.servidor.pedidos.LecturaFilas;
 import com.reparaciones.servidor.pedidos.LecturaGuardada;
+import com.reparaciones.servidor.pedidos.Reservas;
 import com.reparaciones.servidor.pedidos.VistaFilas;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
 import org.junit.jupiter.api.Test;
@@ -62,6 +63,13 @@ class VentasSimuladorControllerTest {
     private static FilaPedido fila(int id, String imei, LocalDateTime cerradaEn, String marca, String marcaNota) {
         return new FilaPedido(id, LocalDate.of(2026, 12, 14), "Cliente Uno SL", "i13128AzulA", imei, PEDIDO, null, "SIMULADOR",
                 Canal.AMAZON, 1, cerradaEn, null, null, null, null, null, null, null, null, marca, marcaNota, null, null, null, null);
+    }
+
+    /** Viva, sin IMEI ni marca, con {@code reservado} reservado y, si no es nula, la etiqueta impresa en {@code impresaEn}. */
+    private static FilaPedido filaReservada(int id, String reservado, LocalDateTime impresaEn) {
+        return new FilaPedido(id, LocalDate.of(2026, 12, 14), "Cliente Uno SL", "i13128AzulA", null, PEDIDO, null, "SIMULADOR",
+                Canal.AMAZON, 1, null, null, null, null, null, null, impresaEn, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, reservado, AHORA.minusHours(1), null);
     }
 
     private static FilaVista vistaDe(int id, String imei) {
@@ -239,6 +247,31 @@ class VentasSimuladorControllerTest {
         verify(dao).espera(PEDIDO, true, 1, AHORA);
         verify(filasDao).ponerMarca(eq(7), eq("ESPERA_STOCK"), eq("En espera (pedido)"), eq(""), eq(1), eq(AHORA));
         verify(filasDao, times(1)).ponerMarca(anyInt(), any(), any(), any(), any(), any());
+    }
+
+    @Test void laEsperaSueltaYaLaReservaComoLaPasadaSalvoConLaEtiquetaImpresa() {
+        // M-5: sin esperar a la pasada de reservas (~10 min). MARCADA, como la pasada; con etiqueta impresa no (CON_ETIQUETA, la pasada).
+        filas(filaReservada(7, "350000000000017", null), filaReservada(8, "350000000000018", AHORA.minusMinutes(5)),
+                fila(9, null, null, null, null));
+        when(dao.filasDe(PEDIDO)).thenReturn(List.of(7, 8, 9));
+        when(dao.existePedido(PEDIDO)).thenReturn(true);
+        when(filasDao.ponerMarca(anyInt(), any(), any(), any(), any(), any())).thenReturn(FilasDAO.Resultado.PUESTO);
+        pedidoConLineas(null, linea(7, null, false, null, null));
+
+        controller.espera(PEDIDO, new PeticionEspera(true), logistica, null);
+        verify(filasDao).soltarReserva(7, "350000000000017", Reservas.MARCADA, AHORA);
+        verify(filasDao, times(1)).soltarReserva(anyInt(), any(), any(), any());
+    }
+
+    @Test void siLaMarcaNoSePoneNoSeSueltaLaReserva() {
+        filas(filaReservada(7, "350000000000017", null));
+        when(dao.filasDe(PEDIDO)).thenReturn(List.of(7));
+        when(dao.existePedido(PEDIDO)).thenReturn(true);
+        when(filasDao.ponerMarca(anyInt(), any(), any(), any(), any(), any())).thenReturn(FilasDAO.Resultado.CAMBIADA);
+        pedidoConLineas(null, linea(7, null, false, null, null));
+
+        controller.espera(PEDIDO, new PeticionEspera(true), logistica, null);
+        verify(filasDao, never()).soltarReserva(anyInt(), any(), any(), any());
     }
 
     @Test void quitarLaEsperaQuitaSoloLasEsperaStockDelPedido() {

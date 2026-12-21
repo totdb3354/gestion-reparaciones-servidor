@@ -9,6 +9,7 @@ import com.reparaciones.servidor.pedidos.ImeiDuplicadoException;
 import com.reparaciones.servidor.pedidos.LecturaFilas;
 import com.reparaciones.servidor.pedidos.LecturaGuardada;
 import com.reparaciones.servidor.pedidos.Marca;
+import com.reparaciones.servidor.pedidos.Reservas;
 import com.reparaciones.servidor.pedidos.SincroSimulador;
 import com.reparaciones.servidor.pedidos.VistaFilas;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
@@ -165,7 +166,8 @@ public class VentasSimuladorController {
     }
 
     /** Pone o quita la espera del pedido. Al ponerla, las filas vivas sin IMEI ni marca del pedido llevan ESPERA_STOCK con la nota
-     *  «En espera (pedido)»; al quitarla, se quita esa marca solo donde tenga esa nota (una marca puesta a mano se queda). */
+     *  «En espera (pedido)» y su reserva se suelta en ese momento (MARCADA, salvo con la etiqueta impresa); al quitarla,
+     *  se quita esa marca solo donde tenga esa nota (una marca puesta a mano se queda). */
     @ApiResponses({
         @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = PedidoVentaVista.class))),
         @ApiResponse(responseCode = "400", content = @Content),
@@ -190,7 +192,13 @@ public class VentasSimuladorController {
                 if (espera) {
                     // marcaAnterior "" = solo si sigue sin marca (con la fila bloqueada): nunca se pisa una marca a mano.
                     if (f.cerradaEn() == null && !tieneImei(f) && f.marca() == null
-                            && filasDao.ponerMarca(f.id(), esperaStock, NOTA_ESPERA, "", usu, ahora) == FilasDAO.Resultado.PUESTO) marcadas++;
+                            && filasDao.ponerMarca(f.id(), esperaStock, NOTA_ESPERA, "", usu, ahora) == FilasDAO.Resultado.PUESTO) {
+                        marcadas++;
+                        // M-5: la reserva se suelta ya, como la soltaria la pasada (MARCADA: el bot devuelve el movil); con la
+                        // etiqueta impresa no (pudo salir con ella: CON_ETIQUETA, lo decide la pasada).
+                        if (f.imeiReservado() != null && f.impresaEn() == null)
+                            filasDao.soltarReserva(f.id(), f.imeiReservado(), Reservas.MARCADA, ahora);
+                    }
                 } else if (esperaStock.equals(f.marca()) && NOTA_ESPERA.equals(f.marcaNota())
                         && filasDao.ponerMarca(f.id(), null, null, esperaStock, usu, ahora) == FilasDAO.Resultado.PUESTO) marcadas++;
             }
