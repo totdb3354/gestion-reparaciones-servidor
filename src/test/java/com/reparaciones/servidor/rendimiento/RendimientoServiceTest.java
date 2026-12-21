@@ -342,6 +342,40 @@ class RendimientoServiceTest {
         verify(dao).guardarNiveles(eq(DIC), any(), anyMap());          // aunque ya hubiera niveles
     }
 
+    @Test void dosRehacerMesAlMismoTiempoSeSerializan() throws Exception {
+        // el primero se queda dentro de guardarNiveles hasta que lo soltamos; el segundo tiene que esperar fuera del cerrojo
+        var dentro = new java.util.concurrent.CountDownLatch(1);
+        var soltar = new java.util.concurrent.CountDownLatch(1);
+        var concurrentes = new java.util.concurrent.atomic.AtomicInteger();
+        var maximo = new java.util.concurrent.atomic.AtomicInteger();
+        var entradas = new java.util.concurrent.atomic.AtomicInteger();
+        doAnswer(inv -> {
+            maximo.accumulateAndGet(concurrentes.incrementAndGet(), Math::max);
+            if (entradas.incrementAndGet() == 1) { dentro.countDown(); soltar.await(); }
+            concurrentes.decrementAndGet();
+            return null;
+        }).when(dao).guardarNiveles(any(), any(), any());
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var f1 = pool.submit(() -> s.rehacerMes(DIC));
+            assertTrue(dentro.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            var f2 = pool.submit(() -> s.rehacerMes(DIC));
+            // determinista: el segundo está en la cola del cerrojo (no depende de un sueño)
+            long limite = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+            while (!s.rehacerLock.hasQueuedThreads() && System.nanoTime() < limite) Thread.onSpinWait();
+            assertTrue(s.rehacerLock.hasQueuedThreads(), "el segundo rehacerMes debería esperar al primero");
+            assertEquals(1, entradas.get());
+            soltar.countDown();
+            f1.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            f2.get(10, java.util.concurrent.TimeUnit.SECONDS);
+        } finally {
+            soltar.countDown();
+            pool.shutdownNow();
+        }
+        assertEquals(2, entradas.get());
+        assertEquals(1, maximo.get(), "nunca dos guardarNiveles a la vez");
+    }
+
     // ── Mes por rehacer (un rehacerMes que falla se reintenta en la tarea de cada hora) ──
 
     private void mesYaCalibradoEIgualado() {

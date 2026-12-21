@@ -22,6 +22,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.sql.Timestamp;
 import java.time.*;
 import java.util.*;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Predicate;
@@ -61,6 +62,10 @@ public class RendimientoService {
     private final AtomicLong gen = new AtomicLong();
     /** Un rehacerMes falló o se dejó para luego: la tarea de cada hora rehace el mes (spec §4 y §7). */
     private final AtomicBoolean rehacerPendiente = new AtomicBoolean();
+    /** Un solo rehacerMes a la vez (una sola JVM): si se solapan, el que calculó con datos más viejos podría escribir el último y
+     *  dejar Objetivo_mes desfasado. Este servicio no es {@code @Transactional}: la transacción de {@code guardarNiveles} se
+     *  confirma dentro de {@code rehacerMes}, así que el cerrojo la envuelve entera. Reentrante (la tarea de cada hora lo llama). */
+    final ReentrantLock rehacerLock = new ReentrantLock();
 
     @Autowired
     public RendimientoService(RendimientoDAO dao, DificultadPuntosDAO puntosDao, HorarioDAO horarioDao,
@@ -130,6 +135,7 @@ public class RendimientoService {
     /** Nivel y objetivo de un mes con lo que hay hoy en la base (tabla de puntos, papeles y parámetros vigentes). Si falla,
      *  el mes queda por rehacer ({@link #apuntarRehacer()}) y la excepción sigue hacia quien llamó. */
     public List<Niveles.Nivel> rehacerMes(YearMonth mes) {
+        rehacerLock.lock();
         try {
             LocalDate desde = Niveles.desde(mes), hasta = Niveles.hasta(mes);
             Valores v = valores();
@@ -145,6 +151,8 @@ public class RendimientoService {
         } catch (RuntimeException e) {
             apuntarRehacer();
             throw e;
+        } finally {
+            rehacerLock.unlock();
         }
     }
 
