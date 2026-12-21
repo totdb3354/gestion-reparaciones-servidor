@@ -510,7 +510,8 @@ public class ReparacionController {
     }
 
     /** «Pantalla rota» de una asignación de glass, desde «Terminar asignación» (spec 2026-12-21-captura-taller): la llama la
-     *  web ANTES de los agotados y de `completa`, solo con marca. Mismas reglas de propiedad que `completa`. Idempotente. */
+     *  web ANTES de los agotados y de `completa`, si la marca cambió respecto a la guardada (null = quitarla). Mismas reglas
+     *  de propiedad que `completa`. Idempotente. */
     @PreAuthorize("hasAnyRole('TECNICO','LOGISTICA')")
     @PatchMapping("/asignaciones/{idRep}/pantalla-rota")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -524,6 +525,24 @@ public class ReparacionController {
         if (dueno == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Recurso no encontrado: " + idRep);
         PropiedadAsignacion.tecnicoEfectivo(principal, dueno);
         cambiarPantallaRota(idRep, idRep, req.pantallaRota(), principal);
+    }
+
+    /** Marca ya guardada en una asignación de glass, para que el formulario parta de ella al abrirlo (si «Terminar» solo
+     *  mandó agotados, o falló `completa` tras el PATCH). Mismas reglas que el PATCH de la asignación. */
+    @PreAuthorize("hasAnyRole('TECNICO','LOGISTICA')")
+    @GetMapping("/asignaciones/{idRep}/pantalla-rota")
+    public PantallaRotaVista getPantallaRotaAsignacion(@PathVariable String idRep,
+                                                       @AuthenticationPrincipal UsuarioPrincipal principal) {
+        if (idRep == null || !idRep.startsWith("AG")) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Solo aplica a asignaciones de glass");
+        }
+        PropiedadAsignacion.exigirTrabajoPropio(principal);
+        Integer dueno = dao.getIdTecDeAsignacion(idRep);
+        if (dueno == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Recurso no encontrado: " + idRep);
+        PropiedadAsignacion.tecnicoEfectivo(principal, dueno);
+        return dao.getPantallaRota(idRep)
+                .map(m -> new PantallaRotaVista(m.pantallaRota(), true, m.idTecCargado()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Recurso no encontrado: " + idRep));
     }
 
     /** Marca de un glass terminado (G…), para la edición desde Historial. Sin su asignación (datos antiguos): no editable. */

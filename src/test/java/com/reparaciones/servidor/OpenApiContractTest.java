@@ -819,6 +819,7 @@ class OpenApiContractTest {
         JsonNode paths = doc.get("paths");
         JsonNode esquemas = doc.path("components").path("schemas");
         assertTrue(paths.path("/api/reparaciones/asignaciones/{idRep}/pantalla-rota").has("patch"), "falta PATCH de la asignación");
+        assertTrue(paths.path("/api/reparaciones/asignaciones/{idRep}/pantalla-rota").has("get"), "falta GET de la asignación");
         assertTrue(paths.path("/api/reparaciones/{idRep}/pantalla-rota").has("get"), "falta GET …/pantalla-rota");
         assertTrue(paths.path("/api/reparaciones/{idRep}/pantalla-rota").has("patch"), "falta PATCH …/pantalla-rota");
         assertNullable(esquemas, "ReparacionPantallaRotaRequest", "pantallaRota");

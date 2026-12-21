@@ -75,6 +75,55 @@ class ReparacionControllerPantallaRotaTest {
         verify(dao, never()).marcarPantallaRota(anyString(), any());
     }
 
+    @Test void quitarLaMarcaDeLaAsignacionGuardaNuloYLoApunta() {
+        when(dao.getIdTecDeAsignacion("AG20261221_1")).thenReturn(7);
+        when(dao.getPantallaRota("AG20261221_1"))
+                .thenReturn(Optional.of(new ReparacionDAO.MarcaPantallaRota(PantallaRota.GLASS, 7)));
+        when(dao.getImeiByIdRep("AG20261221_1")).thenReturn("351111112222333");
+        ctl.marcarPantallaRotaAsignacion("AG20261221_1", req(null), tecnico);
+        verify(dao).marcarPantallaRota("AG20261221_1", null);
+        verify(logDao).insertar(42, "PANTALLA_ROTA",
+                "ID_REP: AG20261221_1, ASIGNACION: AG20261221_1, IMEI: 351111112222333, rota en glass → sin marca");
+    }
+
+    @Test void sinFichaDeTecnicoEs403YNoLeeNiEscribe() {
+        UsuarioPrincipal sinTecnico = new UsuarioPrincipal(1, "admin", "x", "ADMIN", null);
+        assertEquals(403, statusDe(() -> ctl.marcarPantallaRotaAsignacion("AG20261221_1", req(PantallaRota.GLASS), sinTecnico)));
+        verify(dao, never()).getIdTecDeAsignacion(anyString());
+        verify(dao, never()).marcarPantallaRota(anyString(), any());
+    }
+
+    // ── GET de la asignación (el formulario de glass parte de la marca ya guardada) ──
+
+    @Test void leerLaMarcaDeLaAsignacionPropia() {
+        when(dao.getIdTecDeAsignacion("AG20261221_1")).thenReturn(7);
+        when(dao.getPantallaRota("AG20261221_1"))
+                .thenReturn(Optional.of(new ReparacionDAO.MarcaPantallaRota(PantallaRota.ABRIR, 12)));
+        assertEquals(new ReparacionController.PantallaRotaVista(PantallaRota.ABRIR, true, 12),
+                ctl.getPantallaRotaAsignacion("AG20261221_1", tecnico));
+    }
+
+    @Test void leerLaMarcaDeUnaAsignacionAjenaEs403() {
+        when(dao.getIdTecDeAsignacion("AG20261221_1")).thenReturn(99);
+        assertEquals(403, statusDe(() -> ctl.getPantallaRotaAsignacion("AG20261221_1", tecnico)));
+        verify(dao, never()).getPantallaRota(anyString());
+    }
+
+    @Test void leerLaMarcaSoloDeAsignacionesDeGlassYQueExistan() {
+        assertEquals(422, statusDe(() -> ctl.getPantallaRotaAsignacion("A20261221_1", tecnico)));
+        when(dao.getIdTecDeAsignacion("AG20261221_9")).thenReturn(null);
+        assertEquals(404, statusDe(() -> ctl.getPantallaRotaAsignacion("AG20261221_9", tecnico)));
+        when(dao.getIdTecDeAsignacion("AG20261221_8")).thenReturn(7);
+        when(dao.getPantallaRota("AG20261221_8")).thenReturn(Optional.empty());
+        assertEquals(404, statusDe(() -> ctl.getPantallaRotaAsignacion("AG20261221_8", tecnico)));
+    }
+
+    @Test void leerLaMarcaSinFichaDeTecnicoEs403() {
+        UsuarioPrincipal sinTecnico = new UsuarioPrincipal(1, "admin", "x", "ADMIN", null);
+        assertEquals(403, statusDe(() -> ctl.getPantallaRotaAsignacion("AG20261221_1", sinTecnico)));
+        verify(dao, never()).getIdTecDeAsignacion(anyString());
+    }
+
     // ── GET y PATCH de una G… (edición desde Historial) ──
 
     @Test void leerLaMarcaDeUnaGConSuAsignacion() {

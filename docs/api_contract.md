@@ -322,7 +322,8 @@ de `model/` conservan su nombre.
 - Cambiar el tipo (1.7.0): `PATCH /api/reparaciones/asignaciones/{idRep}/tipo` (LOGISTICA), cuerpo `{ tipo: REPARACION | GLASS, updatedAt }` → `{ idRep }` (el ID nuevo). Cambia una asignación abierta de reparación a glass o al revés. 404 pulido/cerrada/inexistente; 409 mismo tipo, dato modificado o bloqueo (por cerrar, solicitud de pieza, glass entregada, ya hay una del otro tipo, viene de incidencia); 422 tipo no válido.
 - Pantalla rota (captura en el taller, spec raíz 2026-12-21): `PATCH /api/reparaciones/asignaciones/{idRep}/pantalla-rota`
   (dueño de la asignación, como `completa`), cuerpo `{ pantallaRota: GLASS | ABRIR | null }` → 204; solo `AG…` (422), 404 si
-  no existe. `GET /api/reparaciones/{idRep}/pantalla-rota` (LOGISTICA) de una `G…` → `{ pantallaRota, editable, idTecCargado }`
+  no existe. `GET` en la misma ruta (mismas reglas) → `{ pantallaRota, editable: true, idTecCargado }`: el formulario de
+  glass parte de la marca ya guardada. `GET /api/reparaciones/{idRep}/pantalla-rota` (LOGISTICA) de una `G…` → `{ pantallaRota, editable, idTecCargado }`
   (sin su asignación: `null, false, null`); `PATCH` en la misma ruta (LOGISTICA) la cambia en su asignación → 204 (422 sin
   asignación o si no es `G…`). Se guarda en la `AG`: `GLASS` se carga a su técnico, `ABRIR` a quien firmó la entrega. Sin
   `Idempotency-Key`: poner un valor es idempotente. Log `PANTALLA_ROTA` solo si cambia.
