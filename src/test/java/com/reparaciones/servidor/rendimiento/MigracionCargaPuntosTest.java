@@ -33,10 +33,12 @@ class MigracionCargaPuntosTest {
         return out;
     }
 
-    /** Lo que hay entre la marca de una sección y la siguiente «-- N)». */
+    /** Lo que hay entre la marca de una sección y la siguiente «-- N)». La marca sale una sola vez: si una cabecera empezara
+     *  igual, la «sección» sería la cabecera y la prueba pasaría sin mirar nada. */
     static String seccion(String sql, String marca) {
         int i = sql.indexOf(marca);
         assertTrue(i >= 0, "falta la sección " + marca);
+        assertEquals(-1, sql.indexOf(marca, i + 1), "la marca sale más de una vez: " + marca);
         Matcher m = Pattern.compile("\n-- \\d\\)").matcher(sql);
         int fin = m.find(i + marca.length()) ? m.start() : sql.length();
         return sql.substring(i, fin);
@@ -91,6 +93,7 @@ class MigracionCargaPuntosTest {
         String t = String.join(";\n", sentencias(leer("migracion-carga-puntos.sql")));
         assertFalse(Pattern.compile("UPDATE Dificultad_puntos[^;]*SET[^;]*\\bPUNTOS\\s*=").matcher(t).find());
         assertFalse(t.contains("ON DUPLICATE KEY UPDATE"));
+        assertFalse(t.contains("REPLACE INTO Dificultad_puntos") || t.contains("DELETE FROM Dificultad_puntos"));
         assertTrue(t.contains("INSERT IGNORE INTO Dificultad_puntos (CLAVE, PUNTOS) SELECT CLAVE, V7 FROM Valores_v7"));
     }
 
@@ -153,5 +156,19 @@ class MigracionCargaPuntosTest {
         int renombra = indice(s, "RENAME TABLE Tecnico_papel_antes TO Tecnico_papel_devuelto");
         assertTrue(primera < roles && roles < enumRoles && enumRoles < valores && valores < seis && seis < datos
                 && datos < altas && altas < cinco && cinco < renombra);
+    }
+
+    /** Una segunda migración tiene que hacer lo mismo que la primera: sin marcas a mano ni valores del ERP viejos, y sin
+     *  «ya se calibró / ya se igualó este mes» (RendimientoDAO.calibracionIntentada y hayIgualacion). Va al final de la
+     *  vuelta atrás: si la migración se paró antes de crear las columnas o las tablas, falla sin dejar lo demás a medias. */
+    @Test void laVueltaAtrasDejaComoAntesLoQueLeeLaMigracion() throws Exception {
+        List<String> s = sentencias(seccion(leer("vuelta-atras-carga-puntos.sql"), "-- 2) Vuelta atrás"));
+        int renombra = indice(s, "RENAME TABLE Tecnico_papel_antes TO Tecnico_papel_devuelto");
+        int calibracion = indice(s, "DELETE FROM Parametro WHERE CLAVE = 'CALIBRACION_MES'");
+        int marcas = indice(s, "UPDATE Dificultad_puntos SET A_MANO = FALSE, PUNTOS_ERP = NULL, MINUTOS = NULL, CASOS = NULL, CALCULADO_AT = NULL");
+        int igualacion = indice(s, "DELETE FROM Igualacion_glass");
+        assertEquals(List.of(renombra, renombra + 1, renombra + 2, renombra + 3), List.of(renombra, calibracion, marcas, igualacion));
+        assertEquals(s.size() - 1, igualacion);
+        assertFalse(s.get(marcas).contains("WHERE"), s.get(marcas));   // todas las claves
     }
 }

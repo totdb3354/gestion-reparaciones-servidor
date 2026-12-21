@@ -1,13 +1,17 @@
 -- ══════════════════════════════════════════════════════════════════════════════
 -- migracion-carga-puntos.sql — carga de técnicos por puntos (spec 2026-12-17-carga-por-puntos-design §11.1) sobre una
 -- base que YA TIENE LA 1.15.0 (Estadísticas): Tecnico.PAPEL_ESTADISTICA de cinco valores, Dificultad_puntos DECIMAL(5,3)
--- con las 21 claves v7 y los festivos. Sin la 1.15.0 se para en el primer CREATE (no existe la columna).
--- Lanzarla ENTERA y en UNA sesión (mariadb ... < sql/migracion-carga-puntos.sql): usa una tabla temporal.
+-- con las 21 claves v7 y los festivos. Sin la 1.15.0 se para en la vista previa, antes de escribir (no existe la columna).
+-- Lanzarla ENTERA y en UNA sesión (mariadb ... < sql/migracion-carga-puntos.sql): usa una tabla temporal. Con el
+-- servidor PARADO: la 1.15.0 no entiende el papel convertido. El cliente sale con error (código 1) al primer fallo.
 -- 0) Valores v7 de referencia (temporal). 1) Vista previa: COPIAR SU SALIDA AL GUION. 2) Migración. 3) Comprobación.
 -- Lo primero que escribe son las copias Tecnico_papel_antes y Dificultad_puntos_antes (la vuelta atrás). Si ya existen, SE
 -- PARA AHÍ sin tocar nada: ya se migró, o falta acabar una vuelta atrás (sql/vuelta-atras-carga-puntos.sql).
--- Si se para DESPUÉS de las copias (por ejemplo, Tecnico bloqueada: lock_wait_timeout), relanzar a partir de
--- «ALTER TABLE Usuario_Rol» en la misma sesión con la tabla temporal: todo lo de después se puede repetir.
+-- Si se para ENTRE las dos copias (Tecnico_papel_antes está y Dificultad_puntos_antes no): no ha cambiado nada más;
+-- DROP TABLE Tecnico_papel_antes y relanzarla entera.
+-- Si se para DESPUÉS de las copias (por ejemplo, Tecnico bloqueada: lock_wait_timeout), relanzar en una sesión NUEVA el
+-- bloque 0) (la tabla temporal se pierde al salir) y todo desde «ALTER TABLE Usuario_Rol» (el awk del guion de preprod):
+-- todo lo de después se puede repetir.
 -- Nunca pisa un valor de Dificultad_puntos: añade las claves que falten y deja «a mano» lo que el admin cambió.
 -- En cualquier momento, sql/comprobar-carga-puntos.sql (solo lee).
 -- ══════════════════════════════════════════════════════════════════════════════
