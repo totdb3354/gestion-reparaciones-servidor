@@ -52,4 +52,31 @@ class AuthControllerTest {
         assertEquals(401, resp.getStatusCode().value());
         assertNull(resp.getBody());
     }
+
+    @Test void loginLlevaElColorDeLaCuenta() {
+        var principal = new UsuarioPrincipal(7, "tecnico_f", "x", "SUPERTECNICO", 3);
+        var auth = mock(Authentication.class);
+        when(auth.getPrincipal()).thenReturn(principal);
+        when(authManager.authenticate(any())).thenReturn(auth);
+        when(jwtUtil.generateToken(principal)).thenReturn("jwt-123");
+        when(usuarioDao.getColor(7)).thenReturn("berenjena");
+
+        var body = ctl.login(new AuthController.LoginRequest("tecnico_f", "secreta"), null).getBody();
+
+        assertNotNull(body);
+        assertEquals("berenjena", body.color());
+    }
+
+    @Test void loginSinColorElegidoLlevaNull() {
+        var principal = new UsuarioPrincipal(7, "tecnico_f", "x", "SUPERTECNICO", 3);
+        var auth = mock(Authentication.class);
+        when(auth.getPrincipal()).thenReturn(principal);
+        when(authManager.authenticate(any())).thenReturn(auth);
+        when(jwtUtil.generateToken(principal)).thenReturn("jwt-123");
+
+        var body = ctl.login(new AuthController.LoginRequest("tecnico_f", "secreta"), null).getBody();
+
+        assertNotNull(body);
+        assertNull(body.color());
+    }
 }

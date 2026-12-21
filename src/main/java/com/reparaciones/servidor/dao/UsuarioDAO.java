@@ -101,15 +101,6 @@ public class UsuarioDAO {
         jdbc.update("UPDATE Usuario SET ACTIVO = 0 WHERE ID_TEC = ?", idTec);
     }
 
-    // Solo actualiza Tecnico.ES_ESTADISTICA — espejo de activar/desactivar
-    public void excluirEstadisticas(int idTec) {
-        jdbc.update("UPDATE Tecnico SET ES_ESTADISTICA = 0 WHERE ID_TEC = ?", idTec);
-    }
-
-    public void incluirEstadisticas(int idTec) {
-        jdbc.update("UPDATE Tecnico SET ES_ESTADISTICA = 1 WHERE ID_TEC = ?", idTec);
-    }
-
     /** Las columnas que apuntan a Tecnico.ID_TEC con FK (sql/crear_bd.sql :180-183). */
     static final List<String> REFERENCIAS_TECNICO = List.of(
             "SELECT EXISTS(SELECT 1 FROM Reparacion WHERE ID_TEC = ?)",
@@ -214,6 +205,17 @@ public class UsuarioDAO {
         List<String> n = jdbc.queryForList(
                 "SELECT COALESCE(NOMBRE, NOMBRE_USUARIO) FROM Usuario WHERE ID_USU = ?", String.class, idUsu);
         return n.isEmpty() ? null : n.get(0);
+    }
+
+    /** Color de la cuenta (Usuario.COLOR, spec 2026-12-18-color-cuenta); null si no ha elegido (azul) o no existe. */
+    public String getColor(int idUsu) {
+        List<String> c = jdbc.queryForList("SELECT COLOR FROM Usuario WHERE ID_USU = ?", String.class, idUsu);
+        return c.isEmpty() ? null : c.get(0);
+    }
+
+    /** Guarda el color de la cuenta; null = azul. Devuelve las filas tocadas. */
+    public int guardarColor(int idUsu, String color) {
+        return jdbc.update("UPDATE Usuario SET COLOR = ? WHERE ID_USU = ?", color, idUsu);
     }
 
     public boolean tienePasswordTemporal(int idUsu) {
