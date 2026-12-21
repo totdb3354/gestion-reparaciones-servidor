@@ -378,14 +378,17 @@ public class ReparacionDAO {
         return r.stream().findFirst();
     }
 
-    /** La asignación de glass de una fila G…: la del mismo IMEI y técnico con la primera FECHA_FIN igual o posterior a la de
-     *  la G (las G se guardan antes que el cierre de su AG, o a la vez); si no hay ninguna cerrada así, la que sigue abierta.
-     *  Vacío si la G no existe o no se encuentra (datos antiguos). */
+    /** La asignación de glass de una fila G…: la del mismo IMEI y técnico que empezó antes de que la G se terminara
+     *  ({@code ag.FECHA_ASIG <= g.FECHA_FIN}) y con la primera FECHA_FIN igual o posterior a la de la G (las G se guardan antes
+     *  que el cierre de su AG, o a la vez); si no hay ninguna cerrada así, la que sigue abierta. La cota de FECHA_ASIG evita
+     *  que una G sin AG propia (añadida desde la edición, guardada antes de una reasignación, o antigua) se enganche a una
+     *  AG posterior del mismo técnico e IMEI. Vacío si la G no existe o no se encuentra (no editable). */
     public Optional<String> getAsignacionGlassDe(String idRepG) {
         List<String> r = jdbc.query(
                 "SELECT ag.ID_REP FROM Reparacion g" +
                 " JOIN Reparacion ag ON ag.IMEI = g.IMEI AND ag.ID_TEC = g.ID_TEC AND ag.ID_REP LIKE 'AG%'" +
                 " WHERE g.ID_REP = ? AND g.ID_REP LIKE 'G%'" +
+                " AND ag.FECHA_ASIG <= g.FECHA_FIN" +
                 " AND (ag.FECHA_FIN IS NULL OR ag.FECHA_FIN >= g.FECHA_FIN)" +
                 " ORDER BY ag.FECHA_FIN IS NULL, ag.FECHA_FIN ASC, ag.ID_REP ASC LIMIT 1",
                 (rs, row) -> rs.getString(1), idRepG);

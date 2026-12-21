@@ -60,6 +60,7 @@ class ReparacionDAOPantallaRotaTest {
         assertTrue(q.contains("ag.IMEI = g.IMEI AND ag.ID_TEC = g.ID_TEC AND ag.ID_REP LIKE 'AG%'"), q);
         assertTrue(q.contains("g.ID_REP = ? AND g.ID_REP LIKE 'G%'"), q);
         assertTrue(q.contains("(ag.FECHA_FIN IS NULL OR ag.FECHA_FIN >= g.FECHA_FIN)"), q);
+        assertTrue(q.contains("ag.FECHA_ASIG <= g.FECHA_FIN"), "una AG empieza antes de que su G se termine: " + q);
         assertTrue(q.endsWith("ORDER BY ag.FECHA_FIN IS NULL, ag.FECHA_FIN ASC, ag.ID_REP ASC LIMIT 1"), q);
     }
 }
