@@ -138,7 +138,8 @@ public class VentasDAO {
     static final String SQL_FILAS_POR_CREAR = "SELECT ID_FILA FROM Venta_fila WHERE ESTADO = 'CREAR' AND ID_FILA IS NOT NULL";
     static final String SQL_IDFILA_DE_VFILA = "SELECT ID_VFILA, ID_FILA FROM Venta_fila WHERE ID_FILA IS NOT NULL AND ID_VFILA IN (%s)";
     static final String SQL_EN_HOJA = "UPDATE Venta_fila SET ESTADO = 'EN_HOJA', SKU_HOJA = ?, CANTIDAD_HOJA = ?, PENDIENTE_DESDE = NULL,"
-            + " INTENTOS = 0, ULTIMO_ERROR = NULL, ULTIMO_INTENTO = NULL WHERE ID_VFILA = ? AND SKU <=> ? AND CANTIDAD <=> ?";
+            + " INTENTOS = 0, ULTIMO_ERROR = NULL, ULTIMO_INTENTO = NULL WHERE ID_VFILA = ? AND ESTADO IN ('CREAR','EN_HOJA')"
+            + " AND SKU <=> ? AND CANTIDAD <=> ?";
     static final String SQL_BORRADA = "UPDATE Venta_fila SET ESTADO = 'BORRADA', PENDIENTE_DESDE = NULL WHERE ID_VFILA = ?";
     static final String SQL_QUERER_BORRAR = "UPDATE Venta_fila SET ESTADO = 'BORRAR', PENDIENTE_DESDE = COALESCE(PENDIENTE_DESDE, ?),"
             + " INTENTOS = 0, ULTIMO_INTENTO = NULL WHERE ID_VFILA = ?";
@@ -152,7 +153,7 @@ public class VentasDAO {
     static final String SQL_RENUMERAR_PEDIDO = "UPDATE Venta_pedido SET ORDER_ID = ?, NUMERO_CAMBIADO_DE = COALESCE(NUMERO_CAMBIADO_DE, ?) WHERE ID_VENTA = ?";
     static final String SQL_RENUMERAR_FILAS = "UPDATE Pedido_fila SET PEDIDO = ? WHERE ID_FILA IN (SELECT ID_FILA FROM Venta_linea WHERE ID_VENTA = ?)";
     static final String SQL_CANCELAR = "UPDATE Venta_pedido SET CANCELADO_EN = ? WHERE ID_VENTA = ?";
-    static final String SQL_MAYOR_ORDER_ID = "SELECT MAX(CAST(ORDER_ID AS UNSIGNED)) FROM Venta_pedido WHERE ORDER_ID REGEXP '^[0-9]+$'";
+    static final String SQL_MAYOR_ORDER_ID = "SELECT MAX(CAST(ORDER_ID AS UNSIGNED)) FROM Venta_pedido WHERE ORDER_ID REGEXP '^[0-9]{1,9}$'";
     static final String SQL_CLIENTES = "SELECT DISTINCT CLIENTE FROM Venta_pedido WHERE CLIENTE IS NOT NULL AND CLIENTE <> '' ORDER BY CLIENTE";
     static final String SQL_SKUS_RECIENTES = "SELECT DISTINCT SKU FROM Pedido_fila WHERE CANAL = 'SIMULADOR' AND SKU IS NOT NULL AND FECHA >= ? ORDER BY SKU";
 
@@ -426,7 +427,8 @@ public class VentasDAO {
     /** La fila ya esta en la hoja: solo si SKU y CANTIDAD siguen siendo los escritos (si no, sigue pendiente de lo nuevo). */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void enHoja(int idVFila, String sku, int cantidad) {
-        jdbc.update(SQL_EN_HOJA, sku, cantidad, idVFila, sku, cantidad);
+        String skuCorto = corta(sku, ANCHO_SKU);
+        jdbc.update(SQL_EN_HOJA, skuCorto, cantidad, idVFila, skuCorto, cantidad);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)

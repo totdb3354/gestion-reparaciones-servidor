@@ -377,6 +377,14 @@ class VentasDAOTest {
         assertTrue(VentasDAO.SQL_EN_HOJA.contains("CANTIDAD <=> ?"));
         assertTrue(VentasDAO.SQL_EN_HOJA.contains("PENDIENTE_DESDE = NULL"));
         assertTrue(VentasDAO.SQL_EN_HOJA.contains("INTENTOS = 0"));
+        assertTrue(VentasDAO.SQL_EN_HOJA.contains("ESTADO IN ('CREAR','EN_HOJA')"));
+    }
+
+    @Test void enHojaRecortaElSkuComoAlGuardarlo() {
+        String largo = "x".repeat(VentasDAO.ANCHO_SKU + 10);
+        String recortado = "x".repeat(VentasDAO.ANCHO_SKU);
+        dao.enHoja(3, largo, 2);
+        verify(jdbc).update(startsWith("UPDATE Venta_fila SET ESTADO = 'EN_HOJA'"), eq(recortado), eq(2), eq(3), eq(recortado), eq(2));
     }
 
     @Test void borradaQuitaElPendiente() {
@@ -449,7 +457,7 @@ class VentasDAOTest {
     }
 
     @Test void mayorOrderIdNumericoIgnoraLosNoNumericos() {
-        when(jdbc.queryForObject(contains("REGEXP '^[0-9]+$'"), eq(Integer.class))).thenReturn(7001);
+        when(jdbc.queryForObject(contains("REGEXP '^[0-9]{1,9}$'"), eq(Integer.class))).thenReturn(7001);
         assertEquals(7001, dao.mayorOrderIdNumerico().getAsInt());
         when(jdbc.queryForObject(contains("REGEXP"), eq(Integer.class))).thenReturn(null);
         assertTrue(dao.mayorOrderIdNumerico().isEmpty());
