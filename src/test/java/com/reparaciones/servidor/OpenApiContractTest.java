@@ -85,7 +85,7 @@ class OpenApiContractTest {
         for (String ruta : List.of("/api/clientes", "/api/clientes/activos", "/api/clientes/{idCli}",
                 "/api/clientes/{idCli}/tiene-telefonos", "/api/clientes/{idCli}/activo",
                 "/api/auth/login", "/api/reparaciones/pendientes/contadores", "/api/glass/prediccion",
-                "/api/asignaciones/lote", "/api/reparaciones/asignaciones/{idRep}/tipo")) {
+                "/api/asignaciones/lote", "/api/reparaciones/asignaciones/{idRep}/tipo", "/api/usuarios/yo/color")) {
             assertTrue(paths.has(ruta), () -> "falta la ruta " + ruta + " en el contrato");
         }
 
@@ -121,7 +121,7 @@ class OpenApiContractTest {
                         + refDelCuerpo(paths, "/api/clientes/{idCli}/activo", "patch"));
 
         JsonNode loginResponse = esquemas.path("LoginResponse").path("properties");
-        for (String campo : List.of("idUsu", "nombreUsuario", "rol", "idTec", "token")) {
+        for (String campo : List.of("idUsu", "nombreUsuario", "rol", "idTec", "token", "color")) {
             assertTrue(loginResponse.has(campo),
                     () -> "LoginResponse sin el campo " + campo + "; tiene: " + nombres(loginResponse));
         }
