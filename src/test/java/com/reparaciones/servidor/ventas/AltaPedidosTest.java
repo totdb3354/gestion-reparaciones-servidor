@@ -290,10 +290,10 @@ class AltaPedidosTest {
         alta.editar(PEDIDO, List.of(new LineaPedidoVenta(21, MOVIL, 1), new LineaPedidoVenta(23, " GLS72 ", 2), nueva(MOVIL_2, 1)), 3);
 
         verify(dao).bloquearPedido(ID_VENTA);
-        // la 22 (CREAR) se borra sin tocar la hoja y su Pedido_fila se cierra sin IMEI
-        verify(dao).borrarFila(22);
-        verify(filasDao).cerrarSimulador(102, null, AHORA);
-        verify(dao, never()).quererBorrar(anyInt(), any());
+        // la 22 (CREAR) queda para borrar (el volcador la da por borrada y entonces cierra su Pedido_fila)
+        verify(dao).quererBorrar(22, AHORA);
+        verify(dao, never()).borrarFila(anyInt());
+        verify(filasDao, never()).cerrarSimulador(anyInt(), any(), any());
         // el complemento cambia
         verify(dao).quererCambiar(23, "GLS72", 2, AHORA);
         // el móvil nuevo: detrás de la mayor POSICION del pedido (aunque sea de una fila cerrada) y de la mayor ORDEN
@@ -407,21 +407,23 @@ class AltaPedidosTest {
         verify(filasDao, never()).cerrarSimulador(anyInt(), any(), any());
     }
 
-    @Test void quitarUnaPorCrearLaBorraSinTocarLaHoja() {
+    /** Arreglo del aviso 1: tambien una por crear queda en BORRAR (el volcador la quita aunque la este escribiendo en ese momento) y
+     *  la Pedido_fila del movil sigue viva hasta que el volcador la da por borrada. */
+    @Test void quitarUnaPorCrearLaDejaEnBorrarSinCerrarSuPedidoFila() {
         pedidoDelErp();
         alta.quitar(PEDIDO, 22, 3);
         verify(dao).bloquearPedido(ID_VENTA);
-        verify(dao).borrarFila(22);
-        verify(dao, never()).quererBorrar(anyInt(), any());
-        verify(filasDao).cerrarSimulador(102, null, AHORA);
+        verify(dao).quererBorrar(22, AHORA);
+        verify(dao, never()).borrarFila(anyInt());
+        verifyNoInteractions(filasDao);
     }
 
-    @Test void quitarUnaEnHojaLaDejaEnBorrar() {
+    @Test void quitarUnaEnHojaLaDejaEnBorrarSinCerrarSuPedidoFila() {
         pedidoDelErp();
         alta.quitar(PEDIDO, 21, 3);
         verify(dao).quererBorrar(21, AHORA);
         verify(dao, never()).borrarFila(anyInt());
-        verify(filasDao).cerrarSimulador(101, null, AHORA);
+        verifyNoInteractions(filasDao);
     }
 
     @Test void quitarUnComplementoNoTocaPedidoFila() {
@@ -445,12 +447,11 @@ class AltaPedidosTest {
         pedidoDelErp();
         alta.cancelar(PEDIDO, 3);
         verify(dao).quererBorrar(21, AHORA);
-        verify(dao).borrarFila(22);
+        verify(dao).quererBorrar(22, AHORA);
         verify(dao).quererBorrar(23, AHORA);
         verify(dao, never()).quererBorrar(eq(24), any());
-        verify(filasDao).cerrarSimulador(101, null, AHORA);
-        verify(filasDao).cerrarSimulador(102, null, AHORA);
-        verify(filasDao, never()).cerrarSimulador(eq(103), any(), any());
+        verify(dao, never()).borrarFila(anyInt());
+        verify(filasDao, never()).cerrarSimulador(anyInt(), any(), any());
         verify(dao).cancelar(ID_VENTA, AHORA);
     }
 
@@ -458,9 +459,9 @@ class AltaPedidosTest {
         pedidoDelErp("ERP", null, false, true, null);
         alta.cancelar(PEDIDO, 3);
         verify(dao, never()).quererBorrar(eq(21), any());
-        verify(filasDao, never()).cerrarSimulador(eq(101), any(), any());
-        verify(dao).borrarFila(22);
+        verify(dao).quererBorrar(22, AHORA);
         verify(dao).quererBorrar(23, AHORA);
+        verify(filasDao, never()).cerrarSimulador(anyInt(), any(), any());
         verify(dao, never()).cancelar(anyInt(), any());
     }
 }

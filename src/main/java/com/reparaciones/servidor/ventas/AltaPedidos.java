@@ -217,9 +217,9 @@ public class AltaPedidos {
 
     // ------------------------------------------------------------------------------------------------------------ quitar y cancelar
 
-    /** Quita una línea sin OK: CREAR → borrarFila (sin tocar la hoja); EN_HOJA → quererBorrar (la borra el volcador). Si es un
-     *  móvil, su Pedido_fila se cierra sin IMEI (cerrarSimulador con IMEI nulo) y la pasada de reservas suelta su reserva
-     *  (Reservas: una fila del Simulador cerrada sin IMEI se suelta como CANCELADA). Una ya quitada no hace nada. */
+    /** Quita una línea sin OK: la deja en BORRAR (CREAR o EN_HOJA). Cuando el volcador la da por borrada, la Pedido_fila del móvil
+     *  se cierra sin IMEI y la pasada de reservas suelta su reserva (Reservas: una fila del Simulador cerrada sin IMEI se suelta
+     *  como CANCELADA). Una ya quitada no hace nada. */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void quitar(String orderId, int idVFila, Integer idUsu) {
         LocalDateTime ahora = LocalDateTime.now(clock);
@@ -287,10 +287,11 @@ public class AltaPedidos {
         if (conOk(f, lineas)) throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_CON_OK);
     }
 
+    /** Siempre BORRAR, tambien una por crear (el volcador la puede estar escribiendo en ese momento): el volcador la quita de la hoja
+     *  si esta, o la da por borrada si no, y solo entonces cierra la Pedido_fila del movil ({@link VentasDAO#borrada}). Mientras, la
+     *  Pedido_fila sigue viva y la lectura empareja la fila por su marca: no entra otra (que reservaria otro movil). */
     private void quitarFila(VentaFila f, LocalDateTime ahora) {
-        if (f.estado() == VentaFila.EstadoFila.CREAR) dao.borrarFila(f.idVFila());
-        else dao.quererBorrar(f.idVFila(), ahora);
-        if (f.esMovil()) filasDao.cerrarSimulador(f.idFila(), null, ahora);
+        dao.quererBorrar(f.idVFila(), ahora);
     }
 
     /** Crea las filas de {@code pedidas}: primero los móviles (en su orden; uno por unidad: Pedido_fila desde {@code posicion},

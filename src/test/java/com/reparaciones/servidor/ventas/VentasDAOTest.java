@@ -395,8 +395,28 @@ class VentasDAOTest {
     }
 
     @Test void borradaQuitaElPendiente() {
-        dao.borrada(3);
+        LocalDateTime ahora = LocalDateTime.of(2026, 12, 21, 12, 0);
+        dao.borrada(3, null, ahora);
         verify(jdbc).update(and(startsWith("UPDATE Venta_fila SET ESTADO = 'BORRADA'"), contains("PENDIENTE_DESDE = NULL")), eq(3));
+        // un complemento no tiene Pedido_fila
+        verify(jdbc, never()).update(contains("Pedido_fila"), any(Object[].class));
+    }
+
+    /** Arreglo del aviso 1 (Task 7): la fila del movil ya no esta en la hoja → su Pedido_fila se cierra sin IMEI, en la misma
+     *  transaccion (como FilasDAO.cerrarSimulador con IMEI nulo: solo una viva del Simulador; el IMEI no se toca). */
+    @Test void borradaDeUnMovilCierraSuPedidoFila() {
+        LocalDateTime ahora = LocalDateTime.of(2026, 12, 21, 12, 0);
+        dao.borrada(3, 903, ahora);
+        verify(jdbc).update(startsWith("UPDATE Venta_fila SET ESTADO = 'BORRADA'"), eq(3));
+        verify(jdbc).update(eq("UPDATE Pedido_fila SET CERRADA_EN = ? WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' AND CERRADA_EN IS NULL"),
+                eq(Timestamp.valueOf(ahora)), eq(903));
+    }
+
+    @Test void vfilasBorradasSoloLasBorradas() {
+        when(jdbc.queryForList(and(contains("FROM Venta_fila WHERE ESTADO = 'BORRADA'"), contains("ID_VFILA IN (?, ?)")), eq(Integer.class),
+                eq(1), eq(2))).thenReturn(List.of(2));
+        assertEquals(java.util.Set.of(2), dao.vfilasBorradas(List.of(1, 2)));
+        assertTrue(dao.vfilasBorradas(List.of()).isEmpty());
     }
 
     @Test void quererBorrarConservaElPendienteMasAntiguo() {

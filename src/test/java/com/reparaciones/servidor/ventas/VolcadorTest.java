@@ -528,7 +528,7 @@ class VolcadorTest {
         assertEquals(List.of(new OpHoja.Borrar(5)), ops.get(1));
         verify(dao).falloFila(42, Volcador.MSG_MAL_COLOCADA, AHORA_T);
         verify(dao, never()).enHoja(eq(42), any(), anyInt());
-        verify(dao, never()).borrada(anyInt());
+        verify(dao, never()).borrada(anyInt(), any(), any());
     }
 
     @Test void unChoqueDespuesDeEscribirRenumeraLasFilasPropias() throws Exception {
@@ -673,11 +673,12 @@ class VolcadorTest {
 
         verify(estructura).aplicar(HOJA, 55, List.of(new OpHoja.Borrar(2)));
         verify(dao).falloFila(41, Volcador.MSG_NO_CONFIRMA, AHORA_T);
-        verify(dao, never()).borrada(anyInt());
+        verify(dao, never()).borrada(anyInt(), any(), any());
 
         v.pasada(AHORA_T.plusSeconds(20));
 
-        verify(dao).borrada(41);
+        // arreglo del aviso 1 (Task 7): al darla por borrada se cierra tambien la Pedido_fila del movil (941)
+        verify(dao).borrada(41, 941, AHORA_T.plusSeconds(20));
     }
 
     @Test void losDemasMotivosSeApuntanSinEscribir() throws Exception {
@@ -700,11 +701,26 @@ class VolcadorTest {
         verify(dao).falloFila(41, Volcador.MSG_MARCA_PERDIDA, AHORA_T);
         verify(dao).conflictoFila(42, "G", "i13128NegroB", AHORA_T);
         verify(dao).adoptarHoja(43, "GLS24", 3);
-        verify(dao).borrada(44);
+        verify(dao).borrada(44, 944, AHORA_T);
         verify(dao).conflictoFila(45, "H", "3", AHORA_T);
         verify(dao, never()).adoptarHoja(eq(45), any(), anyInt());
         verify(estructura, never()).aplicar(any(), anyInt(), anyList());
         verify(sheets, times(1)).leerUltimas(any(), any(), any(), anyInt());
+    }
+
+    /** Arreglo del aviso 1 (Task 7): un complemento por borrar que ya no esta se da por borrado sin cerrar ninguna Pedido_fila. */
+    @Test void unComplementoQueYaNoEstaSeDaPorBorradoSinFilaDePedidos() throws Exception {
+        VentaFila gls = new VentaFila(43, 7, "6606", null, "GLS24", 1, 3, VentaFila.EstadoFila.BORRAR, "GLS24", 1,
+                AHORA_T.minusMinutes(1), 0, null);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(gls));
+        when(dao.filasDeVenta(7)).thenReturn(List.of(gls));
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", SKU, 1, "")));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).borrada(43, null, AHORA_T);
+        verify(estructura, never()).aplicar(any(), anyInt(), anyList());
     }
 
     @Test void conLasColumnasDeLaEstructuraMovidasNoSeToca() throws Exception {
@@ -888,7 +904,7 @@ class VolcadorTest {
         volcador(true).pasada(AHORA_T);
 
         verify(dao).falloFila(41, Volcador.MSG_MARCA_PERDIDA, AHORA_T);
-        verify(dao, never()).borrada(anyInt());
+        verify(dao, never()).borrada(anyInt(), any(), any());
         verify(estructura, never()).aplicar(any(), anyInt(), anyList());
     }
 

@@ -166,13 +166,24 @@ public class SincroVentas implements ParticipanteSimulador {
         Set<Integer> ids = new LinkedHashSet<>(marcas.filas().keySet());
         ids.addAll(marcas.ambiguas().keySet());
         Map<Integer, Integer> idFila = dao.idFilaDeVFila(ids);
+        // La marca de una fila ya BORRADA solo puede venir de una copia hecha a mano: la fila de la hoja se salta como una ambigua
+        // (ni se empareja ni entra como nueva, que reservaria un movil). Su ID_FILA ya esta cerrada: no hace falta protegerla.
+        Set<Integer> borradas = dao.vfilasBorradas(ids);
         // Una fila con mas de una marca (de dos ID_VFILA) tampoco se sabe de quien es: ambigua, y sus filas del ERP protegidas.
         Map<Integer, List<Integer>> vfilasPorFila = new HashMap<>();
         for (var e : marcas.filas().entrySet()) vfilasPorFila.computeIfAbsent(e.getValue(), k -> new ArrayList<>()).add(e.getKey());
         Map<Integer, Integer> marcadas = new HashMap<>();
         Set<Integer> filasAmbiguas = new HashSet<>();
         Set<Integer> idFilaAmbiguas = new HashSet<>();
+        Set<Integer> filasDeBorradas = new HashSet<>();
         for (var e : vfilasPorFila.entrySet()) {
+            if (e.getValue().stream().anyMatch(borradas::contains)) {
+                filasAmbiguas.add(e.getKey());
+                filasDeBorradas.add(e.getKey());
+                // las otras marcas de la misma fila (si las hay) siguen protegidas, como en una fila con dos marcas
+                for (Integer v : e.getValue()) if (!borradas.contains(v) && idFila.get(v) != null) idFilaAmbiguas.add(idFila.get(v));
+                continue;
+            }
             if (e.getValue().size() > 1) {
                 filasAmbiguas.add(e.getKey());
                 for (Integer v : e.getValue()) if (idFila.get(v) != null) idFilaAmbiguas.add(idFila.get(v));
@@ -192,8 +203,11 @@ public class SincroVentas implements ParticipanteSimulador {
             Integer id = marcadas.remove(fila);
             if (id != null) idFilaAmbiguas.add(id);
         }
-        if (!filasAmbiguas.isEmpty())
-            log.warn("Ventas: {} fila(s) del Simulador con una marca del ERP repetida; no se tocan", filasAmbiguas.size());
+        int repetidas = (int) filasAmbiguas.stream().filter(f -> !filasDeBorradas.contains(f)).count();
+        if (repetidas > 0)
+            log.warn("Ventas: {} fila(s) del Simulador con una marca del ERP repetida; no se tocan", repetidas);
+        if (!filasDeBorradas.isEmpty())
+            log.warn("Ventas: {} fila(s) del Simulador con la marca de una fila ya borrada (¿copiada?); no se tocan", filasDeBorradas.size());
         return new MarcasDePasada(tabla, Map.copyOf(marcadas), Set.copyOf(filasAmbiguas), Set.copyOf(idFilaAmbiguas));
     }
 

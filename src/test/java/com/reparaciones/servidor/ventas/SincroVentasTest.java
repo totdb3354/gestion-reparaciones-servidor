@@ -507,6 +507,35 @@ class SincroVentasTest {
         assertEquals(Set.of(101, 102), s.protegidas());
     }
 
+    /** Arreglo del aviso 1 (Task 7): una fila con la marca de una Venta_fila ya BORRADA (p. ej. una copia a mano de la fila
+     *  borrada) se salta como una ambigua: ni se empareja ni entra como nueva (reservaria un movil). Su ID_FILA ya esta cerrada:
+     *  no se protege. */
+    @Test void unaFilaConLaMarcaDeUnaFilaBorradaSeSalta() throws Exception {
+        SincroVentas s = conHojas(true);
+        TablaHoja t = tabla(fila(2, "6605", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""));
+        when(hojaEscritura.idPestana(any(), any())).thenReturn(0);
+        when(hojaEstructura.marcas("hoja-de-prueba", 0)).thenReturn(Marcas.unicas(Map.of(11, 5, 12, 6)));
+        when(dao.idFilaDeVFila(any())).thenReturn(Map.of(11, 101, 12, 102));
+        when(dao.vfilasBorradas(any())).thenReturn(Set.of(12));
+        assertEquals(Map.of(5, 101), s.filasMarcadas(t));
+        assertEquals(Set.of(6), s.filasAmbiguas(t));
+        assertEquals(Set.of(), s.protegidas());
+    }
+
+    /** Arreglo del aviso 1 (Task 7): una fila por borrar (BORRAR, aun en la hoja; su Pedido_fila sigue viva) sigue emparejando por
+     *  su marca: mientras el volcador no la borra no entra como nueva. Solo cuentan las BORRADA. */
+    @Test void unaFilaPorBorrarSigueEmparejandoPorSuMarca() throws Exception {
+        SincroVentas s = conHojas(true);
+        TablaHoja t = tabla(fila(2, "6605", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""));
+        when(hojaEscritura.idPestana(any(), any())).thenReturn(0);
+        when(hojaEstructura.marcas("hoja-de-prueba", 0)).thenReturn(Marcas.unicas(Map.of(11, 5, 12, 6)));
+        when(dao.idFilaDeVFila(any())).thenReturn(Map.of(11, 101, 12, 102));
+        when(dao.vfilasBorradas(any())).thenReturn(Set.of());
+        assertEquals(Map.of(5, 101, 6, 102), s.filasMarcadas(t));
+        assertEquals(Set.of(), s.filasAmbiguas(t));
+        verify(dao).vfilasBorradas(Set.of(11, 12));
+    }
+
     /** Revision (decision del controlador): si falla la busqueda de marcas, la lectura para (lanza); el fallo vale para toda la
      *  pasada (no se vuelve a pedir) y la siguiente pasada vuelve a buscar. */
     @Test void siFallaLaBusquedaDeMarcasLaPasadaPara() throws Exception {

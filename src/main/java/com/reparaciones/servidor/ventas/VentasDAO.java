@@ -142,6 +142,9 @@ public class VentasDAO {
             + " INTENTOS = 0, ULTIMO_ERROR = NULL, ULTIMO_INTENTO = NULL WHERE ID_VFILA = ? AND ESTADO IN ('CREAR','EN_HOJA')"
             + " AND SKU <=> ? AND CANTIDAD <=> ?";
     static final String SQL_BORRADA = "UPDATE Venta_fila SET ESTADO = 'BORRADA', PENDIENTE_DESDE = NULL WHERE ID_VFILA = ?";
+    /** Cierra sin IMEI la Pedido_fila de un movil quitado (como FilasDAO.cerrarSimulador con IMEI nulo: solo una viva del Simulador). */
+    static final String SQL_CERRAR_MOVIL_BORRADO = "UPDATE Pedido_fila SET CERRADA_EN = ? WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' AND CERRADA_EN IS NULL";
+    static final String SQL_VFILAS_BORRADAS = "SELECT ID_VFILA FROM Venta_fila WHERE ESTADO = 'BORRADA' AND ID_VFILA IN (%s)";
     static final String SQL_QUERER_BORRAR = "UPDATE Venta_fila SET ESTADO = 'BORRAR', PENDIENTE_DESDE = COALESCE(PENDIENTE_DESDE, ?),"
             + " INTENTOS = 0, ULTIMO_INTENTO = NULL WHERE ID_VFILA = ?";
     static final String SQL_QUERER_CAMBIAR = "UPDATE Venta_fila SET SKU = ?, CANTIDAD = ?, PENDIENTE_DESDE = COALESCE(PENDIENTE_DESDE, ?),"
@@ -454,9 +457,21 @@ public class VentasDAO {
         jdbc.update(SQL_EN_HOJA, skuCorto, cantidad, idVFila, skuCorto, cantidad);
     }
 
+    /** La fila ya no esta en la hoja: BORRADA, sin pendiente. Si es un movil ({@code idFila} no nulo), en la misma transaccion su
+     *  Pedido_fila se cierra sin IMEI (si sigue viva) y la pasada de reservas suelta su reserva (CANCELADA). */
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public void borrada(int idVFila) {
+    public void borrada(int idVFila, Integer idFila, LocalDateTime ahora) {
         jdbc.update(SQL_BORRADA, idVFila);
+        if (idFila != null) jdbc.update(SQL_CERRAR_MOVIL_BORRADO, ts(ahora), idFila);
+    }
+
+    /** De esos ID_VFILA, los de filas ya BORRADA (sus marcas en la hoja son de copias: la lectura las salta). Sin ids, sin consulta. */
+    public Set<Integer> vfilasBorradas(Collection<Integer> idsVFila) {
+        Set<Integer> r = new LinkedHashSet<>();
+        if (idsVFila == null || idsVFila.isEmpty()) return r;
+        for (List<Integer> tanda : FilasDAO.trozos(new ArrayList<>(new LinkedHashSet<>(idsVFila))))
+            r.addAll(jdbc.queryForList(String.format(SQL_VFILAS_BORRADAS, FilasDAO.marcas(tanda.size())), Integer.class, tanda.toArray()));
+        return r;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)

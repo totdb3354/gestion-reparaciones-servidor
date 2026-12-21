@@ -258,7 +258,7 @@ final class FaseEstructura {
                     dao.enHoja(f.idVFila(), f.sku(), f.cantidad());
                 }
             }
-            case YA_NO_ESTA -> dao.borrada(f.idVFila());
+            case YA_NO_ESTA -> dao.borrada(f.idVFila(), f.idFila(), ahora);
             case ADOPTAR -> dao.adoptarHoja(f.idVFila(), paso.skuLeido(), paso.cantidadLeida());
             case CONFLICTO -> dao.conflictoFila(f.idVFila(), paso.columna(), paso.valorHoja(), ahora);
             case NO_ENCONTRADA -> dao.falloFila(f.idVFila(), Volcador.MSG_MARCA_PERDIDA, ahora);
@@ -398,7 +398,7 @@ final class FaseEstructura {
                 default -> hecha = false;
             }
             if (hecha) {
-                if (paso.motivo() == PlanEstructura.Motivo.BORRAR) dao.borrada(id);
+                if (paso.motivo() == PlanEstructura.Motivo.BORRAR) dao.borrada(id, f.idFila(), ahora);
                 else dao.enHoja(id, f.sku(), f.cantidad());
                 confirmadas++;
             } else {
