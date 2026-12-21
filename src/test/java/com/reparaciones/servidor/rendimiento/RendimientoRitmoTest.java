@@ -39,8 +39,8 @@ class RendimientoRitmoTest {
         when(horarioDao.todos()).thenReturn(Map.of());
         when(horarioDao.vigentes(any())).thenReturn(Map.of());
         when(calendario.festivos()).thenReturn(Set.of());
-        when(tecnicoDao.getAllActivos()).thenReturn(List.of(new Tecnico(1, "Técnico A", true, true, false),
-                new Tecnico(2, "Técnico B", true, true, false)));
+        when(tecnicoDao.getAllActivos()).thenReturn(List.of(new Tecnico(1, "Técnico A", true, false),
+                new Tecnico(2, "Técnico B", true, false)));
         when(dao.papeles()).thenReturn(Map.of(1, "TALLER", 2, "APOYO"));
         when(dao.filas(any(), any())).thenReturn(List.of());
     }
@@ -110,8 +110,8 @@ class RendimientoRitmoTest {
     }
 
     @Test void quienYaNoEstaPeroTrabajoEnElRangoSigueContando() {
-        var baja = new Tecnico(3, "Técnico C", false, true, true);
-        when(tecnicoDao.getAll()).thenReturn(List.of(new Tecnico(1, "Técnico A", true, true, false), baja));
+        var baja = new Tecnico(3, "Técnico C", false, true);
+        when(tecnicoDao.getAll()).thenReturn(List.of(new Tecnico(1, "Técnico A", true, false), baja));
         when(dao.papeles()).thenReturn(Map.of(1, "TALLER", 2, "APOYO", 3, "APOYO"));
         when(dao.filas(LocalDate.of(2026, 11, 27), LocalDate.of(2026, 11, 30))).thenReturn(List.of(new RendimientoDAO.Fila(
                 new FilaTrabajo("R1", 3, "350000000000001", LocalDateTime.of(2026, 11, 30, 10, 0), "bati13", null), false)));

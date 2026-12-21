@@ -5,6 +5,7 @@ import com.reparaciones.servidor.dao.DificultadPuntosDAO;
 import com.reparaciones.servidor.dao.HorarioDAO;
 import com.reparaciones.servidor.dao.LogDAO;
 import com.reparaciones.servidor.dao.TecnicoDAO;
+import com.reparaciones.servidor.estadisticas.EstadisticasService;
 import com.reparaciones.servidor.model.ValorDificultad;
 import com.reparaciones.servidor.pedidos.CalendarioLaboral;
 import com.reparaciones.servidor.rendimiento.Niveles;
@@ -32,7 +33,8 @@ class DificultadControllerTest {
     private final LogDAO logDao = mock(LogDAO.class);
     private final RendimientoService rendimiento = mock(RendimientoService.class);
     private final ValoresDificultadService valores = spy(new ValoresDificultadService(dao, logDao));
-    private final DificultadController ctl = new DificultadController(dao, valores, rendimiento);
+    private final EstadisticasService est = mock(EstadisticasService.class);
+    private final DificultadController ctl = new DificultadController(dao, valores, rendimiento, est);
     private final UsuarioPrincipal admin = new UsuarioPrincipal(1, "admin", "x", "ADMIN", null);
 
     @org.junit.jupiter.api.BeforeEach void hoy() { when(rendimiento.hoy()).thenReturn(LocalDate.of(2026, 12, 16)); }
@@ -135,7 +137,7 @@ class DificultadControllerTest {
         doThrow(new RuntimeException("sin base")).doNothing().when(rDao).guardarNiveles(any(), any(), any());
         RendimientoService real = new RendimientoService(rDao, dao, mock(HorarioDAO.class), mock(CalendarioLaboral.class),
                 mock(TecnicoDAO.class), logDao, mock(AusenciaDAO.class));
-        DificultadController c = new DificultadController(dao, valores, real);
+        DificultadController c = new DificultadController(dao, valores, real, est);
         when(dao.getValores()).thenReturn(com.reparaciones.servidor.estadisticas.Valores.v7().mapa());   // bateria 1,0
         assertDoesNotThrow(() -> c.actualizarValores(List.of(new ValorDificultad("bateria", 2.0)), admin));
         verify(dao).fijarAMano("bateria", 2.0);
@@ -147,9 +149,79 @@ class DificultadControllerTest {
         verify(rDao, times(2)).guardarNiveles(any(), any(), any());   // ya no
     }
 
-    @Test void sinCambiosNoRehaceElMes() {
+    @Test void sinCambiosNoRehaceElMesNiAvisaALasEstadisticas() {
         when(dao.getValores()).thenReturn(Map.of("bateria", 1.0));
         ctl.actualizarValores(List.of(new ValorDificultad("bateria", 1.0)), admin);
-        verifyNoInteractions(rendimiento);
+        verifyNoInteractions(rendimiento, est);
+    }
+
+    // ── De la 1.15.0 (tres decimales y aviso a la foto de las estadísticas), con el guardado de la carga por puntos ──
+
+    @Test void putConservaTresDecimalesYAvisaALasEstadisticas() {
+        when(dao.getValores()).thenReturn(Map.of("glass", 0.5));
+        ctl.actualizarValores(List.of(new ValorDificultad("glass", 0.625)), admin);
+        verify(dao).fijarAMano("glass", 0.625);
+        verify(logDao).insertar(eq(1), eq("EDITAR_PUNTOS"), contains("glass: 0,5 -> 0,625"));
+        verify(est).invalidar();
+    }
+
+    @Test void unCambioDeUnaMilesimaCuentaComoCambio() {
+        when(dao.getValores()).thenReturn(Map.of("glass", 0.010, "marco", 0.008));
+        ctl.actualizarValores(List.of(new ValorDificultad("glass", 0.011), new ValorDificultad("marco", 0.009)), admin);
+        verify(dao).fijarAMano("glass", 0.011);
+        verify(dao).fijarAMano("marco", 0.009);
+        verify(logDao).insertar(eq(1), eq("EDITAR_PUNTOS"), contains("glass: 0,01 -> 0,011"));
+        verify(est).invalidar();
+    }
+
+    @Test void masDeTresDecimalesSeRedondeanComoLaBase() {
+        when(dao.getValores()).thenReturn(Map.of("glass", 0.5, "revision", 0.2));
+        ctl.actualizarValores(List.of(new ValorDificultad("glass", 0.6254), new ValorDificultad("revision", 0.2506)), admin);
+        verify(dao).fijarAMano("glass", 0.625);
+        verify(dao).actualizar("revision", 0.251);
+        verify(logDao).insertar(eq(1), eq("EDITAR_PUNTOS"), contains("glass: 0,5 -> 0,625"));
+    }
+
+    @Test void unValorQueSoloDifiereDeMasDeTresDecimalesNoEsCambio() {
+        when(dao.getValores()).thenReturn(Map.of("glass", 0.625));
+        ctl.actualizarValores(List.of(new ValorDificultad("glass", 0.6254)), admin);
+        verify(dao, never()).fijarAMano(anyString(), anyDouble());
+        verify(dao, never()).actualizar(anyString(), anyDouble());
+        verifyNoInteractions(est, logDao, rendimiento);
+    }
+
+    @Test void putRechazaNaN() {
+        when(dao.getValores()).thenReturn(Map.of("bateria", 1.0));
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> ctl.actualizarValores(List.of(new ValorDificultad("bateria", Double.NaN)), admin));
+        assertEquals(422, ex.getStatusCode().value());
+        verify(dao, never()).fijarAMano(anyString(), anyDouble());
+        verifyNoInteractions(logDao, est);
+    }
+
+    @Test void avisaALaFotoDespuesDeGuardarYAntesDeRehacerElMes() {
+        when(dao.getValores()).thenReturn(Map.of("glass", 0.5));
+        ctl.actualizarValores(List.of(new ValorDificultad("glass", 0.625)), admin);
+        InOrder orden = inOrder(valores, dao, logDao, est, rendimiento);
+        orden.verify(valores).guardar(anyList(), eq(1));
+        orden.verify(dao).fijarAMano("glass", 0.625);
+        orden.verify(logDao).insertar(eq(1), eq("EDITAR_PUNTOS"), anyString());
+        orden.verify(est).invalidar();
+        orden.verify(rendimiento).rehacerMes(YearMonth.of(2026, 12));
+    }
+
+    @Test void siElRegistroFallaNoAvisaNiRehaceElMes() {
+        // el registro va en la transacción del guardado (todo o nada): si falla no queda nada escrito que avisar
+        when(dao.getValores()).thenReturn(Map.of("glass", 0.5));
+        doThrow(new RuntimeException("fallo del registro")).when(logDao).insertar(anyInt(), anyString(), anyString());
+        assertThrows(RuntimeException.class, () -> ctl.actualizarValores(List.of(new ValorDificultad("glass", 0.625)), admin));
+        verifyNoInteractions(est, rendimiento);
+    }
+
+    @Test void siLaEscrituraFallaNoAvisaALaFoto() {
+        when(dao.getValores()).thenReturn(Map.of("glass", 0.5));
+        doThrow(new RuntimeException("fallo")).when(dao).fijarAMano(anyString(), anyDouble());
+        assertThrows(RuntimeException.class, () -> ctl.actualizarValores(List.of(new ValorDificultad("glass", 0.625)), admin));
+        verifyNoInteractions(est, logDao, rendimiento);
     }
 }

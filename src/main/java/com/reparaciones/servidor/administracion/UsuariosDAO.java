@@ -27,7 +27,7 @@ public class UsuariosDAO {
     public record Estado(int idUsu, String nombre, Set<Rol> marcados, boolean activo, Integer idTec) {}
 
     private static final String SELECT_VISTA = """
-            SELECT u.ID_USU, u.NOMBRE, u.NOMBRE_USUARIO, u.ACTIVO, u.ID_TEC, t.ES_GLASS, t.ES_ESTADISTICA, t.PAPEL_ESTADISTICA,
+            SELECT u.ID_USU, u.NOMBRE, u.NOMBRE_USUARIO, u.ACTIVO, u.ID_TEC, t.ES_GLASS, t.PAPEL_ESTADISTICA,
                    (SELECT GROUP_CONCAT(r.ROL) FROM Usuario_Rol r WHERE r.ID_USU = u.ID_USU) AS ROLES
             FROM Usuario u
             LEFT JOIN Tecnico t ON t.ID_TEC = u.ID_TEC
@@ -46,11 +46,13 @@ public class UsuariosDAO {
                  ORDER BY u.NOMBRE""", (rs, i) -> {
             int idTecRaw = rs.getInt("ID_TEC");
             Integer idTec = rs.wasNull() ? null : idTecRaw;
+            Set<Rol> roles = marcados(rs.getString("ROLES"));
+            // El papel solo se puede cambiar con el rol Técnico (el PUT da 422 sin él): sin el rol no se muestra.
             return new UsuarioVista(rs.getInt("ID_USU"), rs.getString("NOMBRE"), rs.getString("NOMBRE_USUARIO"),
-                    textos(marcados(rs.getString("ROLES"))), rs.getBoolean("ACTIVO"), idTec,
+                    textos(roles), rs.getBoolean("ACTIVO"), idTec,
                     idTec == null ? null : rs.getBoolean("ES_GLASS"),
-                    idTec == null ? null : rs.getBoolean("ES_ESTADISTICA"),
-                    idTec == null ? null : rs.getString("PAPEL_ESTADISTICA"), null, null, false, null, null);
+                    idTec == null || !roles.contains(Rol.TECNICO) ? null : rs.getString("PAPEL_ESTADISTICA"), null, null,
+                    false, null, null);
         });
     }
 

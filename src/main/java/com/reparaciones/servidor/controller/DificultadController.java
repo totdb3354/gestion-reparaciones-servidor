@@ -1,6 +1,7 @@
 package com.reparaciones.servidor.controller;
 
 import com.reparaciones.servidor.dao.DificultadPuntosDAO;
+import com.reparaciones.servidor.estadisticas.EstadisticasService;
 import com.reparaciones.servidor.model.ValorDificultad;
 import com.reparaciones.servidor.rendimiento.RendimientoService;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
@@ -14,7 +15,9 @@ import org.springframework.web.bind.annotation.*;
 import java.time.YearMonth;
 import java.util.List;
 
-/** Valores de dificultad de las estadísticas por puntos (spec 2026-09-01). */
+/** Valores de dificultad de las estadísticas (valoración v7, spec 2026-12-15-estadisticas-base §5.4): tareas y
+ *  parámetros de la combinación, con tres decimales. Un cambio avisa a la foto de las estadísticas (1.15.0) y rehace el mes
+ *  del rendimiento (carga por puntos). */
 @RestController
 @RequestMapping("/api/valores-dificultad")
 public class DificultadController {
@@ -24,11 +27,14 @@ public class DificultadController {
     private final DificultadPuntosDAO dao;
     private final ValoresDificultadService valores;
     private final RendimientoService rendimiento;
+    private final EstadisticasService estadisticas;
 
-    public DificultadController(DificultadPuntosDAO dao, ValoresDificultadService valores, RendimientoService rendimiento) {
+    public DificultadController(DificultadPuntosDAO dao, ValoresDificultadService valores, RendimientoService rendimiento,
+                                EstadisticasService estadisticas) {
         this.dao = dao;
         this.valores = valores;
         this.rendimiento = rendimiento;
+        this.estadisticas = estadisticas;
     }
 
     // El modal que los muestra es solo del administrador (spec sp7b §4.3).
@@ -41,12 +47,15 @@ public class DificultadController {
     /** Sin transacción aquí a propósito. El guardado va en la suya (READ COMMITTED, {@link ValoresDificultadService#guardar})
      *  y el mes se rehace cuando esa ya ha terminado: dentro bloquearía las filas mientras lee 6 meses, podría dar el error
      *  1020 de MariaDB y la vista podría guardar en caché datos sin confirmar. Si rehacer falla, los valores quedan guardados
-     *  y el mes queda por rehacer: lo rehace la tarea de cada hora. */
+     *  y el mes queda por rehacer: lo rehace la tarea de cada hora. La foto de las estadísticas se avisa también después
+     *  del guardado: dentro, otra petición podría rehacerla con los valores viejos. */
     @PreAuthorize("hasRole('ADMIN')")
     @PutMapping
     public void actualizarValores(@RequestBody List<ValorDificultad> valores,
                                   @AuthenticationPrincipal UsuarioPrincipal principal) {
         if (!this.valores.guardar(valores, principal.getIdUsu())) return;
+        // Ya confirmado: la foto nueva de las estadísticas (1.15.0) verá los valores nuevos.
+        estadisticas.invalidar();
         try {
             rendimiento.rehacerMes(YearMonth.from(rendimiento.hoy()));
         } catch (RuntimeException x) {

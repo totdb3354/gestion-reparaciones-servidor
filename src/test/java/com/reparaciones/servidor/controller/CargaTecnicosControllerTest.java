@@ -79,8 +79,8 @@ class CargaTecnicosControllerTest {
 
     private void mockearTecnicosActivos() {
         when(tecnicoDao.getAllActivos()).thenReturn(List.of(
-                new Tecnico(1, "T1", true, false, false),
-                new Tecnico(2, "T2", true, false, false)));
+                new Tecnico(1, "T1", true, false),
+                new Tecnico(2, "T2", true, false)));
     }
 
     /** 1.11.0: T2 trabaja de 8:30 a 14:30 TODOS los días (así la prueba no depende del día en que corre): 6 h hoy, horario

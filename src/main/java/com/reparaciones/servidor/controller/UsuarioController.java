@@ -34,13 +34,16 @@ public class UsuarioController {
     private final LogDAO               logDao;
     private final RegistroIdempotencia idempotencia;
     private final EstadoUsuarioService estadoUsuario;
+    private final com.reparaciones.servidor.estadisticas.EstadisticasService estadisticas;
 
     public UsuarioController(UsuarioDAO dao, LogDAO logDao, RegistroIdempotencia idempotencia,
-                             EstadoUsuarioService estadoUsuario) {
+                             EstadoUsuarioService estadoUsuario,
+                             com.reparaciones.servidor.estadisticas.EstadisticasService estadisticas) {
         this.dao           = dao;
         this.logDao        = logDao;
         this.idempotencia  = idempotencia;
         this.estadoUsuario = estadoUsuario;
+        this.estadisticas  = estadisticas;
     }
 
     @GetMapping("/tecnicos")
@@ -82,6 +85,7 @@ public class UsuarioController {
                         String password = PasswordTemporal.generar();
                         try {
                             dao.registrarTecnico(nombreTecnico, nombreUsuario, password, rol);
+                            estadisticas.invalidar();
                         } catch (DataIntegrityViolationException e) {
                             throw new Duplicado("Ese nombre de usuario ya existe.");
                         }
@@ -120,6 +124,7 @@ public class UsuarioController {
         exigirTecnico(idTec);
         String nombre = dao.getNombreByIdTec(idTec);
         dao.activarTecnico(idTec);
+        estadisticas.invalidar();
         olvidarEstadoDelTecnico(idTec);
         logDao.insertar(principal.getIdUsu(), "ACTIVAR_USUARIO",
                 "ID_TEC: " + idTec + ", NOMBRE: " + nombre);
@@ -137,30 +142,9 @@ public class UsuarioController {
         exigirTecnico(idTec);
         String nombre = dao.getNombreByIdTec(idTec);
         dao.desactivarTecnico(idTec);
+        estadisticas.invalidar();
         olvidarEstadoDelTecnico(idTec);
         logDao.insertar(principal.getIdUsu(), "DESACTIVAR_USUARIO",
-                "ID_TEC: " + idTec + ", NOMBRE: " + nombre);
-    }
-
-    @PatchMapping("/tecnicos/{idTec}/excluir-estadisticas")
-    @PreAuthorize("hasRole('ADMIN')")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void excluirEstadisticas(@PathVariable int idTec,
-                                    @AuthenticationPrincipal UsuarioPrincipal principal) {
-        String nombre = dao.getNombreByIdTec(idTec);
-        dao.excluirEstadisticas(idTec);
-        logDao.insertar(principal.getIdUsu(), "EXCLUIR_ESTADISTICAS",
-                "ID_TEC: " + idTec + ", NOMBRE: " + nombre);
-    }
-
-    @PatchMapping("/tecnicos/{idTec}/incluir-estadisticas")
-    @PreAuthorize("hasRole('ADMIN')")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void incluirEstadisticas(@PathVariable int idTec,
-                                    @AuthenticationPrincipal UsuarioPrincipal principal) {
-        String nombre = dao.getNombreByIdTec(idTec);
-        dao.incluirEstadisticas(idTec);
-        logDao.insertar(principal.getIdUsu(), "INCLUIR_ESTADISTICAS",
                 "ID_TEC: " + idTec + ", NOMBRE: " + nombre);
     }
 
@@ -196,6 +180,7 @@ public class UsuarioController {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, ValidacionUsuarios.MSG_NO_ENCONTRADO);
         }
         dao.eliminarTecnico(idTec, idUsuReal);
+        estadisticas.invalidar();
         estadoUsuario.invalidar(idUsuReal);
         logDao.insertar(principal.getIdUsu(), "ELIMINAR_USUARIO",
                 "ID_TEC: " + idTec + ", ID_USU: " + idUsuReal + ", NOMBRE: " + nombre);
@@ -242,6 +227,25 @@ public class UsuarioController {
         logDao.insertar(principal.getIdUsu(), "RESTABLECER_PASSWORD", "ID_USU: " + idUsu);
         return new ValorTexto(password);
     }
+
+    /** Color de la cuenta (spec 2026-12-18-color-cuenta): cualquier usuario con sesión cambia solo el suyo, que sale del
+     *  token (nunca de la URL ni del cuerpo). 422 si no es uno de los 6 de {@link ColoresCuenta}; «azul» se guarda como
+     *  NULL. Sin log de actividad: es una preferencia, no una operación. */
+    @PutMapping("/yo/color")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @ApiResponses({
+        @ApiResponse(responseCode = "204", content = @Content),
+        @ApiResponse(responseCode = "422", content = @Content)
+    })
+    public void cambiarColor(@RequestBody ColorRequest req, @AuthenticationPrincipal UsuarioPrincipal principal) {
+        if (!ColoresCuenta.valido(req.color())) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, ColoresCuenta.MSG_NO_VALIDO);
+        }
+        dao.guardarColor(principal.getIdUsu(), ColoresCuenta.aGuardar(req.color()));
+    }
+
+    /** Cuerpo de {@link #cambiarColor}. Package-private para los tests, como {@link RegistrarTecnicoRequest}. */
+    record ColorRequest(String color) {}
 
     /** Package-private (no private) para que los tests lo construyan; springdoc lo publica con el mismo nombre. Un
      *  "password" en el cuerpo (cliente antiguo) se ignora: la contraseña del alta la genera el servidor. */

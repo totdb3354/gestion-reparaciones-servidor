@@ -366,7 +366,22 @@ de `model/` conservan su nombre.
 - Regenerar el snapshot: `mvn test -Dtest='OpenApiContractTest'` deja el contrato en
   `target/openapi.json`; la web lo copia a `api/openapi.json` y ejecuta `npm run api:types:offline`.
 
+## Estadísticas (1.15.0)
+
+Solo ADMIN (TECNICO y LOGISTICA reciben `403`). Los datos salen de una foto que se rehace cada 5 minutos y cuando cambia un
+valor de dificultad, un horario o un papel.
+
+- `GET /api/estadisticas/periodos`, `/dia`, `/equipo`, `/productividad` y `/metodo`.
+- `PUT /api/usuarios/{idUsu}/papel-estadistica` con `{ "papel": "REPARACION" }` (también `CRISTAL`, `POSVENTA`, `APOYO`,
+  `NO_CUENTA`): `204`; `404` si la persona no existe; `422` si no tiene el rol Técnico o el papel no es válido. Queda en el
+  registro de actividad como `PAPEL_ESTADISTICA`.
+- `GET /api/usuarios` trae `papelEstadistica` (nulo si la persona no tiene el rol Técnico o no tiene ficha de técnico) en vez de `esEstadistica`.
+- Retirados: `GET /api/reparaciones/estadisticas/puntos` y `PATCH /api/usuarios/tecnicos/{idTec}/excluir-estadisticas` e
+  `incluir-estadisticas`.
 ## Carga por puntos y rendimiento
+
+Hasta que las estadísticas de la 1.15.0 pasen a un solo equipo, el grupo del rendimiento (Taller o Apoyo) sale de
+`Tecnico.PAPEL_ESTADISTICA`: Taller = `REPARACION` o `CRISTAL`; Apoyo = `APOYO`, `POSVENTA` o `NO_CUENTA`.
 
 - `GET /api/reparaciones/estadisticas/puntos` ya no existe: las estadísticas en puntos salen de `/api/rendimiento`.
 - `/api/rendimiento/**` (solo RENDIMIENTO): `GET /tecnicos`, `GET` y `PUT /puntos-fila`, `GET` y `PUT /estimacion`,
@@ -378,10 +393,11 @@ de `model/` conservan su nombre.
 - `GET /api/rendimiento/ritmo?desde=AAAA-MM-DD&hasta=AAAA-MM-DD&v7=true|false` (solo RENDIMIENTO): puntos y jornadas de cada técnico
   activo y de quien tenga trabajo en el rango aunque ya no esté (`idTec`, `nombre`, `papel`, `puntos`, `jornadas`, `puntosExtra`, `horasExtra`) en un rango de hasta 400 días con los dos extremos incluidos (si no, `422`).
   Con `v7=true`, los valores de la migración y no la tabla vigente: sirve para comparar con el programa externo.
-- `PUT /api/usuarios/{idUsu}/papel-estadistica` (solo ADMIN), cuerpo `{ "papel": "TALLER" }` (`TALLER` o `APOYO`): `204`,
-  `404` o `422` («Solo las personas con el rol Técnico tienen grupo.» o «Grupo no válido.»). Queda en el registro como
-  `PAPEL_ESTADISTICA` y rehace los niveles del mes en curso.
-- `GET /api/usuarios` (ADMIN o RENDIMIENTO): cada técnico trae `papelEstadistica` (`TALLER` o `APOYO`), su horario propio
+- `PUT /api/usuarios/{idUsu}/papel-estadistica` (solo ADMIN): además de los cinco papeles de arriba acepta `TALLER`, que
+  manda el selector de grupo: deja el papel si ya es `REPARACION` o `CRISTAL` y si no lo pone en `REPARACION`; `APOYO` se
+  guarda tal cual. `422` «Solo las personas con el rol Técnico tienen papel en las estadísticas.» o «Papel no válido.».
+  Queda en el registro como `PAPEL_ESTADISTICA`, avisa a la foto de las estadísticas y rehace los niveles del mes en curso.
+- `GET /api/usuarios` (ADMIN o RENDIMIENTO): cada técnico trae `papelEstadistica` (uno de los cinco papeles), su horario propio
   vigente (`horarioDesde`, `horarioDias`) y sus días que no viene: `ausenteHoy`, y `ausenciaDesde`/`ausenciaHasta` del
   tramo de hoy o el siguiente (nulos si no hay). Si fallan los días que no viene, la lista sale sin ellos.
 - `GET`, `PUT` y `DELETE /api/usuarios/{idUsu}/horario/...`: ADMIN o RENDIMIENTO (antes solo ADMIN).
@@ -402,6 +418,7 @@ de `model/` conservan su nombre.
 - Registro sin petición (tarea de cada hora): `CALIBRACION_PUNTOS` (una vez al mes) e `IGUALACION_GLASS` (R, G, factor y
   días).
 - `PUT /api/valores-dificultad` (ADMIN): las claves que se miden por tiempo quedan «a mano» (la calibración mensual no las pisa)
-  y, si algo cambia, se rehace el mes en curso después del commit y fuera de toda transacción (el guardado va en su propia
-  transacción READ COMMITTED, `ValoresDificultadService`). Si ese rehacer falla, los valores quedan guardados y el mes lo
-  rehace la tarea de cada hora.
+  y, si algo cambia, se avisa a la foto de las estadísticas y se rehace el mes en curso después del commit y fuera de toda
+  transacción (el guardado, con su registro `EDITAR_PUNTOS`, va en su propia transacción READ COMMITTED,
+  `ValoresDificultadService`; los valores se redondean a tres decimales antes de comparar). Si ese rehacer falla, los
+  valores quedan guardados y el mes lo rehace la tarea de cada hora.

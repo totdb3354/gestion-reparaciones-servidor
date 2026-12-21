@@ -82,7 +82,9 @@ CREATE TABLE Tecnico (
     ACTIVO         BOOLEAN      NOT NULL DEFAULT TRUE,
     ES_ESTADISTICA BOOLEAN      NOT NULL DEFAULT TRUE,
     ES_GLASS       BOOLEAN      NOT NULL DEFAULT FALSE,
-    PAPEL_ESTADISTICA ENUM('TALLER','APOYO') NOT NULL DEFAULT 'TALLER',
+    -- 1.15.0. La carga por puntos saca de aquí el grupo (Taller = REPARACION o CRISTAL; lo demás, Apoyo) hasta que las
+    -- estadísticas pasen a un solo equipo, que deja ENUM('TALLER','APOYO') (spec 2026-12-17-carga-por-puntos §9.3).
+    PAPEL_ESTADISTICA ENUM('REPARACION','CRISTAL','POSVENTA','APOYO','NO_CUENTA') NOT NULL DEFAULT 'REPARACION',
     PRIMARY KEY (ID_TEC)
 );
 
@@ -150,6 +152,8 @@ CREATE TABLE Usuario (
     ROL               ENUM('ADMIN','SUPERTECNICO','TECNICO') NOT NULL,
     ID_TEC            INT          NULL,
     PASSWORD_TEMPORAL TINYINT(1)   NOT NULL DEFAULT 0,
+    -- Color de la cuenta (spec 2026-12-18-color-cuenta): NULL = azul.
+    COLOR             VARCHAR(20)  NULL,
     PRIMARY KEY (ID_USU),
     CONSTRAINT fk_usuario_tecnico FOREIGN KEY (ID_TEC) REFERENCES Tecnico (ID_TEC)
 );
@@ -306,27 +310,27 @@ CREATE TABLE Dificultad_puntos (
 );
 
 INSERT INTO Dificultad_puntos (CLAVE, PUNTOS) VALUES
-    ('bateria', 1.000),
-    ('chasis', 3.000),
-    ('pantalla', 1.500),
-    ('glass', 0.625),
-    ('marco', 0.625),
-    ('puerto_carga', 1.500),
-    ('camara', 0.700),
-    ('face_id', 1.000),
-    ('digitalizador', 1.000),
-    ('tapa', 1.000),
-    ('otro', 0.750),
-    ('pulido', 0.750),
-    ('laser', 0.250),
-    ('abrir', 0.375),
-    ('cerrar', 0.375),
-    ('revision', 0.200),
-    ('comb_segunda', 0.500),
-    ('comb_bateria_chasis', 0.250),
-    ('comb_tope_otro', 1.500),
-    ('comb_tope_telefono', 4.000),
-    ('union_dias', 3.000);
+    ('bateria',              1.000),
+    ('chasis',               3.000),
+    ('pantalla',             1.500),
+    ('glass',                0.625),
+    ('marco',                0.625),
+    ('puerto_carga',         1.500),
+    ('camara',               0.700),
+    ('face_id',              1.000),
+    ('digitalizador',        1.000),
+    ('tapa',                 1.000),
+    ('otro',                 0.750),
+    ('pulido',               0.750),
+    ('laser',                0.250),
+    ('abrir',                0.375),
+    ('cerrar',               0.375),
+    ('revision',             0.200),
+    ('comb_segunda',         0.500),
+    ('comb_bateria_chasis',  0.250),
+    ('comb_tope_otro',       1.500),
+    ('comb_tope_telefono',   4.000),
+    ('union_dias',           3.000);
 
 CREATE TABLE Parametro (
     CLAVE      VARCHAR(50) NOT NULL,

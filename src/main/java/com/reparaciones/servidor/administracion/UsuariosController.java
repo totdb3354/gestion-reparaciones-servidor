@@ -5,11 +5,13 @@ import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.reparaciones.servidor.dao.LogDAO;
 import com.reparaciones.servidor.dao.ReparacionDAO;
 import com.reparaciones.servidor.dao.UsuarioDAO;
+import com.reparaciones.servidor.estadisticas.EstadisticasService;
 import com.reparaciones.servidor.estadisticas.Papel;
 import com.reparaciones.servidor.idempotencia.RegistroIdempotencia;
 import com.reparaciones.servidor.model.ContadoresPendientes;
 import com.reparaciones.servidor.model.ValorTexto;
 import com.reparaciones.servidor.pedidos.CalendarioLaboral;
+import com.reparaciones.servidor.rendimiento.Grupo;
 import com.reparaciones.servidor.rendimiento.RendimientoService;
 import com.reparaciones.servidor.security.EstadoUsuarioService;
 import com.reparaciones.servidor.security.PasswordTemporal;
@@ -67,6 +69,9 @@ public class UsuariosController {
     public record CambiarRolesRequest(List<String> roles) {}
     public record PapelRequest(String papel) {}
 
+    static final String MSG_PAPEL_SIN_TECNICO = "Solo las personas con el rol Técnico tienen papel en las estadísticas.";
+    static final String MSG_PAPEL_NO_VALIDO = "Papel no válido.";
+
     private final UsuariosDAO           dao;
     private final UsuarioDAO            usuarioDao;
     private final ReparacionDAO         reparacionDao;
@@ -78,11 +83,13 @@ public class UsuariosController {
     private final RendimientoService rendimiento;
     private final AusenciaDAO ausenciaDao;
     private final CalendarioLaboral calendario;
+    private final EstadisticasService   estadisticas;
 
     public UsuariosController(UsuariosDAO dao, UsuarioDAO usuarioDao, ReparacionDAO reparacionDao, LogDAO logDao,
                               RegistroIdempotencia idempotencia, EstadoUsuarioService estadoUsuario,
                               PasswordEncoder passwordEncoder, com.reparaciones.servidor.dao.HorarioDAO horarioDao,
-                              RendimientoService rendimiento, AusenciaDAO ausenciaDao, CalendarioLaboral calendario) {
+                              RendimientoService rendimiento, AusenciaDAO ausenciaDao, CalendarioLaboral calendario,
+                              EstadisticasService estadisticas) {
         this.dao             = dao;
         this.usuarioDao      = usuarioDao;
         this.reparacionDao   = reparacionDao;
@@ -94,39 +101,7 @@ public class UsuariosController {
         this.rendimiento     = rendimiento;
         this.ausenciaDao     = ausenciaDao;
         this.calendario      = calendario;
-    }
-
-    static final String MSG_PAPEL_SIN_TECNICO = "Solo las personas con el rol Técnico tienen grupo.";
-    static final String MSG_PAPEL_NO_VALIDO = "Grupo no válido.";
-
-    @PutMapping("/{idUsu}/papel-estadistica")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    @ApiResponses({
-        @ApiResponse(responseCode = "204", content = @Content),
-        @ApiResponse(responseCode = "404", content = @Content),
-        @ApiResponse(responseCode = "422", content = @Content)
-    })
-    public void cambiarPapel(@PathVariable int idUsu, @RequestBody PapelRequest req,
-                             @AuthenticationPrincipal UsuarioPrincipal principal) {
-        UsuariosDAO.Estado e = exigir(idUsu);
-        if (e.idTec() == null || !e.marcados().contains(Rol.TECNICO)) throw ValidacionUsuarios.regla(MSG_PAPEL_SIN_TECNICO);
-        Papel nuevo;
-        try {
-            nuevo = Papel.valueOf(req.papel());
-        } catch (RuntimeException x) {
-            throw ValidacionUsuarios.regla(MSG_PAPEL_NO_VALIDO);
-        }
-        String antes = dao.papel(e.idTec());
-        if (nuevo.name().equals(antes)) return;
-        dao.cambiarPapel(e.idTec(), nuevo);
-        logDao.insertar(principal.getIdUsu(), "PAPEL_ESTADISTICA", "ID_USU: " + idUsu + ", NOMBRE: " + e.nombre()
-                + ", ANTES: " + antes + ", DESPUES: " + nuevo.name());
-        try {
-            rendimiento.rehacerMes(java.time.YearMonth.from(rendimiento.hoy()));
-        } catch (RuntimeException x) {
-            // el papel ya está guardado; el mes queda por rehacer y lo rehace la tarea de cada hora
-            org.slf4j.LoggerFactory.getLogger(UsuariosController.class).warn("No se pudo rehacer el mes tras cambiar el papel", x);
-        }
+        this.estadisticas    = estadisticas;
     }
 
     /** La lista. La ve también RENDIMIENTO (para el horario y los días que no viene): esta anotación manda sobre la de la
@@ -196,6 +171,7 @@ public class UsuariosController {
                         String password = PasswordTemporal.generar();
                         try {
                             dao.alta(nombre, nombreUsuario, passwordEncoder.encode(password), roles);
+                            estadisticas.invalidar();
                         } catch (DataIntegrityViolationException e) {
                             throw new Duplicado("Ese nombre de usuario ya existe.");
                         }
@@ -223,9 +199,56 @@ public class UsuariosController {
         UsuariosDAO.Estado e = exigir(idUsu);
         conflictoSi(ReglasRoles.comprobarCambio(e.marcados(), nuevos, pendientes(e.idTec())));
         dao.cambiarRoles(idUsu, nuevos);
+        estadisticas.invalidar();
         estadoUsuario.invalidar(idUsu);
         logDao.insertar(principal.getIdUsu(), "CAMBIAR_ROLES", "ID_USU: " + idUsu + ", NOMBRE: " + e.nombre()
                 + ", ANTES: " + texto(e.marcados()) + ", DESPUES: " + texto(nuevos));
+    }
+
+    @PutMapping("/{idUsu}/papel-estadistica")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @ApiResponses({
+        @ApiResponse(responseCode = "204", content = @Content),
+        @ApiResponse(responseCode = "404", content = @Content),
+        @ApiResponse(responseCode = "422", content = @Content)
+    })
+    /** Papel en estadísticas (1.15.0) o grupo del rendimiento (carga por puntos, §9.3). PUENTE hasta que las estadísticas
+     *  pasen a un solo equipo: la columna guarda aún los cinco papeles de la 1.15.0 y el selector de grupo manda
+     *  {@code TALLER} o {@code APOYO}. {@code APOYO} es también un papel y se guarda tal cual; {@code TALLER} deja el papel
+     *  si ya es del taller (reparación o cristal) y si no lo pone en {@code REPARACION} ({@link #papelDe}). El cambio avisa
+     *  a las estadísticas, va al registro y rehace el mes del rendimiento. */
+    public void cambiarPapel(@PathVariable int idUsu, @RequestBody PapelRequest req,
+                             @AuthenticationPrincipal UsuarioPrincipal principal) {
+        UsuariosDAO.Estado e = exigir(idUsu);
+        if (e.idTec() == null || !e.marcados().contains(Rol.TECNICO))
+            throw ValidacionUsuarios.regla(MSG_PAPEL_SIN_TECNICO);
+        String antes = dao.papel(e.idTec());
+        Papel nuevo = papelDe(req.papel(), antes);
+        if (nuevo.name().equals(antes)) return;
+        dao.cambiarPapel(e.idTec(), nuevo);
+        estadisticas.invalidar();
+        logDao.insertar(principal.getIdUsu(), "PAPEL_ESTADISTICA", "ID_USU: " + idUsu + ", NOMBRE: " + e.nombre()
+                + ", ANTES: " + antes + ", DESPUES: " + nuevo.name());
+        try {
+            rendimiento.rehacerMes(java.time.YearMonth.from(rendimiento.hoy()));
+        } catch (RuntimeException x) {
+            // el papel ya está guardado; el mes queda por rehacer y lo rehace la tarea de cada hora
+            log.warn("No se pudo rehacer el mes tras cambiar el papel", x);
+        }
+    }
+
+    /** El papel que se guarda: uno de los cinco de la 1.15.0, o {@code TALLER} del selector de grupo (ver
+     *  {@link #cambiarPapel}). 422 si no es ninguno. */
+    static Papel papelDe(String pedido, String antes) {
+        if (Grupo.TALLER.name().equals(pedido)) {
+            if (antes != null && Grupo.de(antes) == Grupo.TALLER) return Papel.valueOf(antes);
+            return Papel.REPARACION;
+        }
+        try {
+            return Papel.valueOf(pedido);
+        } catch (RuntimeException x) {
+            throw ValidacionUsuarios.regla(MSG_PAPEL_NO_VALIDO);
+        }
     }
 
     @PatchMapping("/{idUsu}/activar")
@@ -239,6 +262,7 @@ public class UsuariosController {
         UsuariosDAO.Estado e = exigir(idUsu);
         conflictoSi(ReglasRoles.comprobarQueNoEsAdmin(e.marcados()));
         dao.activar(idUsu, true);
+        estadisticas.invalidar();
         estadoUsuario.invalidar(idUsu);
         logDao.insertar(principal.getIdUsu(), "ACTIVAR_USUARIO", "ID_USU: " + idUsu + ", NOMBRE: " + e.nombre());
     }
@@ -254,6 +278,7 @@ public class UsuariosController {
         UsuariosDAO.Estado e = exigir(idUsu);
         conflictoSi(ReglasRoles.comprobarQueNoEsAdmin(e.marcados()));
         dao.activar(idUsu, false);
+        estadisticas.invalidar();
         estadoUsuario.invalidar(idUsu);
         logDao.insertar(principal.getIdUsu(), "DESACTIVAR_USUARIO", "ID_USU: " + idUsu + ", NOMBRE: " + e.nombre());
     }
@@ -291,6 +316,7 @@ public class UsuariosController {
             throw new ResponseStatusException(HttpStatus.CONFLICT, ValidacionUsuarios.msgTieneReferencias(e.nombre()));
         }
         dao.eliminar(idUsu, e.idTec());
+        estadisticas.invalidar();
         estadoUsuario.invalidar(idUsu);
         logDao.insertar(principal.getIdUsu(), "ELIMINAR_USUARIO", "ID_USU: " + idUsu + ", NOMBRE: " + e.nombre());
     }

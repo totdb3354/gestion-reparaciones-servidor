@@ -71,7 +71,7 @@ class UsuariosRendimientoTest {
     }
 
     private static UsuarioVista tecnico(int idUsu, String nombre, int idTec) {
-        return new UsuarioVista(idUsu, nombre, "tecnico" + idUsu, List.of("TECNICO"), true, idTec, false, false, "TALLER",
+        return new UsuarioVista(idUsu, nombre, "tecnico" + idUsu, List.of("TECNICO"), true, idTec, false, "REPARACION",
                 null, null, false, null, null);
     }
 
@@ -114,8 +114,8 @@ class UsuariosRendimientoTest {
     }
 
     @Test void quienYaNoEsTecnicoNoSaleAusenteAunqueConserveLaFicha() throws Exception {
-        UsuarioVista exTecnico = new UsuarioVista(13, "Persona C", "personac", List.of("LOGISTICA"), true, 23, false, false,
-                "TALLER", null, null, false, null, null);
+        UsuarioVista exTecnico = new UsuarioVista(13, "Persona C", "personac", List.of("LOGISTICA"), true, 23, false,
+                null, null, null, false, null, null);
         when(usuariosDao.listar()).thenReturn(List.of(exTecnico));
         when(ausenciaDao.entre(any(), any())).thenReturn(Map.of(23, Set.of(HOY)));
         mvc.perform(get("/api/usuarios").header("Authorization", token(Set.of(Rol.ADMIN))))

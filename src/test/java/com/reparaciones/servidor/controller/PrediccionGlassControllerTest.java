@@ -74,8 +74,8 @@ class PrediccionGlassControllerTest {
 
     private void dosHabilitados() {
         when(tecnicoDao.getAllActivos()).thenReturn(List.of(
-                new Tecnico(1, "Técnico A", true, false, true),
-                new Tecnico(2, "Técnico B", true, false, true)));
+                new Tecnico(1, "Técnico A", true, true),
+                new Tecnico(2, "Técnico B", true, true)));
     }
 
     private ResultActions predecir(String token, String cuerpo) throws Exception {
@@ -105,7 +105,7 @@ class PrediccionGlassControllerTest {
     }
 
     @Test void sinCandidatoDevuelveNulos() throws Exception {
-        when(tecnicoDao.getAllActivos()).thenReturn(List.of(new Tecnico(3, "Técnico C", true, false, false)));
+        when(tecnicoDao.getAllActivos()).thenReturn(List.of(new Tecnico(3, "Técnico C", true, false)));
         predecir(supertecnico(), CUERPO)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.idTec").value(nullValue()))

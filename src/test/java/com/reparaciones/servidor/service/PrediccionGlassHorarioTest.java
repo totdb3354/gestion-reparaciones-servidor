@@ -13,8 +13,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class PrediccionGlassHorarioTest {
 
     private static final String IMEI_GLASS = "000000000000009";
-    private static final Tecnico ANA = new Tecnico(1, "Ana", true, true, true);
-    private static final Tecnico BEA = new Tecnico(2, "Bea", true, true, true);
+    private static final Tecnico ANA = new Tecnico(1, "Ana", true, true);
+    private static final Tecnico BEA = new Tecnico(2, "Bea", true, true);
 
     private static ReparacionResumen normal(String idRep, int idTec) {
         return new ReparacionResumen(idRep, "000000000000001", null, null, null, null, null,

@@ -4,6 +4,7 @@ import com.reparaciones.servidor.UsuariosOperativosTestConfig;
 import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.reparaciones.servidor.dao.HorarioDAO;
 import com.reparaciones.servidor.dao.LogDAO;
+import com.reparaciones.servidor.estadisticas.EstadisticasService;
 import com.reparaciones.servidor.security.JwtUtil;
 import com.reparaciones.servidor.security.Rol;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
@@ -52,6 +53,7 @@ class HorarioControllerTest {
     @MockBean HorarioDAO horarioDao;
     @MockBean LogDAO logDao;
     @MockBean AusenciaDAO ausenciaDao;
+    @MockBean EstadisticasService estadisticas;
 
     private static final LocalDate SEP = LocalDate.of(2026, 9, 1);
     private static final String CUERPO_MANANA = """
@@ -135,6 +137,7 @@ class HorarioControllerTest {
                 .andExpect(status().isOk());
         verify(horarioDao).guardar(eq(21), eq(SEP), argThat(m -> m.size() == 2 && m.containsKey(DayOfWeek.TUESDAY)));
         verify(logDao).insertar(1, "CAMBIAR_HORARIO", "Técnico 3, desde el 01/09/2026: L–M 8:30–14:30 (antes: como el taller)");
+        verify(estadisticas).invalidar();
     }
 
     @Test void comoElTallerGuardaSinDias() throws Exception {
@@ -172,6 +175,7 @@ class HorarioControllerTest {
         when(horarioDao.borrar(21, SEP)).thenReturn(true);
         mvc.perform(delete("/api/usuarios/5/horario/2026-09-01").header("Authorization", admin())).andExpect(status().isNoContent());
         verify(logDao).insertar(1, "BORRAR_HORARIO", "Técnico 3: borrado el periodo desde el 01/09/2026 (L–V 8:30–14:30)");
+        verify(estadisticas).invalidar();
         mvc.perform(delete("/api/usuarios/5/horario/2026-10-01").header("Authorization", admin())).andExpect(status().isNotFound());
         verify(logDao, times(1)).insertar(anyInt(), anyString(), anyString());
     }

@@ -44,8 +44,8 @@ class RendimientoServiceTest {
         when(horarioDao.todos()).thenReturn(Map.of());
         when(horarioDao.vigentes(any())).thenReturn(Map.of());
         when(calendario.festivos()).thenReturn(Set.of());
-        when(tecnicoDao.getAllActivos()).thenReturn(List.of(new Tecnico(1, "Técnico A", true, true, false),
-                new Tecnico(2, "Técnico B", true, true, false)));
+        when(tecnicoDao.getAllActivos()).thenReturn(List.of(new Tecnico(1, "Técnico A", true, false),
+                new Tecnico(2, "Técnico B", true, false)));
         when(dao.papeles()).thenReturn(Map.of(1, "TALLER", 2, "APOYO"));
         when(dao.parametros()).thenReturn(Niveles.Parametros.porDefecto());
         when(dao.filas(any(), any())).thenReturn(List.of());
@@ -155,8 +155,8 @@ class RendimientoServiceTest {
     }
 
     @Test void laVistaSoloPromediaConLosQueLlegaranAlMinimoDelEquipoYLosInactivosNoSalen() {
-        when(tecnicoDao.getAllActivos()).thenReturn(List.of(new Tecnico(1, "Técnico A", true, true, false),
-                new Tecnico(2, "Técnico B", true, true, false), new Tecnico(3, "Técnico C", true, true, false)));
+        when(tecnicoDao.getAllActivos()).thenReturn(List.of(new Tecnico(1, "Técnico A", true, false),
+                new Tecnico(2, "Técnico B", true, false), new Tecnico(3, "Técnico C", true, false)));
         when(dao.papeles()).thenReturn(Map.of(1, "TALLER", 2, "TALLER", 3, "TALLER", 9, "TALLER"));
         when(dao.niveles(DIC)).thenReturn(Map.of(
                 1, new RendimientoDAO.NivelGuardado(1, "TALLER", 1120, 70, 16.0, false, null, null, 16.0),
@@ -214,9 +214,9 @@ class RendimientoServiceTest {
     }
 
     @Test void laMedianaDeHoyNoCuentaApoyoNiLosQueNoLlegaranAlMinimo() {
-        when(tecnicoDao.getAllActivos()).thenReturn(List.of(new Tecnico(1, "Técnico A", true, true, false),
-                new Tecnico(2, "Técnico B", true, true, false), new Tecnico(3, "Técnico C", true, true, false),
-                new Tecnico(4, "Técnico D", true, true, false)));
+        when(tecnicoDao.getAllActivos()).thenReturn(List.of(new Tecnico(1, "Técnico A", true, false),
+                new Tecnico(2, "Técnico B", true, false), new Tecnico(3, "Técnico C", true, false),
+                new Tecnico(4, "Técnico D", true, false)));
         when(dao.niveles(DIC)).thenReturn(Map.of(
                 1, new RendimientoDAO.NivelGuardado(1, "TALLER", 1120, 70, 16.0, false, null, null, 16.0),
                 2, new RendimientoDAO.NivelGuardado(2, "TALLER", 300, 30, 10.0, false, null, null, null),
@@ -449,8 +449,8 @@ class RendimientoServiceTest {
 
     /** 30 días de reparación (técnico 1) y 30 de glass (técnico 3) desde el lunes 06/07/2026, todos del grupo Taller. */
     private void treintaDiasDeReparacionYDeGlass() {
-        when(tecnicoDao.getAllActivos()).thenReturn(List.of(new Tecnico(1, "Técnico A", true, true, false),
-                new Tecnico(3, "Técnico C", true, true, false)));
+        when(tecnicoDao.getAllActivos()).thenReturn(List.of(new Tecnico(1, "Técnico A", true, false),
+                new Tecnico(3, "Técnico C", true, false)));
         when(dao.papeles()).thenReturn(Map.of(1, "TALLER", 3, "TALLER"));
         List<RendimientoDAO.Fila> filas = new ArrayList<>();
         int n = 0;

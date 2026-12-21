@@ -47,8 +47,8 @@ class RendimientoCambiosTest {
                 fila("glass", 0.625, null, false), fila("comb_segunda", 0.5, null, false)));
         when(horarioDao.todos()).thenReturn(Map.of());
         when(calendario.festivos()).thenReturn(Set.of());
-        when(tecnicoDao.getAllActivos()).thenReturn(List.of(new Tecnico(1, "Técnico A", true, true, false),
-                new Tecnico(2, "Técnico B", true, true, false), new Tecnico(3, "Técnico C", true, true, false)));
+        when(tecnicoDao.getAllActivos()).thenReturn(List.of(new Tecnico(1, "Técnico A", true, false),
+                new Tecnico(2, "Técnico B", true, false), new Tecnico(3, "Técnico C", true, false)));
         when(dao.papeles()).thenReturn(Map.of(1, "TALLER", 2, "TALLER", 3, "TALLER"));
         when(dao.parametros()).thenReturn(Niveles.Parametros.porDefecto());
         when(dao.filas(any(), any())).thenReturn(List.of());

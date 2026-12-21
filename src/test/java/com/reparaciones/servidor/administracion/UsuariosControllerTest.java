@@ -55,7 +55,8 @@ class UsuariosControllerTest {
     private final UsuariosController ctl =
             new UsuariosController(dao, usuarioDao, reparacionDao, logDao, idempotencia, estado, encoder, horarioDao,
                     rendimiento, mock(com.reparaciones.servidor.dao.AusenciaDAO.class),
-                    mock(com.reparaciones.servidor.pedidos.CalendarioLaboral.class));
+                    mock(com.reparaciones.servidor.pedidos.CalendarioLaboral.class),
+                    mock(com.reparaciones.servidor.estadisticas.EstadisticasService.class));
 
     /** Quien cambia: el admin 1. */
     private final UsuarioPrincipal admin = new UsuarioPrincipal(1, "admin", "", "ADMIN", null);
@@ -223,10 +224,10 @@ class UsuariosControllerTest {
         when(horarioDao.todos()).thenReturn(java.util.Map.of(21, conPropio, 22, conTaller, 24, sinRol));
         when(rendimiento.hoy()).thenReturn(java.time.LocalDate.of(2026, 12, 18));
         when(dao.listar()).thenReturn(List.of(
-                new UsuarioVista(1, "A", "a", List.of("TECNICO"), true, 21, false, false, null, null, null, false, null, null),
-                new UsuarioVista(2, "B", "b", List.of("TECNICO"), true, 22, false, false, null, null, null, false, null, null),
-                new UsuarioVista(3, "C", "c", List.of("TECNICO"), true, 23, false, false, null, null, null, false, null, null),
-                new UsuarioVista(4, "D", "d", List.of("LOGISTICA"), true, 24, false, false, null, null, null, false, null, null)));
+                new UsuarioVista(1, "A", "a", List.of("TECNICO"), true, 21, false, null, null, null, false, null, null),
+                new UsuarioVista(2, "B", "b", List.of("TECNICO"), true, 22, false, null, null, null, false, null, null),
+                new UsuarioVista(3, "C", "c", List.of("TECNICO"), true, 23, false, null, null, null, false, null, null),
+                new UsuarioVista(4, "D", "d", List.of("LOGISTICA"), true, 24, false, null, null, null, false, null, null)));
 
         List<UsuarioVista> l = ctl.listar();
 

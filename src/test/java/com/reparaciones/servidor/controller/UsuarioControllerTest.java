@@ -30,7 +30,8 @@ class UsuarioControllerTest {
     private final UsuarioDAO dao = mock(UsuarioDAO.class);
     private final LogDAO logDao = mock(LogDAO.class);
     private final EstadoUsuarioService estado = mock(EstadoUsuarioService.class);
-    private final UsuarioController ctl = new UsuarioController(dao, logDao, new com.reparaciones.servidor.idempotencia.RegistroIdempotencia(), estado);
+    private final UsuarioController ctl = new UsuarioController(dao, logDao, new com.reparaciones.servidor.idempotencia.RegistroIdempotencia(), estado,
+            org.mockito.Mockito.mock(com.reparaciones.servidor.estadisticas.EstadisticasService.class));
     private final UsuarioPrincipal admin = new UsuarioPrincipal(1, "admin-prueba", "", "ADMIN", null);
 
     private static UsuarioController.RegistrarTecnicoRequest alta(String tecnico, String usuario, String rol) {

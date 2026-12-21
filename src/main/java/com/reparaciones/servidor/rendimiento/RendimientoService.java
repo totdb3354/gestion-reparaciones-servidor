@@ -113,12 +113,12 @@ public class RendimientoService {
         return DiasAusente.de(ausenciaDao.entre(desde, hasta));
     }
 
-    /** Papel de cada técnico activo con el rol Técnico (en el orden de TecnicoDAO). */
-    Map<Integer, Papel> papeles() {
+    /** Grupo de cada técnico activo con el rol Técnico (en el orden de TecnicoDAO). */
+    Map<Integer, Grupo> papeles() {
         Map<Integer, String> guardados = dao.papeles();
-        Map<Integer, Papel> out = new LinkedHashMap<>();
+        Map<Integer, Grupo> out = new LinkedHashMap<>();
         for (Tecnico t : tecnicoDao.getAllActivos())
-            out.put(t.getIdTec(), Papel.valueOf(guardados.getOrDefault(t.getIdTec(), Papel.TALLER.name())));
+            out.put(t.getIdTec(), Grupo.de(guardados.get(t.getIdTec())));
         return out;
     }
 
@@ -331,7 +331,7 @@ public class RendimientoService {
         Map<Integer, RendimientoDAO.NivelGuardado> niv = new LinkedHashMap<>(dao.niveles(YearMonth.from(hoy)));
         niv.keySet().retainAll(activos);   // los inactivos salen de la mediana desde el siguiente cálculo (spec §7)
         Double med = Niveles.medianaTaller(niv.values().stream().filter(n -> !n.usaMediana())
-                .map(n -> new Niveles.Propio(Papel.valueOf(n.papel()), n.nivel(), n.jornadas())).toList(),
+                .map(n -> new Niveles.Propio(Grupo.de(n.papel()), n.nivel(), n.jornadas())).toList(),
                 dao.parametros().minEquipo());
         double mediana = med == null ? 0 : med;
         Map<Integer, Double> cien = new LinkedHashMap<>();
@@ -380,12 +380,12 @@ public class RendimientoService {
         Map<Integer, Niveles.Ritmo> sem = iniSem.isAfter(ayer) ? Map.of() : Niveles.ritmo(ev, h, fest, iniSem, ayer, aus);
         Map<Integer, Niveles.Ritmo> semAnt = Niveles.ritmo(ev, h, fest, iniSemAnt, iniSem.minusDays(1), aus);
         Map<Integer, RendimientoDAO.NivelGuardado> niv = dao.niveles(YearMonth.from(hoy));
-        Map<Integer, Papel> pap = papeles();
+        Map<Integer, Grupo> pap = papeles();
         Map<Integer, Horario> vigentes = horarioDao.vigentes(hoy);
         Niveles.Parametros p = dao.parametros();
         List<Tecnico> tecnicos = tecnicoDao.getAllActivos();
         // apoyo: también los inactivos, porque su trabajo pasado sigue fuera de la línea «Taller»
-        Set<Integer> apoyo = dao.papeles().entrySet().stream().filter(e -> Papel.APOYO.name().equals(e.getValue()))
+        Set<Integer> apoyo = dao.papeles().entrySet().stream().filter(e -> Grupo.de(e.getValue()) == Grupo.APOYO)
                 .map(Map.Entry::getKey).collect(Collectors.toSet());
         Predicate<Evento> delEquipo = e -> !apoyo.contains(e.idTec());
         java.text.Collator orden = java.text.Collator.getInstance(new Locale("es"));
@@ -393,7 +393,7 @@ public class RendimientoService {
         List<VistaTecnicos.FilaApoyo> filasApoyo = new ArrayList<>();
         for (Tecnico t : tecnicos) {
             int id = t.getIdTec();
-            if (pap.get(id) == Papel.APOYO) {
+            if (pap.get(id) == Grupo.APOYO) {
                 Predicate<Evento> suyo = e -> e.idTec() == id;
                 filasApoyo.add(new VistaTecnicos.FilaApoyo(id, t.getNombre(),
                         puntos(ev, suyo, iniMes, ayer), telefonos(ev, suyo, iniMes, ayer).size(),
@@ -517,7 +517,7 @@ public class RendimientoService {
         for (int id : ids) {
             Niveles.Ritmo x = r.getOrDefault(id, new Niveles.Ritmo(0, 0, 0, 0));
             out.add(new VistasRendimiento.RitmoTecnico(id, nombres.getOrDefault(id, "Técnico " + id),
-                    papeles.getOrDefault(id, Papel.TALLER.name()), x.puntos(), x.jornadas(), x.puntosExtra(), x.horasExtra()));
+                    Grupo.de(papeles.get(id)).name(), x.puntos(), x.jornadas(), x.puntosExtra(), x.horasExtra()));
         }
         return out;
     }
@@ -683,10 +683,10 @@ public class RendimientoService {
         Map<Integer, RendimientoDAO.NivelGuardado> niv = new LinkedHashMap<>(dao.niveles(YearMonth.from(hoy())));
         niv.keySet().retainAll(idsActivos);
         Map<Integer, Niveles.Ritmo> ritmos = new HashMap<>();
-        Map<Integer, Papel> papeles = new LinkedHashMap<>();
+        Map<Integer, Grupo> papeles = new LinkedHashMap<>();
         niv.forEach((id, n) -> {
             ritmos.put(id, new Niveles.Ritmo(n.puntos(), n.jornadas(), 0, 0));
-            papeles.put(id, Papel.valueOf(n.papel()));
+            papeles.put(id, Grupo.de(n.papel()));
         });
         Map<Integer, Niveles.Nivel> nuevos = new HashMap<>();
         for (Niveles.Nivel n : Niveles.calcular(ritmos, papeles, p)) nuevos.put(n.idTec(), n);
