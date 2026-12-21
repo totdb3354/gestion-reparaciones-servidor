@@ -15,6 +15,9 @@ Tablas (generado con grep el 2026-09-14):
 - `Envio`
 - `Envio_Telefono`
 - `Reparacion`
+  - `PANTALLA_ROTA` (`GLASS`/`ABRIR`, NULL) y `PANTALLA_ROTA_TEC` (FK `Tecnico`, NULL): solo en filas `AG…`. La marca «Pantalla
+    rota» del formulario de glass y a quién se carga (`GLASS` → `ID_TEC`; `ABRIR` → `ENTREGADO_POR`), fijado al guardar
+    (spec raíz 2026-12-21-captura-taller; `sql/migracion-captura-taller.sql`).
 - `Reparacion_borrador`
 - `Proveedor`
 - `Lote`

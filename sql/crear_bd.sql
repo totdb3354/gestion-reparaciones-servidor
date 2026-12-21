@@ -237,6 +237,8 @@ CREATE TABLE Reparacion (
     ENTREGADO_AT         DATETIME     NULL,
     ENTREGADO_POR        INT          NULL,
     ID_REP_ABRIR         VARCHAR(30)  NULL COMMENT 'Solo filas AG: el R… del «Abrir» que creó su entrega (2026-10-13)',
+    PANTALLA_ROTA        ENUM('GLASS','ABRIR') NULL COMMENT 'Solo filas AG: cómo se rompió la pantalla según el técnico de glass (2026-12-21)',
+    PANTALLA_ROTA_TEC    INT          NULL COMMENT 'Solo filas AG: a quién se carga la rotura, fijado al guardar',
     ID_CLI               INT          NULL COMMENT 'Cliente con el que se cerró el trabajo (0.9.8); abierto: NULL',
     UPDATED_AT           TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (ID_REP),
@@ -245,6 +247,7 @@ CREATE TABLE Reparacion (
     CONSTRAINT Reparacion_ibfk_3 FOREIGN KEY (ID_REP_ANTERIOR) REFERENCES Reparacion(ID_REP),
     CONSTRAINT fk_rep_tec_asigna FOREIGN KEY (ID_TEC_ASIGNA)   REFERENCES Tecnico   (ID_TEC),
     CONSTRAINT fk_rep_entregado_por FOREIGN KEY (ENTREGADO_POR) REFERENCES Tecnico  (ID_TEC),
+    CONSTRAINT fk_rep_pantalla_rota_tec FOREIGN KEY (PANTALLA_ROTA_TEC) REFERENCES Tecnico (ID_TEC),
     CONSTRAINT fk_reparacion_cliente FOREIGN KEY (ID_CLI)       REFERENCES Cliente  (ID_CLI)
 );
 

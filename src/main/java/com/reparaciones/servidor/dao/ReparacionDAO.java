@@ -349,6 +349,49 @@ public class ReparacionDAO {
         return result.isEmpty() ? null : result.get(0);
     }
 
+    /** Marca «Pantalla rota» de una asignación de glass y a quién se carga (spec 2026-12-21-captura-taller). */
+    public record MarcaPantallaRota(@Schema(nullable = true) PantallaRota pantallaRota,
+                                    @Schema(nullable = true) Integer idTecCargado) {}
+
+    /** Pone (o quita, con null) la marca en una asignación de glass y fija a quién se carga: GLASS → el técnico de la
+     *  asignación; ABRIR → quien firmó la entrega (NULL si no hay). No mueve UPDATED_AT. Devuelve las filas tocadas
+     *  (0 si el id no es una AG… existente). */
+    public int marcarPantallaRota(String idAg, PantallaRota marca) {
+        String valor = marca == null ? null : marca.name();
+        return jdbc.update(
+                "UPDATE Reparacion SET PANTALLA_ROTA = ?," +
+                " PANTALLA_ROTA_TEC = CASE ? WHEN 'GLASS' THEN ID_TEC WHEN 'ABRIR' THEN ENTREGADO_POR ELSE NULL END," +
+                " UPDATED_AT = UPDATED_AT WHERE ID_REP = ? AND ID_REP LIKE 'AG%'",
+                valor, valor, idAg);
+    }
+
+    /** La marca de una asignación de glass; vacío si el id no es una AG… existente. */
+    public Optional<MarcaPantallaRota> getPantallaRota(String idAg) {
+        List<MarcaPantallaRota> r = jdbc.query(
+                "SELECT PANTALLA_ROTA, PANTALLA_ROTA_TEC FROM Reparacion WHERE ID_REP = ? AND ID_REP LIKE 'AG%'",
+                (rs, row) -> {
+                    String v = rs.getString("PANTALLA_ROTA");
+                    int tec = rs.getInt("PANTALLA_ROTA_TEC");
+                    return new MarcaPantallaRota(v == null ? null : PantallaRota.valueOf(v), rs.wasNull() ? null : tec);
+                },
+                idAg);
+        return r.stream().findFirst();
+    }
+
+    /** La asignación de glass de una fila G…: la del mismo IMEI y técnico con la primera FECHA_FIN igual o posterior a la de
+     *  la G (las G se guardan antes que el cierre de su AG, o a la vez); si no hay ninguna cerrada así, la que sigue abierta.
+     *  Vacío si la G no existe o no se encuentra (datos antiguos). */
+    public Optional<String> getAsignacionGlassDe(String idRepG) {
+        List<String> r = jdbc.query(
+                "SELECT ag.ID_REP FROM Reparacion g" +
+                " JOIN Reparacion ag ON ag.IMEI = g.IMEI AND ag.ID_TEC = g.ID_TEC AND ag.ID_REP LIKE 'AG%'" +
+                " WHERE g.ID_REP = ? AND g.ID_REP LIKE 'G%'" +
+                " AND (ag.FECHA_FIN IS NULL OR ag.FECHA_FIN >= g.FECHA_FIN)" +
+                " ORDER BY ag.FECHA_FIN IS NULL, ag.FECHA_FIN ASC, ag.ID_REP ASC LIMIT 1",
+                (rs, row) -> rs.getString(1), idRepG);
+        return r.stream().findFirst();
+    }
+
     public Set<Integer> getIdComsYaReparados(String imei, String idRepExcluir) {
         // Categoría derivada de la reparación en edición: G% para glass, R% para el resto
         // (antes estaba cableado a R% y las ediciones de glass no marcaban "ya reparado").
