@@ -236,8 +236,9 @@ public final class PlanEstructura {
 
     /** Tras aplicar y releer: ids de VentaFila insertadas que han quedado fuera de su pedido → se borrarán y se reintentarán.
      *  Un bloque de filas insertadas del mismo pedido está bien si la fila de encima o la de debajo del bloque tiene su Order id
-     *  (las insertadas no se avalan entre ellas). No se comprueba un pedido nuevo: sin más filas marcadas que las insertadas y sin
-     *  ninguna otra que se haya escrito alguna vez (EN_HOJA, BORRAR, BORRADA), como lo decide {@link #de} ni una insertada sin marca o fuera de la ventana. El orderId de cada VentaFila es el actual. */
+     *  (las insertadas no se avalan entre ellas). No se comprueban los pedidos nuevos (sin más filas marcadas que las insertadas
+     *  y sin ninguna otra escrita en la hoja, EN_HOJA o BORRAR; una BORRADA ya no está), como los decide {@link #de}, ni las
+     *  insertadas sin marca o fuera de la ventana. El orderId de cada VentaFila es el actual. */
     public static List<Integer> malColocadas(List<VentaFila> insertadas, List<VentaFila> delPedido, Map<Integer, Integer> marcas,
                                              TablaHoja t) {
         Ventana v = new Ventana(t, marcas);
@@ -276,7 +277,7 @@ public final class PlanEstructura {
         Ventana v = new Ventana(t, marcas);
         Set<Integer> sinJuzgar = new HashSet<>();
         for (VentaFila f : filas) {
-            boolean escritaSinMarca = (f.estado() == VentaFila.EstadoFila.EN_HOJA || f.estado() == VentaFila.EstadoFila.BORRAR)
+            boolean escritaSinMarca = escrita(f)
                     && !marcas.containsKey(f.idVFila());
             if (escritaSinMarca) sinJuzgar.add(f.idVenta());
         }
@@ -322,9 +323,9 @@ public final class PlanEstructura {
         if (CIFRAS.matcher(s).matches()) ocupados.add(Long.parseLong(s));
     }
 
-    /** La fila llegó a escribirse en la hoja alguna vez (EN_HOJA, BORRAR o BORRADA). */
+    /** La fila está (o debería estar) escrita en la hoja: EN_HOJA o BORRAR. Una BORRADA ya no está; una CREAR aún no. */
     private static boolean escrita(VentaFila f) {
-        return f.estado() != VentaFila.EstadoFila.CREAR;
+        return f.estado() == VentaFila.EstadoFila.EN_HOJA || f.estado() == VentaFila.EstadoFila.BORRAR;
     }
 
     private static boolean mismoPedido(String a, String orderId) {

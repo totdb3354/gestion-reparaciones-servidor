@@ -438,11 +438,28 @@ class PlanEstructuraTest {
         assertEquals(Motivo.NO_ENCONTRADA, uno(p).motivo());
         assertTrue(p.renumerar().isEmpty());
         assertTrue(p.ops().isEmpty());
+    }
 
+    /** Una fila BORRADA ya no está en la hoja: un pedido con solo filas borradas y una por crear es un pedido nuevo. */
+    @Test void unPedidoConSoloFilasBorradasYUnaPorCrearEsNuevo() {
         VentaFila borrada = vf(3, 7, "6606", GLS, 1, 3, EstadoFila.BORRADA, GLS, 1, false);
-        Plan p2 = plan(List.of(n), List.of(borrada, n), Map.of(), t);
-        assertEquals(Motivo.NO_ENCONTRADA, uno(p2).motivo());
-        assertTrue(p2.ops().isEmpty());
+        VentaFila n = crear(5, 7, "6606", MOVIL, 1, 5);
+        Plan p = plan(List.of(n), List.of(borrada, n), Map.of(), tabla(otra(100, 6600), otra(101, 6601)));
+        assertEquals(Motivo.INSERTAR, uno(p).motivo());
+        assertTrue(p.renumerar().isEmpty());
+        assertEquals(102, p.ops().get(0).fila());
+
+        // y si su número sigue en filas sin marca, se renumera como cualquier pedido nuevo
+        Plan p2 = plan(List.of(n), List.of(borrada, n), Map.of(), tabla(otra(100, 6606), otra(101, 6601)));
+        assertEquals(List.of(new Renumeracion(7, "6606", "6607")), p2.renumerar());
+        assertEquals("6607", ((OpHoja.Insertar) p2.ops().get(0)).filas().get(0).orderId());
+
+        // malColocadas lo trata como nuevo; choques sí lo juzga (una BORRADA sin marca no es una marca perdida)
+        TablaHoja t = tabla(otra(100, 6600), suya(101, MOVIL, 1), otra(102, 6601));
+        assertEquals(List.of(), PlanEstructura.malColocadas(List.of(n), List.of(borrada, n), Map.of(5, 101), t));
+        TablaHoja t2 = tabla(otra(100, 6606), suya(101, MOVIL, 1));
+        assertEquals(List.of(new Renumeracion(7, "6606", "6607")),
+                PlanEstructura.choques(List.of(borrada, n), Map.of(5, 101), t2));
     }
 
     @Test void choquesNoRenumeraUnPedidoConFilasEscritasSinMarca() {
