@@ -13,6 +13,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.AdditionalMatchers.and;
+import static org.mockito.AdditionalMatchers.not;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -239,7 +241,7 @@ class VentasDAOTest {
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
         verify(jdbc).query(sql.capture(), any(RowMapper.class), eq(java.sql.Date.valueOf("2026-12-01")));
         assertTrue(sql.getValue().startsWith("SELECT ID_VENTA, ORDER_ID"));
-        assertTrue(sql.getValue().contains("FROM Venta_pedido WHERE (FACTURADO_EN IS NULL AND (FECHA >= ? OR FECHA IS NULL OR ORIGEN = 'ERP'))"));
+        assertTrue(sql.getValue().contains("FROM Venta_pedido WHERE (CANCELADO_EN IS NULL AND FACTURADO_EN IS NULL AND (FECHA >= ? OR FECHA IS NULL OR ORIGEN = 'ERP'))"));
         assertFalse(sql.getValue().contains("FACTURADO_EN >= ?"));
         verifyNoMoreInteractions(jdbc);
     }
@@ -248,12 +250,12 @@ class VentasDAOTest {
         when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class))).thenReturn(new ArrayList<>());
         dao.abiertos(14, true, LocalDate.of(2026, 12, 15));
         java.sql.Date desde = java.sql.Date.valueOf("2026-12-01");
-        verify(jdbc).query(contains("OR FACTURADO_EN >= ?"), any(RowMapper.class), eq(desde), eq(desde));
+        verify(jdbc).query(contains("OR (CANCELADO_EN IS NULL AND FACTURADO_EN >= ?)"), any(RowMapper.class), eq(desde), eq(desde));
     }
 
     @Test void abiertosTraeLineasYComplementosDeEsosPedidos() {
         VentasDAO.PedidoAbierto p = new VentasDAO.PedidoAbierto(4, "6605", "Cliente Uno SL", LocalDate.of(2026, 12, 14), "HOJA", null,
-                null, null, null, null, null);
+                null, null, null, null, null, null, false);
         when(jdbc.query(startsWith("SELECT ID_VENTA, ORDER_ID"), any(RowMapper.class), any(Object[].class))).thenReturn(new ArrayList<>(List.of(p)));
         when(jdbc.query(contains("FROM Venta_linea"), any(RowMapper.class), any(Object[].class))).thenReturn(new ArrayList<>());
         when(jdbc.query(contains("FROM Venta_complemento"), any(RowMapper.class), any(Object[].class))).thenReturn(new ArrayList<>());
@@ -308,5 +310,168 @@ class VentasDAOTest {
         assertTrue(dao.facturadoDeFila(7));
         assertFalse(dao.facturadoDeFila(8));
         assertFalse(dao.facturadoDeFila(9));
+    }
+
+    // ---- Entrega 2: Venta_fila, alta, renumerar, cancelar ----
+
+    @Test void crearPedidoErpGuardaOrigenErpYDevuelveElId() {
+        when(jdbc.update(any(org.springframework.jdbc.core.PreparedStatementCreator.class), any(org.springframework.jdbc.support.KeyHolder.class)))
+                .thenAnswer(inv -> {
+                    ((org.springframework.jdbc.support.KeyHolder) inv.getArgument(1)).getKeyList()
+                            .add(new java.util.HashMap<>(java.util.Map.of("ID_VENTA", 77L)));
+                    return 1;
+                });
+        int id = dao.crearPedidoErp("7001", "Cliente Uno SL", LocalDate.of(2026, 12, 21), 3, AHORA);
+        assertEquals(77, id);
+        assertTrue(VentasDAO.SQL_CREAR_PEDIDO_ERP.startsWith("INSERT INTO Venta_pedido"));
+        assertTrue(VentasDAO.SQL_CREAR_PEDIDO_ERP.contains("'ERP'"));
+        assertTrue(VentasDAO.SQL_CREAR_PEDIDO_ERP.contains("CREADO_USU"));
+    }
+
+    @Test void crearFilaInsertaEnCrearPendienteYDevuelveElId() {
+        when(jdbc.update(any(org.springframework.jdbc.core.PreparedStatementCreator.class), any(org.springframework.jdbc.support.KeyHolder.class)))
+                .thenAnswer(inv -> {
+                    ((org.springframework.jdbc.support.KeyHolder) inv.getArgument(1)).getKeyList()
+                            .add(new java.util.HashMap<>(java.util.Map.of("ID_VFILA", 12L)));
+                    return 1;
+                });
+        assertEquals(12, dao.crearFila(4, 900, "i15-128", 1, 1, 3, AHORA));
+        assertTrue(VentasDAO.SQL_CREAR_FILA.startsWith("INSERT INTO Venta_fila"));
+        assertTrue(VentasDAO.SQL_CREAR_FILA.contains("'CREAR'"));
+        assertTrue(VentasDAO.SQL_CREAR_FILA.contains("PENDIENTE_DESDE"));
+    }
+
+    @Test void filasDeVentaVanPorOrdenConElOrderId() {
+        dao.filasDeVenta(4);
+        verify(jdbc).query(contains("JOIN Venta_pedido"), any(RowMapper.class), eq(4));
+        assertTrue(VentasDAO.SQL_FILAS_DE_VENTA.endsWith("ORDER BY f.ORDEN, f.ID_VFILA"));
+    }
+
+    @Test void estructuraPendienteUsaLasMismasEsperasQuePendientes() {
+        dao.estructuraPendiente(50, AHORA);
+        verify(jdbc).query(contains("INTENTOS < " + VentasDAO.MAX_INTENTOS), any(RowMapper.class), eq(Timestamp.valueOf(AHORA)), eq(50));
+        assertTrue(VentasDAO.SQL_ESTRUCTURA_PENDIENTE.contains(VentasDAO.espera("f")));
+        assertTrue(VentasDAO.SQL_PENDIENTES.contains(VentasDAO.espera("l")));
+        assertTrue(VentasDAO.SQL_ESTRUCTURA_PENDIENTE.contains("f.CONFLICTO_EN IS NULL"));
+        assertTrue(VentasDAO.SQL_ESTRUCTURA_PENDIENTE.contains("ORDER BY f.ID_VENTA, f.ORDEN"));
+    }
+
+    @Test void filasPorCrearDevuelveLosIdFilaNoNulos() {
+        when(jdbc.queryForList(contains("ESTADO = 'CREAR'"), eq(Integer.class))).thenReturn(List.of(5, 6));
+        assertEquals(java.util.Set.of(5, 6), dao.filasPorCrear());
+        assertTrue(VentasDAO.SQL_FILAS_POR_CREAR.contains("ID_FILA IS NOT NULL"));
+    }
+
+    @Test void idFilaDeVFilaSoloMoviles() {
+        when(jdbc.query(contains("FROM Venta_fila"), any(org.springframework.jdbc.core.ResultSetExtractor.class), any(Object[].class)))
+                .thenReturn(java.util.Map.of(1, 900));
+        assertEquals(java.util.Map.of(1, 900), dao.idFilaDeVFila(List.of(1, 2)));
+        assertTrue(VentasDAO.SQL_IDFILA_DE_VFILA.contains("ID_FILA IS NOT NULL"));
+        assertTrue(dao.idFilaDeVFila(List.of()).isEmpty());
+    }
+
+    @Test void enHojaSoloSiElSkuYLaCantidadSiguenSiendoEsos() {
+        dao.enHoja(3, "i15-128", 2);
+        verify(jdbc).update(startsWith("UPDATE Venta_fila SET ESTADO = 'EN_HOJA'"), eq("i15-128"), eq(2), eq(3), eq("i15-128"), eq(2));
+        assertTrue(VentasDAO.SQL_EN_HOJA.contains("SKU <=> ?"));
+        assertTrue(VentasDAO.SQL_EN_HOJA.contains("CANTIDAD <=> ?"));
+        assertTrue(VentasDAO.SQL_EN_HOJA.contains("PENDIENTE_DESDE = NULL"));
+        assertTrue(VentasDAO.SQL_EN_HOJA.contains("INTENTOS = 0"));
+    }
+
+    @Test void borradaQuitaElPendiente() {
+        dao.borrada(3);
+        verify(jdbc).update(and(startsWith("UPDATE Venta_fila SET ESTADO = 'BORRADA'"), contains("PENDIENTE_DESDE = NULL")), eq(3));
+    }
+
+    @Test void quererBorrarConservaElPendienteMasAntiguo() {
+        dao.quererBorrar(3, AHORA);
+        verify(jdbc).update(and(startsWith("UPDATE Venta_fila SET ESTADO = 'BORRAR'"), contains("COALESCE(PENDIENTE_DESDE, ?)")),
+                eq(Timestamp.valueOf(AHORA)), eq(3));
+    }
+
+    @Test void quererCambiarGuardaSkuYCantidad() {
+        dao.quererCambiar(3, "i15-256", 2, AHORA);
+        verify(jdbc).update(and(startsWith("UPDATE Venta_fila SET SKU = ?, CANTIDAD = ?"), contains("COALESCE(PENDIENTE_DESDE, ?)")),
+                eq("i15-256"), eq(2), eq(Timestamp.valueOf(AHORA)), eq(3));
+    }
+
+    @Test void borrarFilaSoloSiEstaEnCrear() {
+        dao.borrarFila(3);
+        verify(jdbc).update(and(startsWith("DELETE FROM Venta_fila"), contains("ESTADO = 'CREAR'")), eq(3));
+    }
+
+    @Test void adoptarHojaCopiaLoDeLaHojaEnTodo() {
+        dao.adoptarHoja(3, "i14", 4);
+        verify(jdbc).update(startsWith("UPDATE Venta_fila SET SKU = ?, SKU_HOJA = ?, CANTIDAD = ?, CANTIDAD_HOJA = ?"),
+                eq("i14"), eq("i14"), eq(4), eq(4), eq(3));
+    }
+
+    @Test void falloFilaSumaIntentoYAnotaElError() {
+        dao.falloFila(3, "x".repeat(300), AHORA);
+        verify(jdbc).update(and(startsWith("UPDATE Venta_fila SET INTENTOS = INTENTOS + 1"), contains("ULTIMO_INTENTO")),
+                eq("x".repeat(200)), eq(Timestamp.valueOf(AHORA)), eq(3));
+    }
+
+    @Test void conflictoFilaSoloSiNoHayOtroAbierto() {
+        dao.conflictoFila(3, "G", "i99", AHORA);
+        verify(jdbc).update(and(startsWith("UPDATE Venta_fila SET CONFLICTO_EN = ?"), endsWith("CONFLICTO_EN IS NULL")),
+                eq(Timestamp.valueOf(AHORA)), eq("i99"), eq("G"), eq(3));
+    }
+
+    @Test void renumerarCambiaPedidoYPedidoFila() {
+        dao.renumerar(4, "7002", "7001");
+        var orden = inOrder(jdbc);
+        orden.verify(jdbc).update(and(startsWith("UPDATE Venta_pedido SET ORDER_ID = ?"), contains("COALESCE(NUMERO_CAMBIADO_DE, ?)")),
+                eq("7002"), eq("7001"), eq(4));
+        orden.verify(jdbc).update(and(startsWith("UPDATE Pedido_fila SET PEDIDO = ?"),
+                contains("ID_FILA IN (SELECT ID_FILA FROM Venta_linea WHERE ID_VENTA = ?)")), eq("7002"), eq(4));
+    }
+
+    @Test void cancelarPoneCanceladoEn() {
+        dao.cancelar(4, AHORA);
+        verify(jdbc).update(startsWith("UPDATE Venta_pedido SET CANCELADO_EN = ?"), eq(Timestamp.valueOf(AHORA)), eq(4));
+    }
+
+    @Test void losAbiertosNoTraenLosCancelados() {
+        assertTrue(VentasDAO.SQL_ABIERTOS.contains("CANCELADO_EN IS NULL"));
+        when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class))).thenReturn(new ArrayList<>());
+        dao.abiertos(14, true, LocalDate.of(2026, 12, 15));
+        java.sql.Date desde = java.sql.Date.valueOf("2026-12-01");
+        verify(jdbc).query(contains("CANCELADO_EN IS NULL AND FACTURADO_EN >= ?"), any(RowMapper.class), eq(desde), eq(desde));
+    }
+
+    @Test void elPedidoUnicoNoExcluyeCancelados() {
+        when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class))).thenReturn(new ArrayList<>());
+        dao.pedido("7001");
+        verify(jdbc).query(and(contains("ORDER_ID = ?"), not(contains("CANCELADO_EN IS NULL"))), any(RowMapper.class), eq("7001"));
+        assertTrue(VentasDAO.SQL_PEDIDOS.contains("CANCELADO_EN"));
+    }
+
+    @Test void mayorOrderIdNumericoIgnoraLosNoNumericos() {
+        when(jdbc.queryForObject(contains("REGEXP '^[0-9]+$'"), eq(Integer.class))).thenReturn(7001);
+        assertEquals(7001, dao.mayorOrderIdNumerico().getAsInt());
+        when(jdbc.queryForObject(contains("REGEXP"), eq(Integer.class))).thenReturn(null);
+        assertTrue(dao.mayorOrderIdNumerico().isEmpty());
+    }
+
+    @Test void idVentaDePorOrderId() {
+        when(jdbc.queryForList(startsWith("SELECT ID_VENTA FROM Venta_pedido WHERE ORDER_ID = ?"), eq(Integer.class), eq("7001"))).thenReturn(List.of(4));
+        assertEquals(java.util.Optional.of(4), dao.idVentaDe("7001"));
+        assertTrue(dao.idVentaDe("nada").isEmpty());
+    }
+
+    @Test void clientesSinLosExcluidosComparandoSinMayusculasNiEspacios() {
+        when(jdbc.queryForList(contains("SELECT DISTINCT CLIENTE FROM Venta_pedido"), eq(String.class)))
+                .thenReturn(List.of("Cliente Dos SL", "Cliente Uno SL", " Excluido SA "));
+        assertEquals(List.of("Cliente Dos SL", "Cliente Uno SL"), dao.clientes(List.of("excluido sa")));
+        assertTrue(VentasDAO.SQL_CLIENTES.contains("ORDER BY CLIENTE"));
+    }
+
+    @Test void skusRecientesDelSimuladorDesdeUnaFecha() {
+        when(jdbc.queryForList(anyString(), eq(String.class), any(Object[].class))).thenReturn(List.of("i14", "i15"));
+        assertEquals(List.of("i14", "i15"), dao.skusRecientes(LocalDate.of(2026, 11, 1)));
+        verify(jdbc).queryForList(and(contains("DISTINCT SKU FROM Pedido_fila"), contains("CANAL = 'SIMULADOR'")), eq(String.class),
+                eq(java.sql.Date.valueOf("2026-11-01")));
     }
 }

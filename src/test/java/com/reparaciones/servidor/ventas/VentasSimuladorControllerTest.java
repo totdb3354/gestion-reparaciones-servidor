@@ -87,7 +87,7 @@ class VentasSimuladorControllerTest {
     }
 
     private static VentasDAO.PedidoAbierto cabecera(String orderId, LocalDate facturadoEn) {
-        return new VentasDAO.PedidoAbierto(4, orderId, "Cliente Uno SL", HOY, "HOJA", null, "X", "Transferencia", facturadoEn, null, null);
+        return new VentasDAO.PedidoAbierto(4, orderId, "Cliente Uno SL", HOY, "HOJA", null, "X", "Transferencia", facturadoEn, null, null, null, false);
     }
 
     /** El pedido 6605 con sus lineas, para que las escrituras puedan devolverlo releido. */
@@ -417,8 +417,8 @@ class VentasSimuladorControllerTest {
 
     @Test void laListaJuntaPedidosLineasYFilasYOrdenaPorNumeroDePedido() {
         VentasDAO.PedidoAbierto p1 = new VentasDAO.PedidoAbierto(4, "999", "Cliente Uno SL", HOY, "HOJA", null, "X", "Transferencia",
-                null, AHORA, "Llamar");
-        VentasDAO.PedidoAbierto p2 = new VentasDAO.PedidoAbierto(5, "1000", "Cliente Uno SL", HOY, "ERP", "MP-1", null, null, null, null, null);
+                null, AHORA, "Llamar", null, false);
+        VentasDAO.PedidoAbierto p2 = new VentasDAO.PedidoAbierto(5, "1000", "Cliente Uno SL", HOY, "ERP", "MP-1", null, null, null, null, null, null, false);
         EstadoLinea conImei = new EstadoLinea(7, 4, "999", "i13128AzulA", 1, IMEI, true, null, null, null, null, 0, null, null, null);
         EstadoLinea conNota = new EstadoLinea(8, 4, "999", "i13128AzulA", 2, null, false, "Llega 29", true, AHORA, AHORA, 2, null, null, null);
         EstadoLinea notaHoja = new EstadoLinea(9, 5, "1000", "i13128AzulA", 1, "Llega 30", false, null, null, null, null, 0,

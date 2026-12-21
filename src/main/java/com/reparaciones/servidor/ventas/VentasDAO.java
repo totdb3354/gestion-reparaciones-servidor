@@ -1,8 +1,11 @@
 package com.reparaciones.servidor.ventas;
 
 import com.reparaciones.servidor.pedidos.FilasDAO;
+import com.reparaciones.servidor.pedidos.SincroSimulador;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -11,6 +14,7 @@ import java.math.BigDecimal;
 import java.sql.Date;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -21,6 +25,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 
 /** Acceso a Venta_pedido, Venta_linea y Venta_complemento (Simulador fase 2). */
@@ -33,7 +38,8 @@ public class VentasDAO {
     public record LineaLeida(int idFila, String sku, int ordenSku, BigDecimal precio, String avisoPrecio) {}
     /** Una cabecera para la vista Simulador (con su espera y su nota). */
     public record PedidoAbierto(int idVenta, String orderId, String cliente, LocalDate fecha, String origen, String idMarketplace,
-                                String lineaFact, String formaPago, LocalDate facturadoEn, LocalDateTime enEsperaEn, String nota) {}
+                                String lineaFact, String formaPago, LocalDate facturadoEn, LocalDateTime enEsperaEn, String nota,
+                                String numeroCambiadoDe, boolean cancelado) {}
     /** Una linea para la vista Simulador: su estado frente a la hoja y lo que solo se enseña. */
     public record LineaAbierta(EstadoLinea estado, String ultimoError, String avisoPrecio, BigDecimal precio) {}
     /** Pedidos con sus lineas y complementos (por ID_VENTA, en el orden de la base). */
@@ -93,8 +99,7 @@ public class VentasDAO {
             + " l.PENDIENTE_DESDE, l.INTENTOS, l.CONFLICTO_EN, l.CONFLICTO_HOJA, l.CONFLICTO_COL FROM Venta_linea l JOIN Venta_pedido v ON v.ID_VENTA = l.ID_VENTA";
     /** Las que toca intentar ya: sin conflicto, sin error final y pasada la espera creciente desde el ultimo fallo. */
     static final String SQL_PENDIENTES = SQL_ESTADOS + " WHERE l.PENDIENTE_DESDE IS NOT NULL AND l.CONFLICTO_EN IS NULL AND l.INTENTOS < " + MAX_INTENTOS
-            + " AND (l.ULTIMO_INTENTO IS NULL OR l.ULTIMO_INTENTO <= TIMESTAMPADD(SECOND, -LEAST(" + ESPERA_BASE_S
-            + " << LEAST(GREATEST(l.INTENTOS - 1, 0), 7), " + ESPERA_MAX_S + "), ?))"
+            + " AND " + espera("l")
             + " ORDER BY l.INTENTOS, l.PENDIENTE_DESDE LIMIT ?";
     static final String SQL_CONTAR_PENDIENTES = "SELECT COUNT(*) FROM Venta_linea WHERE PENDIENTE_DESDE IS NOT NULL AND CONFLICTO_EN IS NULL"
             + " AND INTENTOS < " + MAX_INTENTOS;
@@ -105,8 +110,9 @@ public class VentasDAO {
             + " WHERE v.ORDER_ID = ? ORDER BY l.ORDEN_SKU, l.ID_FILA";
 
     static final String SQL_PEDIDOS = "SELECT ID_VENTA, ORDER_ID, CLIENTE, FECHA, ORIGEN, ID_MARKETPLACE, LINEA_FACT, FORMA_PAGO,"
-            + " FACTURADO_EN, EN_ESPERA_EN, NOTA FROM Venta_pedido WHERE ";
-    static final String SQL_ABIERTOS = "(FACTURADO_EN IS NULL AND (FECHA >= ? OR FECHA IS NULL OR ORIGEN = 'ERP'))";
+            + " FACTURADO_EN, EN_ESPERA_EN, NOTA, NUMERO_CAMBIADO_DE, CANCELADO_EN FROM Venta_pedido WHERE ";
+    /** Los pedidos vivos (sin cancelar) sin facturar; {@link #pedido(String)} si devuelve los cancelados. */
+    static final String SQL_ABIERTOS = "(CANCELADO_EN IS NULL AND FACTURADO_EN IS NULL AND (FECHA >= ? OR FECHA IS NULL OR ORIGEN = 'ERP'))";
     static final String SQL_SEGUIDAS = "SELECT l.ID_FILA FROM Venta_linea l JOIN Venta_pedido v ON v.ID_VENTA = l.ID_VENTA"
             + " WHERE v.FACTURADO_EN IS NULL AND l.ID_FILA IN (%s)";
     static final String SQL_FACTURADO_DE_FILA = "SELECT v.FACTURADO_EN FROM Venta_linea l JOIN Venta_pedido v ON v.ID_VENTA = l.ID_VENTA"
@@ -119,7 +125,39 @@ public class VentasDAO {
     static final String SQL_PENDIENTES_VIEJAS = "SELECT COUNT(*) FROM Venta_linea WHERE PENDIENTE_DESDE IS NOT NULL AND CONFLICTO_EN IS NULL"
             + " AND INTENTOS < " + MAX_INTENTOS + " AND PENDIENTE_DESDE < ?";
 
+    // ---- Entrega 2: filas que crea el ERP (Venta_fila) ----
+    static final String SQL_CREAR_PEDIDO_ERP = "INSERT INTO Venta_pedido (ORDER_ID, CLIENTE, FECHA, ORIGEN, CREADO_USU, VISTO_EN)"
+            + " VALUES (?, ?, ?, 'ERP', ?, ?)";
+    static final String SQL_CREAR_FILA = "INSERT INTO Venta_fila (ID_VENTA, ID_FILA, SKU, CANTIDAD, ORDEN, ESTADO, PENDIENTE_DESDE, CREADO_EN, CREADO_USU)"
+            + " VALUES (?, ?, ?, ?, ?, 'CREAR', ?, ?, ?)";
+    static final String SQL_FILAS_VENTA = "SELECT f.ID_VFILA, f.ID_VENTA, v.ORDER_ID, f.ID_FILA, f.SKU, f.CANTIDAD, f.ORDEN, f.ESTADO, f.SKU_HOJA,"
+            + " f.CANTIDAD_HOJA, f.PENDIENTE_DESDE, f.INTENTOS, f.CONFLICTO_EN FROM Venta_fila f JOIN Venta_pedido v ON v.ID_VENTA = f.ID_VENTA";
+    static final String SQL_FILAS_DE_VENTA = SQL_FILAS_VENTA + " WHERE f.ID_VENTA = ? ORDER BY f.ORDEN, f.ID_VFILA";
+    static final String SQL_ESTRUCTURA_PENDIENTE = SQL_FILAS_VENTA + " WHERE f.PENDIENTE_DESDE IS NOT NULL AND f.CONFLICTO_EN IS NULL AND f.INTENTOS < "
+            + MAX_INTENTOS + " AND " + espera("f") + " ORDER BY f.ID_VENTA, f.ORDEN LIMIT ?";
+    static final String SQL_FILAS_POR_CREAR = "SELECT ID_FILA FROM Venta_fila WHERE ESTADO = 'CREAR' AND ID_FILA IS NOT NULL";
+    static final String SQL_IDFILA_DE_VFILA = "SELECT ID_VFILA, ID_FILA FROM Venta_fila WHERE ID_FILA IS NOT NULL AND ID_VFILA IN (%s)";
+    static final String SQL_EN_HOJA = "UPDATE Venta_fila SET ESTADO = 'EN_HOJA', SKU_HOJA = ?, CANTIDAD_HOJA = ?, PENDIENTE_DESDE = NULL,"
+            + " INTENTOS = 0, ULTIMO_ERROR = NULL, ULTIMO_INTENTO = NULL WHERE ID_VFILA = ? AND SKU <=> ? AND CANTIDAD <=> ?";
+    static final String SQL_BORRADA = "UPDATE Venta_fila SET ESTADO = 'BORRADA', PENDIENTE_DESDE = NULL WHERE ID_VFILA = ?";
+    static final String SQL_QUERER_BORRAR = "UPDATE Venta_fila SET ESTADO = 'BORRAR', PENDIENTE_DESDE = COALESCE(PENDIENTE_DESDE, ?),"
+            + " INTENTOS = 0, ULTIMO_INTENTO = NULL WHERE ID_VFILA = ?";
+    static final String SQL_QUERER_CAMBIAR = "UPDATE Venta_fila SET SKU = ?, CANTIDAD = ?, PENDIENTE_DESDE = COALESCE(PENDIENTE_DESDE, ?),"
+            + " INTENTOS = 0, ULTIMO_INTENTO = NULL WHERE ID_VFILA = ?";
+    static final String SQL_BORRAR_FILA = "DELETE FROM Venta_fila WHERE ID_VFILA = ? AND ESTADO = 'CREAR'";
+    static final String SQL_ADOPTAR_HOJA = "UPDATE Venta_fila SET SKU = ?, SKU_HOJA = ?, CANTIDAD = ?, CANTIDAD_HOJA = ? WHERE ID_VFILA = ?";
+    static final String SQL_FALLO_FILA = "UPDATE Venta_fila SET INTENTOS = INTENTOS + 1, ULTIMO_ERROR = ?, ULTIMO_INTENTO = ? WHERE ID_VFILA = ?";
+    static final String SQL_CONFLICTO_FILA = "UPDATE Venta_fila SET CONFLICTO_EN = ?, CONFLICTO_HOJA = ?, CONFLICTO_COL = ? WHERE ID_VFILA = ?"
+            + " AND CONFLICTO_EN IS NULL";
+    static final String SQL_RENUMERAR_PEDIDO = "UPDATE Venta_pedido SET ORDER_ID = ?, NUMERO_CAMBIADO_DE = COALESCE(NUMERO_CAMBIADO_DE, ?) WHERE ID_VENTA = ?";
+    static final String SQL_RENUMERAR_FILAS = "UPDATE Pedido_fila SET PEDIDO = ? WHERE ID_FILA IN (SELECT ID_FILA FROM Venta_linea WHERE ID_VENTA = ?)";
+    static final String SQL_CANCELAR = "UPDATE Venta_pedido SET CANCELADO_EN = ? WHERE ID_VENTA = ?";
+    static final String SQL_MAYOR_ORDER_ID = "SELECT MAX(CAST(ORDER_ID AS UNSIGNED)) FROM Venta_pedido WHERE ORDER_ID REGEXP '^[0-9]+$'";
+    static final String SQL_CLIENTES = "SELECT DISTINCT CLIENTE FROM Venta_pedido WHERE CLIENTE IS NOT NULL AND CLIENTE <> '' ORDER BY CLIENTE";
+    static final String SQL_SKUS_RECIENTES = "SELECT DISTINCT SKU FROM Pedido_fila WHERE CANAL = 'SIMULADOR' AND SKU IS NOT NULL AND FECHA >= ? ORDER BY SKU";
+
     private static final RowMapper<EstadoLinea> ESTADO = VentasDAO::estado;
+    private static final RowMapper<VentaFila> FILA = VentasDAO::fila;
 
     private final JdbcTemplate jdbc;
 
@@ -133,6 +171,20 @@ public class VentasDAO {
                 rs.getObject("OK_ERP") == null ? null : rs.getBoolean("OK_ERP"), dt(rs.getTimestamp("OK_EN")),
                 dt(rs.getTimestamp("PENDIENTE_DESDE")), rs.getInt("INTENTOS"), dt(rs.getTimestamp("CONFLICTO_EN")),
                 rs.getString("CONFLICTO_HOJA"), rs.getString("CONFLICTO_COL"));
+    }
+
+    /** Espera creciente tras cada fallo (20 s, 40 s... hasta 30 min) para la tabla con alias {@code a}; un parametro: la hora de ahora. */
+    static String espera(String a) {
+        return "(" + a + ".ULTIMO_INTENTO IS NULL OR " + a + ".ULTIMO_INTENTO <= TIMESTAMPADD(SECOND, -LEAST(" + ESPERA_BASE_S
+                + " << LEAST(GREATEST(" + a + ".INTENTOS - 1, 0), 7), " + ESPERA_MAX_S + "), ?))";
+    }
+
+    private static VentaFila fila(ResultSet rs, int n) throws SQLException {
+        return new VentaFila(rs.getInt("ID_VFILA"), rs.getInt("ID_VENTA"), rs.getString("ORDER_ID"),
+                rs.getObject("ID_FILA") == null ? null : rs.getInt("ID_FILA"), rs.getString("SKU"), rs.getInt("CANTIDAD"), rs.getInt("ORDEN"),
+                VentaFila.EstadoFila.valueOf(rs.getString("ESTADO")), rs.getString("SKU_HOJA"),
+                rs.getObject("CANTIDAD_HOJA") == null ? null : rs.getInt("CANTIDAD_HOJA"), dt(rs.getTimestamp("PENDIENTE_DESDE")),
+                rs.getInt("INTENTOS"), dt(rs.getTimestamp("CONFLICTO_EN")));
     }
 
     private static LocalDateTime dt(Timestamp t) {
@@ -300,11 +352,11 @@ public class VentasDAO {
      *  {@code conCerrados}, tambien los facturados desde hace {@code dias} dias. Con sus lineas y complementos. */
     public Abiertos abiertos(int dias, boolean conCerrados, LocalDate hoy) {
         Date desde = fecha(hoy.minusDays(dias));
-        if (conCerrados) return cargar(SQL_PEDIDOS + SQL_ABIERTOS + " OR FACTURADO_EN >= ?", desde, desde);
+        if (conCerrados) return cargar(SQL_PEDIDOS + SQL_ABIERTOS + " OR (CANCELADO_EN IS NULL AND FACTURADO_EN >= ?)", desde, desde);
         return cargar(SQL_PEDIDOS + SQL_ABIERTOS, desde);
     }
 
-    /** Un pedido (facturado o no) con sus lineas y complementos; sin pedidos si no existe. */
+    /** Un pedido (facturado, cancelado o no) con sus lineas y complementos; sin pedidos si no existe. */
     public Abiertos pedido(String orderId) {
         return cargar(SQL_PEDIDOS + "ORDER_ID = ?", orderId);
     }
@@ -313,6 +365,141 @@ public class VentasDAO {
     public int pendientesViejas(LocalDateTime limite) {
         Integer n = jdbc.queryForObject(SQL_PENDIENTES_VIEJAS, Integer.class, ts(limite));
         return n == null ? 0 : n;
+    }
+
+    // ---- Entrega 2: el ERP crea y edita pedidos y filas ----
+
+    private int insertarConId(String sql, String columnaId, Object... args) {
+        KeyHolder kh = new GeneratedKeyHolder();
+        jdbc.update(con -> {
+            java.sql.PreparedStatement ps = con.prepareStatement(sql, new String[]{columnaId});
+            for (int i = 0; i < args.length; i++) ps.setObject(i + 1, args[i]);
+            return ps;
+        }, kh);
+        Number k = kh.getKey();
+        if (k == null) throw new IllegalStateException("La base no devolvio el id de " + columnaId);
+        return k.intValue();
+    }
+
+    /** Alta de un pedido del ERP (ORIGEN = 'ERP'); devuelve ID_VENTA. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public int crearPedidoErp(String orderId, String cliente, LocalDate fecha, Integer idUsu, LocalDateTime ahora) {
+        return insertarConId(SQL_CREAR_PEDIDO_ERP, "ID_VENTA", corta(orderId, ANCHO_ORDER_ID), corta(cliente, ANCHO_CLIENTE), fecha(fecha),
+                idUsu, ts(ahora));
+    }
+
+    /** Una fila nueva por crear en la hoja (ESTADO = CREAR, pendiente desde ahora); devuelve ID_VFILA. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public int crearFila(int idVenta, Integer idFila, String sku, int cantidad, int orden, Integer idUsu, LocalDateTime ahora) {
+        return insertarConId(SQL_CREAR_FILA, "ID_VFILA", idVenta, idFila, corta(sku, ANCHO_SKU), cantidad, orden, ts(ahora), ts(ahora), idUsu);
+    }
+
+    public List<VentaFila> filasDeVenta(int idVenta) {
+        return jdbc.query(SQL_FILAS_DE_VENTA, FILA, idVenta);
+    }
+
+    /** Filas por llevar a la hoja: mismas reglas que {@link #pendientes} (sin conflicto, sin error final, pasada la espera). */
+    public List<VentaFila> estructuraPendiente(int tope, LocalDateTime ahora) {
+        return jdbc.query(SQL_ESTRUCTURA_PENDIENTE, FILA, ts(ahora), tope);
+    }
+
+    /** ID_FILA de las filas que el ERP aun tiene por crear en la hoja. */
+    public Set<Integer> filasPorCrear() {
+        return new LinkedHashSet<>(jdbc.queryForList(SQL_FILAS_POR_CREAR, Integer.class));
+    }
+
+    /** ID_VFILA a ID_FILA, solo de las filas moviles. */
+    public Map<Integer, Integer> idFilaDeVFila(Collection<Integer> idsVFila) {
+        Map<Integer, Integer> r = new LinkedHashMap<>();
+        if (idsVFila == null || idsVFila.isEmpty()) return r;
+        for (List<Integer> tanda : FilasDAO.trozos(new ArrayList<>(new LinkedHashSet<>(idsVFila)))) {
+            Map<Integer, Integer> parte = jdbc.query(String.format(SQL_IDFILA_DE_VFILA, FilasDAO.marcas(tanda.size())), rs -> {
+                Map<Integer, Integer> m = new LinkedHashMap<>();
+                while (rs.next()) m.put(rs.getInt("ID_VFILA"), rs.getInt("ID_FILA"));
+                return m;
+            }, tanda.toArray());
+            if (parte != null) r.putAll(parte);
+        }
+        return r;
+    }
+
+    /** La fila ya esta en la hoja: solo si SKU y CANTIDAD siguen siendo los escritos (si no, sigue pendiente de lo nuevo). */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void enHoja(int idVFila, String sku, int cantidad) {
+        jdbc.update(SQL_EN_HOJA, sku, cantidad, idVFila, sku, cantidad);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void borrada(int idVFila) {
+        jdbc.update(SQL_BORRADA, idVFila);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void quererBorrar(int idVFila, LocalDateTime ahora) {
+        jdbc.update(SQL_QUERER_BORRAR, ts(ahora), idVFila);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void quererCambiar(int idVFila, String sku, int cantidad, LocalDateTime ahora) {
+        jdbc.update(SQL_QUERER_CAMBIAR, corta(sku, ANCHO_SKU), cantidad, ts(ahora), idVFila);
+    }
+
+    /** Quita una fila que aun no se ha creado en la hoja (ESTADO = CREAR). */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void borrarFila(int idVFila) {
+        jdbc.update(SQL_BORRAR_FILA, idVFila);
+    }
+
+    /** Alguien toco a mano una fila sin cambio pendiente: el ERP adopta lo de la hoja. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void adoptarHoja(int idVFila, String skuHoja, Integer cantidadHoja) {
+        String sku = corta(skuHoja, ANCHO_SKU);
+        jdbc.update(SQL_ADOPTAR_HOJA, sku, sku, cantidadHoja, cantidadHoja, idVFila);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void falloFila(int idVFila, String error, LocalDateTime ahora) {
+        jdbc.update(SQL_FALLO_FILA, corta(error, 200), ts(ahora), idVFila);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void conflictoFila(int idVFila, String columna, String valorHoja, LocalDateTime ahora) {
+        jdbc.update(SQL_CONFLICTO_FILA, ts(ahora), corta(valorHoja, ANCHO_SKU), columna, idVFila);
+    }
+
+    /** Cambia el numero del pedido (y el PEDIDO de sus filas moviles); recuerda el primero que tuvo. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void renumerar(int idVenta, String nuevo, String anterior) {
+        jdbc.update(SQL_RENUMERAR_PEDIDO, nuevo, anterior, idVenta);
+        jdbc.update(SQL_RENUMERAR_FILAS, nuevo, idVenta);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void cancelar(int idVenta, LocalDateTime ahora) {
+        jdbc.update(SQL_CANCELAR, ts(ahora), idVenta);
+    }
+
+    /** El mayor ORDER_ID formado solo por cifras (los demas no cuentan). */
+    public OptionalInt mayorOrderIdNumerico() {
+        Integer n = jdbc.queryForObject(SQL_MAYOR_ORDER_ID, Integer.class);
+        return n == null ? OptionalInt.empty() : OptionalInt.of(n);
+    }
+
+    public Optional<Integer> idVentaDe(String orderId) {
+        return jdbc.queryForList(SQL_ID_VENTA, Integer.class, orderId).stream().findFirst();
+    }
+
+    /** Clientes de los pedidos, ordenados, sin los excluidos (mismo criterio que el filtro del Simulador: sin mayusculas ni espacios). */
+    public List<String> clientes(Collection<String> excluidos) {
+        SincroSimulador.FiltroClientes filtro = SincroSimulador.FiltroClientes.todosMenos(excluidos == null ? List.of() : excluidos);
+        List<String> r = new ArrayList<>();
+        for (String c : jdbc.queryForList(SQL_CLIENTES, String.class)) if (filtro.incluye(c)) r.add(c);
+        return r;
+    }
+
+    /** SKUs distintos de las filas del Simulador desde esa fecha, ordenados. */
+    public List<String> skusRecientes(LocalDate desde) {
+        return jdbc.queryForList(SQL_SKUS_RECIENTES, String.class, fecha(desde));
     }
 
     private record ComplementoDe(int idVenta, Complemento complemento) {}
@@ -340,6 +527,7 @@ public class VentasDAO {
         Date f = rs.getDate("FECHA"), fact = rs.getDate("FACTURADO_EN");
         return new PedidoAbierto(rs.getInt("ID_VENTA"), rs.getString("ORDER_ID"), rs.getString("CLIENTE"), f == null ? null : f.toLocalDate(),
                 rs.getString("ORIGEN"), rs.getString("ID_MARKETPLACE"), rs.getString("LINEA_FACT"), rs.getString("FORMA_PAGO"),
-                fact == null ? null : fact.toLocalDate(), dt(rs.getTimestamp("EN_ESPERA_EN")), rs.getString("NOTA"));
+                fact == null ? null : fact.toLocalDate(), dt(rs.getTimestamp("EN_ESPERA_EN")), rs.getString("NOTA"),
+                rs.getString("NUMERO_CAMBIADO_DE"), rs.getTimestamp("CANCELADO_EN") != null);
     }
 }
