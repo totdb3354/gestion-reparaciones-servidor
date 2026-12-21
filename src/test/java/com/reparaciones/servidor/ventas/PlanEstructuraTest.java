@@ -428,6 +428,87 @@ class PlanEstructuraTest {
                         Map.of(1, 200, 2, 201, 3, 202, 9, 203), t));
     }
 
+    // ── Arreglos tras la revisión ──
+
+    /** Pedido 6606 con filas ya escritas (EN_HOJA) en 100-101 cuyas marcas se han perdido: no es un pedido nuevo. */
+    @Test void unPedidoConFilasEscritasPeroSinMarcasNoEsNuevoNiSeRenumera() {
+        TablaHoja t = tabla(otra(99, 6600), suya(100, MOVIL, 1), suya(101, MOVIL2, 1), otra(102, 6610));
+        VentaFila n = crear(5, 7, "6606", GLS, 1, 5);
+        Plan p = plan(List.of(n), List.of(enHoja(1, MOVIL, 1, 1), enHoja(2, MOVIL2, 1, 2), n), Map.of(), t);
+        assertEquals(Motivo.NO_ENCONTRADA, uno(p).motivo());
+        assertTrue(p.renumerar().isEmpty());
+        assertTrue(p.ops().isEmpty());
+
+        VentaFila borrada = vf(3, 7, "6606", GLS, 1, 3, EstadoFila.BORRADA, GLS, 1, false);
+        Plan p2 = plan(List.of(n), List.of(borrada, n), Map.of(), t);
+        assertEquals(Motivo.NO_ENCONTRADA, uno(p2).motivo());
+        assertTrue(p2.ops().isEmpty());
+    }
+
+    @Test void choquesNoRenumeraUnPedidoConFilasEscritasSinMarca() {
+        VentaFila perdida = enHoja(1, MOVIL, 1, 1);
+        VentaFila nueva = crear(5, 7, "6606", GLS, 1, 5);
+        TablaHoja t = tabla(suya(100, MOVIL, 1), suya(101, GLS, 1), otra(102, 6610));
+        assertEquals(List.of(), PlanEstructura.choques(List.of(perdida, nueva), Map.of(5, 101), t));
+    }
+
+    @Test void malColocadasCompruebaUnPedidoConFilasEscritasAunqueHayaPerdidoSusMarcas() {
+        VentaFila perdida = enHoja(1, MOVIL, 1, 1);
+        VentaFila nueva = crear(5, 7, "6606", GLS, 1, 5);
+        TablaHoja t = tabla(suya(100, MOVIL, 1), otra(101, 6600), suya(102, GLS, 1), otra(103, 6601));
+        assertEquals(List.of(5), PlanEstructura.malColocadas(List.of(nueva), List.of(perdida, nueva), Map.of(5, 102), t));
+    }
+
+    @Test void siLaHojaYaTieneElCambioQueQuiereElErpYaEsta() {
+        VentaFila cantidad = vf(3, 7, "6606", GLS, 3, 3, EstadoFila.EN_HOJA, GLS, 1, true);
+        Paso c = uno(plan(List.of(cantidad), List.of(cantidad), Map.of(3, 102), tabla(suya(102, GLS, 3))));
+        assertEquals(Motivo.YA_ESTA, c.motivo());
+        assertNull(c.op());
+
+        VentaFila sku = vf(3, 7, "6606", "GLS48", 1, 3, EstadoFila.EN_HOJA, GLS, 1, true);
+        Paso s = uno(plan(List.of(sku), List.of(sku), Map.of(3, 102), tabla(suya(102, " gls48", 1))));
+        assertEquals(Motivo.YA_ESTA, s.motivo());
+        assertNull(s.op());
+    }
+
+    @Test void unOrderIdNoNumericoQueChocaNoSeRenumera() {
+        VentaFila a = crear(11, 7, "ERP-1", MOVIL, 1, 1);
+        Plan p = PlanEstructura.de(List.of(a), List.of(a), Map.of(), tabla(otra(100, "ERP-1")), cab(7, "ERP-1"));
+        assertTrue(p.renumerar().isEmpty());
+        OpHoja.Insertar ins = (OpHoja.Insertar) p.ops().get(0);
+        assertEquals(101, ins.fila());
+        assertEquals("ERP-1", ins.filas().get(0).orderId());
+
+        VentaFila b = vf(1, 7, "ERP-1", MOVIL, 1, 1, EstadoFila.EN_HOJA, MOVIL, 1, false);
+        TablaHoja t = tabla(otra(150, "ERP-1"), filaCompleta(200, "ERP-1", "", "", "Cliente Uno SL", MOVIL, 1));
+        assertEquals(List.of(), PlanEstructura.choques(List.of(b), Map.of(1, 200), t));
+    }
+
+    @Test void borradaConMarcaEsperaYSinMarcaYaNoEsta() {
+        VentaFila f = vf(3, 7, "6606", GLS, 1, 3, EstadoFila.BORRADA, GLS, 1, true);
+        assertEquals(Motivo.ESPERAR, uno(plan(List.of(f), List.of(f), Map.of(3, 102), tabla(suya(102, GLS, 1)))).motivo());
+        assertEquals(Motivo.YA_NO_ESTA, uno(plan(List.of(f), List.of(f), Map.of(), tabla(suya(102, GLS, 1)))).motivo());
+    }
+
+    @Test void lineaAnadidaSinByCEnSuPedidoTomaLasDelCliente() {
+        TablaHoja t = tabla(filaCompleta(90, 6600, "Fra cliente", "Pago cliente", " cliente uno SL", MOVIL2, 1),
+                filaCompleta(100, 6606, "", "", "Cliente Uno SL", MOVIL, 1), otra(101, 6607));
+        VentaFila n = crear(5, 7, "6606", GLS, 1, 5);
+        Plan p = plan(List.of(n), List.of(enHoja(1, MOVIL, 1, 1), n), Map.of(1, 100), t);
+        OpHoja.Insertar ins = (OpHoja.Insertar) p.ops().get(0);
+        assertEquals(101, ins.fila());
+        assertEquals("Fra cliente", ins.filas().get(0).lineaFact());
+        assertEquals("Pago cliente", ins.filas().get(0).formaPago());
+    }
+
+    @Test void lineaAnadidaEsperaSiNingunaFilaMarcadaConservaSuOrderId() {
+        TablaHoja t = tabla(filaCompleta(100, "6699", "", "", "Cliente Uno SL", MOVIL, 1), otra(101, 6607));
+        VentaFila n = crear(5, 7, "6606", GLS, 1, 5);
+        Plan p = plan(List.of(n), List.of(enHoja(1, MOVIL, 1, 1), n), Map.of(1, 100), t);
+        assertEquals(Motivo.ESPERAR, uno(p).motivo());
+        assertTrue(p.ops().isEmpty());
+    }
+
     @Test void sinFilasAjenasConSuNumeroNoHayChoque() {
         VentaFila a = enHoja(1, MOVIL, 1, 1);
         TablaHoja t = tabla(otra(150, 6605), suya(200, MOVIL, 1));
