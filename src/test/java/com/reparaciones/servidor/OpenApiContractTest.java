@@ -810,6 +810,22 @@ class OpenApiContractTest {
         assertFalse(vista.has("esEstadistica"));
     }
 
+    /** Captura en el taller: «Pantalla rota» del formulario de glass (spec 2026-12-21). */
+    @Test void elContratoPublicaLaPantallaRota() throws Exception {
+        String token = jwtUtil.generateToken(new UsuarioPrincipal(1, "admin", "", "ADMIN", null));
+        var res = mvc.perform(get("/v3/api-docs").header("Authorization", "Bearer " + token)).andReturn().getResponse();
+        assertEquals(200, res.getStatus());
+        JsonNode doc = JSON.readTree(res.getContentAsString());
+        JsonNode paths = doc.get("paths");
+        JsonNode esquemas = doc.path("components").path("schemas");
+        assertTrue(paths.path("/api/reparaciones/asignaciones/{idRep}/pantalla-rota").has("patch"), "falta PATCH de la asignación");
+        assertTrue(paths.path("/api/reparaciones/{idRep}/pantalla-rota").has("get"), "falta GET …/pantalla-rota");
+        assertTrue(paths.path("/api/reparaciones/{idRep}/pantalla-rota").has("patch"), "falta PATCH …/pantalla-rota");
+        assertNullable(esquemas, "ReparacionPantallaRotaRequest", "pantallaRota");
+        assertNullable(esquemas, "ReparacionPantallaRotaVista", "pantallaRota", "idTecCargado");
+        assertNoNullable(esquemas, "ReparacionPantallaRotaVista", "editable");
+    }
+
     @Test void lasRutasRetiradasYaNoExisten() throws Exception {
         String token = jwtUtil.generateToken(new UsuarioPrincipal(1, "admin", "", "ADMIN", null));
         var res = mvc.perform(get("/v3/api-docs").header("Authorization", "Bearer " + token)).andReturn().getResponse();
