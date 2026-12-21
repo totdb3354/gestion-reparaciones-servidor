@@ -6,7 +6,7 @@ import java.util.List;
 /** Una operación de estructura en «Registro actividad». Filas 1-based (1 = cabecera). */
 public sealed interface OpHoja {
 
-    /** Fila más alta que toca (para ordenar de mayor a menor). */
+    /** Fila de referencia para ordenar las operaciones de mayor a menor. En {@link Insertar} es la fila donde cae la primera fila nueva. */
     int fila();
 
     /** Las filas nuevas ocupan fila, fila+1, ... */

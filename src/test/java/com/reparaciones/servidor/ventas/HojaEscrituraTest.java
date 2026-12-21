@@ -177,6 +177,13 @@ class HojaEscrituraTest {
         assertTrue(p.uri().getQuery().contains("fields=sheets.properties(sheetId,title)"), p.uri().getQuery());
     }
 
+    @Test void unaPestanaSinSheetIdEsLaCero() throws Exception {
+        doReturn(respuesta(200, "{\"sheets\":[{\"properties\":{\"title\":\"Registro actividad\"}},"
+                + "{\"properties\":{\"sheetId\":55,\"title\":\"Otra\"}}]}"))
+                .when(http).sendAsync(any(HttpRequest.class), any());
+        assertEquals(0, hoja.idPestana("hoja-secreta", "Registro actividad"));
+    }
+
     @Test void sinLaPestanaLanzaIOException() {
         doReturn(respuesta(200, "{\"sheets\":[{\"properties\":{\"sheetId\":0,\"title\":\"Otra\"}}]}"))
                 .when(http).sendAsync(any(HttpRequest.class), any());

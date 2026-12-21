@@ -75,7 +75,7 @@ public class HojaEscritura {
                 + URLEncoder.encode("sheets.properties(sheetId,title)", StandardCharsets.UTF_8))).GET());
         for (JsonNode s : meta.path("sheets")) {
             JsonNode prop = s.path("properties");
-            if (pestana.equals(prop.path("title").asText()) && prop.path("sheetId").canConvertToInt()) return prop.path("sheetId").asInt();
+            if (pestana.equals(prop.path("title").asText())) return prop.path("sheetId").asInt(0);  // la API omite el 0
         }
         throw new IOException("No existe la pestaña «" + pestana + "»");
     }

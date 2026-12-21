@@ -84,6 +84,42 @@ class HojaEstructuraTest {
         assertEquals("{\"dataFilters\":[{\"developerMetadataLookup\":{\"metadataKey\":\"erp-vfila\"}}]}", cuerpo(p));
     }
 
+    private static String metaSinPestana(int fila, String valor) {
+        return "{\"developerMetadata\":{\"metadataKey\":\"erp-vfila\",\"metadataValue\":\"" + valor + "\","
+                + "\"location\":{\"dimensionRange\":{\"dimension\":\"ROWS\",\"startIndex\":" + fila + ",\"endIndex\":" + (fila + 1) + "}}}}";
+    }
+
+    @Test void unaMarcaSinSheetIdEsDeLaPestanaCeroYSinStartIndexEsLaFilaUno() throws Exception {
+        String sinInicio = "{\"developerMetadata\":{\"metadataKey\":\"erp-vfila\",\"metadataValue\":\"8\","
+                + "\"location\":{\"dimensionRange\":{\"dimension\":\"ROWS\",\"endIndex\":1}}}}";
+        doReturn(respuesta(200, "{\"matchedDeveloperMetadata\":[" + metaSinPestana(9, "12") + "," + sinInicio + "]}"))
+                .when(http).sendAsync(any(HttpRequest.class), any());
+        assertEquals(Map.of(12, 10, 8, 1), hoja.marcas("hoja-secreta", 0));
+    }
+
+    @Test void unaMarcaSinSheetIdSeIgnoraEnOtraPestana() throws Exception {
+        doReturn(respuesta(200, "{\"matchedDeveloperMetadata\":[" + metaSinPestana(9, "12") + "]}"))
+                .when(http).sendAsync(any(HttpRequest.class), any());
+        assertTrue(hoja.marcas("hoja-secreta", 77).isEmpty());
+    }
+
+    @Test void unaMarcaDuplicadaEsAmbiguaYNoSeDevuelve() throws Exception {
+        doReturn(respuesta(200, "{\"matchedDeveloperMetadata\":[" + meta(77, 9, "12") + "," + meta(77, 3, "15") + ","
+                + meta(77, 20, "12") + "," + meta(99, 4, "15") + "]}")).when(http).sendAsync(any(HttpRequest.class), any());
+        assertEquals(Map.of(15, 4), hoja.marcas("hoja-secreta", 77));
+    }
+
+    @Test void unOrderIdConCeroDelanteSaleComoTexto() throws Exception {
+        doReturn(respuesta(200, "{}")).when(http).sendAsync(any(HttpRequest.class), any());
+        hoja.aplicar("hoja-secreta", 77, List.of(new OpHoja.Renumerar(120, "0123"), new OpHoja.Renumerar(121, "0"),
+                new OpHoja.Renumerar(122, "6607")));
+        JsonNode r = requestsEnviadas();
+        // de mayor a menor: 122, 121, 120
+        assertEquals(6607, r.get(0).path("updateCells").path("rows").get(0).path("values").get(0).path("userEnteredValue").path("numberValue").asInt());
+        assertEquals(0, r.get(1).path("updateCells").path("rows").get(0).path("values").get(0).path("userEnteredValue").path("numberValue").asInt());
+        assertEquals("0123", r.get(2).path("updateCells").path("rows").get(0).path("values").get(0).path("userEnteredValue").path("stringValue").asText());
+    }
+
     @Test void unValorDeMarcaQueNoEsNumeroSeIgnora() throws Exception {
         doReturn(respuesta(200, "{\"matchedDeveloperMetadata\":[" + meta(77, 9, "abc") + "," + meta(77, 3, "15") + "]}"))
                 .when(http).sendAsync(any(HttpRequest.class), any());
@@ -132,6 +168,17 @@ class HojaEstructuraTest {
         assertNull(celdaDeColumna(celdas120, 1));
         assertNull(celdaDeColumna(celdas120, 2));
 
+        List<JsonNode> celdas121 = new ArrayList<>();
+        for (JsonNode q : r) {
+            if (q.has("updateCells") && q.path("updateCells").path("range").path("startRowIndex").asInt() == 120) celdas121.add(q.get("updateCells"));
+        }
+        assertEquals(5, celdas121.size());
+        assertEquals(6606, celdaDeColumna(celdas121, 0).path("rows").get(0).path("values").get(0).path("userEnteredValue").path("numberValue").asInt());
+        assertEquals("SKU-6", celdaDeColumna(celdas121, 6).path("rows").get(0).path("values").get(0)
+                .path("userEnteredValue").path("stringValue").asText());
+        assertEquals(1, celdaDeColumna(celdas121, 7).path("rows").get(0).path("values").get(0)
+                .path("userEnteredValue").path("numberValue").asInt());
+
         assertEquals(2, marcas.size());
         JsonNode m0 = marcas.get(0).path("developerMetadata");
         assertEquals("erp-vfila", m0.path("metadataKey").asText());
@@ -163,7 +210,16 @@ class HojaEstructuraTest {
             if (r.get(i).has("updateCells") && r.get(i).path("updateCells").path("range").path("startRowIndex").asInt() == 119) cambiar = i;
             if (r.get(i).has("deleteDimension")) borrar = i;
         }
-        assertTrue(cambiar > 0, "el cambio de la 120 va despues del insertar de la 200");
+        // el insertar de la 200: insertDimension, sus celdas (A, D, F, G, H = 5 updateCells) y su marca, justo despues y antes del Cambiar
+        assertTrue(r.get(0).has("insertDimension"));
+        for (int i = 1; i <= 5; i++) {
+            assertTrue(r.get(i).has("updateCells"), "celda del insertar en " + i);
+            assertEquals(199, r.get(i).path("updateCells").path("range").path("startRowIndex").asInt());
+        }
+        assertTrue(r.get(6).has("createDeveloperMetadata"));
+        assertEquals(199, r.get(6).path("createDeveloperMetadata").path("developerMetadata").path("location")
+                .path("dimensionRange").path("startIndex").asInt());
+        assertTrue(cambiar > 6, "el cambio de la 120 va despues del insertar de la 200 completo");
         assertTrue(borrar > cambiar, "el borrado de la 50 va el ultimo");
         assertEquals(r.size() - 1, borrar);
     }

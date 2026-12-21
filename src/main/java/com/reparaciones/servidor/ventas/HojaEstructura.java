@@ -20,8 +20,10 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** Operaciones de estructura en «Registro actividad» (insertar, borrar, cambiar y renumerar filas) y las marcas ocultas
  *  ({@code erp-vfila=<ID_VFILA>}, developer metadata de fila) que dicen qué fila es cada línea del ERP. Misma cuenta de servicio que
@@ -48,7 +50,9 @@ public class HojaEstructura {
     }
 
     /** ID_VFILA → fila (1-based) de las marcas del ERP en la pestaña {@code idPestana}. Una sola petición; descarta las de otras
-     *  pestañas y los valores que no son un número. */
+     *  pestañas y los valores que no son un número. La API omite los enteros a cero: un {@code sheetId} o {@code startIndex}
+     *  ausente es 0. Un ID_VFILA con dos marcas en esta pestaña (p. ej. una fila copiada a mano arrastra la marca) es ambiguo:
+     *  no se devuelve, para que el ERP no escriba en ninguna de las dos filas. */
     public Map<Integer, Integer> marcas(String hoja, int idPestana) throws IOException, InterruptedException {
         ObjectNode cuerpo = json.createObjectNode();
         cuerpo.putArray("dataFilters").addObject().putObject("developerMetadataLookup").put("metadataKey", CLAVE_MARCA);
@@ -57,17 +61,23 @@ public class HojaEstructura {
                 .header("Content-Type", "application/json; charset=UTF-8")
                 .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(cuerpo), StandardCharsets.UTF_8)));
         Map<Integer, Integer> marcas = new LinkedHashMap<>();
+        Set<Integer> duplicadas = new HashSet<>();
         for (JsonNode m : r.path("matchedDeveloperMetadata")) {
             JsonNode dm = m.path("developerMetadata");
             JsonNode rango = dm.path("location").path("dimensionRange");
-            if (!rango.path("sheetId").canConvertToInt() || rango.path("sheetId").asInt() != idPestana) continue;
-            if (!rango.path("startIndex").canConvertToInt()) continue;
+            JsonNode hojaId = rango.path("sheetId");
+            if (!hojaId.isMissingNode() && !hojaId.canConvertToInt()) continue;
+            if (hojaId.asInt(0) != idPestana) continue;
+            JsonNode inicio = rango.path("startIndex");
+            if (!inicio.isMissingNode() && !inicio.canConvertToInt()) continue;
             try {
-                marcas.put(Integer.parseInt(dm.path("metadataValue").asText().trim()), rango.path("startIndex").asInt() + 1);
+                int id = Integer.parseInt(dm.path("metadataValue").asText().trim());
+                if (marcas.put(id, inicio.asInt(0) + 1) != null) duplicadas.add(id);
             } catch (NumberFormatException e) {
                 // valor que no es un ID_VFILA: se ignora
             }
         }
+        marcas.keySet().removeAll(duplicadas);
         return marcas;
     }
 
@@ -143,7 +153,8 @@ public class HojaEstructura {
     }
 
     private static void valorA(ObjectNode v, String orderId) {
-        if (orderId != null && !orderId.isEmpty() && orderId.length() <= 15 && orderId.chars().allMatch(ch -> ch >= '0' && ch <= '9')) {
+        // con cero delante («0123») se escribe como texto para no perder el cero
+        if (orderId != null && !orderId.isEmpty() && orderId.length() <= 15 && !(orderId.length() > 1 && orderId.charAt(0) == '0') && orderId.chars().allMatch(ch -> ch >= '0' && ch <= '9')) {
             v.put("numberValue", new BigInteger(orderId));
         } else {
             v.put("stringValue", orderId == null ? "" : orderId);
