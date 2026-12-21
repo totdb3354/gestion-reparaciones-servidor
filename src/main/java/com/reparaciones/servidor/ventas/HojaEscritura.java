@@ -37,49 +37,25 @@ import java.util.concurrent.TimeoutException;
 @Component
 public class HojaEscritura {
 
-    static final String API = "https://sheets.googleapis.com/v4/spreadsheets/";
-    static final String ALCANCE_ESCRITURA = "https://www.googleapis.com/auth/spreadsheets";
-    static final Duration ESPERA = Duration.ofMinutes(2);
+    static final String API = ClienteSheetsEscritura.API;
     /** Las unicas columnas que el ERP escribe en la hoja. */
     private static final Map<String, Integer> COLUMNAS = Map.of("L", PlanVolcado.INDICE_L, "M", PlanVolcado.INDICE_M,
             "R", PlanVolcado.INDICE_R);
 
-    interface ProveedorToken {
-        String token() throws IOException;
-    }
-
-    private final HttpClient http;
-    private final ProveedorToken tokens;
-    private final Duration espera;
+    private final ClienteSheetsEscritura cliente;
     private final ObjectMapper json = new ObjectMapper();
 
     @Autowired
     public HojaEscritura(@Value("${nsys.drive.credenciales:}") String credenciales) {
-        this(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NORMAL).build(),
-                cuentaDeServicio(credenciales), ESPERA);
+        this(ClienteSheetsEscritura.deProduccion(credenciales));
     }
 
-    HojaEscritura(HttpClient http, ProveedorToken tokens, Duration espera) {
-        this.http = http;
-        this.tokens = tokens;
-        this.espera = espera;
+    HojaEscritura(HttpClient http, ClienteSheetsEscritura.ProveedorToken tokens, Duration espera) {
+        this(new ClienteSheetsEscritura(http, tokens, espera));
     }
 
-    static ProveedorToken cuentaDeServicio(String ruta) {
-        return new ProveedorToken() {
-            private GoogleCredentials credenciales;
-
-            @Override public synchronized String token() throws IOException {
-                if (credenciales == null) {
-                    if (ruta == null || ruta.isBlank()) throw new IOException("Falta el ajuste nsys.drive.credenciales");
-                    try (InputStream in = Files.newInputStream(Path.of(ruta))) {
-                        credenciales = GoogleCredentials.fromStream(in).createScoped(List.of(ALCANCE_ESCRITURA));
-                    }
-                }
-                credenciales.refreshIfExpired();
-                return credenciales.getAccessToken().getTokenValue();
-            }
-        };
+    private HojaEscritura(ClienteSheetsEscritura cliente) {
+        this.cliente = cliente;
     }
 
     /** Escribe las celdas en una sola peticion spreadsheets.batchUpdate (updateCells por celda: valor y, si lo lleva, fondo; la R
@@ -175,24 +151,10 @@ public class HojaEscritura {
     }
 
     private static String codificar(String hoja) {
-        return URLEncoder.encode(hoja, StandardCharsets.UTF_8);
+        return ClienteSheetsEscritura.codificar(hoja);
     }
 
     private JsonNode pedir(HttpRequest.Builder b) throws IOException, InterruptedException {
-        HttpRequest peticion = b.timeout(espera).header("Authorization", "Bearer " + tokens.token()).build();
-        CompletableFuture<HttpResponse<String>> futura = http.sendAsync(peticion, HttpResponse.BodyHandlers.ofString());
-        HttpResponse<String> respuesta;
-        try {
-            respuesta = futura.get(espera.toMillis(), TimeUnit.MILLISECONDS);
-        } catch (TimeoutException e) {
-            futura.cancel(true);
-            throw new IOException("Google Sheets no respondió a tiempo");
-        } catch (ExecutionException e) {
-            if (e.getCause() instanceof IOException io) throw new IOException("Fallo al escribir en Google Sheets (" + io.getClass().getSimpleName() + ")");
-            throw new IOException("Fallo al escribir en Google Sheets");
-        }
-        if (respuesta.statusCode() != 200) throw new IOException("Google Sheets respondió " + respuesta.statusCode());
-        String cuerpo = respuesta.body();
-        return cuerpo == null || cuerpo.isBlank() ? json.createObjectNode() : json.readTree(cuerpo);
+        return cliente.pedir(b);
     }
 }
