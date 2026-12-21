@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.reparaciones.servidor.pedidos.ClienteSheets;
 import com.reparaciones.servidor.pedidos.LecturaSimulador;
 import com.reparaciones.servidor.pedidos.TablaHoja;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -37,6 +38,11 @@ class VolcadorTest {
     private Volcador volcador(boolean escribir) {
         return new Volcador(new AjustesVentas(escribir, "", "Marketplace B2B SL", HOJA, PESTANA), dao, sheets, hoja, estructura, 5000,
                 cerrojo);
+    }
+
+    /** Sin marcas mientras el test no diga otra cosa. */
+    @BeforeEach void sinMarcas() throws Exception {
+        when(estructura.marcas(any(), anyInt())).thenReturn(Marcas.unicas(Map.of()));
     }
 
     private void leer(TablaHoja primera, TablaHoja... siguientes) throws Exception {
@@ -437,7 +443,9 @@ class VolcadorTest {
 
     @SafeVarargs
     private void marcas(Map<Integer, Integer> primera, Map<Integer, Integer>... siguientes) throws Exception {
-        when(estructura.marcas(HOJA, 55)).thenReturn(primera, siguientes);
+        Marcas[] resto = new Marcas[siguientes.length];
+        for (int i = 0; i < siguientes.length; i++) resto[i] = Marcas.unicas(siguientes[i]);
+        when(estructura.marcas(HOJA, 55)).thenReturn(Marcas.unicas(primera), resto);
     }
 
     @SuppressWarnings("unchecked")
@@ -507,8 +515,10 @@ class VolcadorTest {
         // va detras de la 3; entretanto alguien mete una fila del 6650 y la nueva cae en la 5, entre ajenas
         leer(tablaE(filaE(2, "6600", SKU, 1, ""), filaE(3, "6606", SKU, 1, ""), filaE(4, "6601", SKU, 1, "")),
                 tablaE(filaE(2, "6600", SKU, 1, ""), filaE(3, "6606", SKU, 1, ""), filaE(4, "6650", SKU, 1, ""),
-                        filaE(5, "6606", SKU2, 1, ""), filaE(6, "6601", SKU, 1, "")));
-        marcas(Map.of(41, 3), Map.of(41, 3, 42, 5));
+                        filaE(5, "6606", SKU2, 1, ""), filaE(6, "6601", SKU, 1, "")),
+                tablaE(filaE(2, "6600", SKU, 1, ""), filaE(3, "6606", SKU, 1, ""), filaE(4, "6650", SKU, 1, ""),
+                        filaE(5, "6601", SKU, 1, "")));
+        marcas(Map.of(41, 3), Map.of(41, 3, 42, 5), Map.of(41, 3));
 
         volcador(true).pasada(AHORA_T);
 
@@ -530,8 +540,10 @@ class VolcadorTest {
         // a la vez, alguien escribe a mano otro 6610 justo debajo
         leer(tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6607", SKU, 1, "")),
                 tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6607", SKU, 1, ""), filaE(4, "6610", SKU, 1, ""),
+                        filaE(5, "6610", SKU2, 1, "")),
+                tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6607", SKU, 1, ""), filaE(4, "6611", SKU, 1, ""),
                         filaE(5, "6610", SKU2, 1, "")));
-        marcas(Map.of(), Map.of(31, 4));
+        marcas(Map.of(), Map.of(31, 4), Map.of(31, 4));
 
         volcador(true).pasada(AHORA_T);
 
@@ -757,6 +769,225 @@ class VolcadorTest {
 
         verify(dao).falloFila(31, Volcador.MSG_SIN_PEDIDO, AHORA_T);
         verifyNoInteractions(sheets, hoja, estructura);
+    }
+
+    // ---- Arreglos tras la revision ----
+
+    /** Choque de la Task 5: pedido nuevo 6610 insertado en la 4 y, a la vez, otro 6610 a mano en la 5. */
+    private VentaFila choque(TablaHoja tercera) throws Exception {
+        VentaFila c1 = crear(31, 9, "6610", SKU, 1);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(c1));
+        when(dao.filasDeVenta(9)).thenReturn(List.of(c1));
+        pedidoErp(9, "6610");
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        TablaHoja antes = tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6607", SKU, 1, ""));
+        TablaHoja despues = tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6607", SKU, 1, ""), filaE(4, "6610", SKU, 1, ""),
+                filaE(5, "6610", SKU2, 1, ""));
+        if (tercera == null) leer(antes, despues);
+        else leer(antes, despues, tercera);
+        marcas(Map.of(), Map.of(31, 4), Map.of(31, 4));
+        return c1;
+    }
+
+    @Test void siLaRenumeracionDelChoqueNoSeVeAlReleerNoSeConfirma() throws Exception {
+        choque(tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6607", SKU, 1, ""), filaE(4, "6610", SKU, 1, ""),
+                filaE(5, "6610", SKU2, 1, "")));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(estructura).aplicar(HOJA, 55, List.of(new OpHoja.Renumerar(4, "6611")));
+        verify(sheets, times(3)).leerUltimas(any(), any(), any(), anyInt());
+        verify(dao).falloFila(31, Volcador.MSG_NO_CONFIRMA, AHORA_T);
+        verify(dao, never()).enHoja(anyInt(), any(), anyInt());
+    }
+
+    @Test void un400EnLaSegundaPeticionDeshaceLaRenumeracionYNoConfirma() throws Exception {
+        choque(null);
+        doNothing().doThrow(new IOException("Google Sheets respondió 400")).when(estructura).aplicar(any(), anyInt(), anyList());
+        Volcador v = volcador(true);
+
+        v.pasada(AHORA_T);
+
+        var orden = inOrder(dao);
+        orden.verify(dao).renumerar(9, "6611", "6610");
+        orden.verify(dao).renumerar(9, "6610", "6611");
+        verify(dao).falloFila(31, Volcador.MSG_NO_CONFIRMA, AHORA_T);
+        verify(dao, never()).enHoja(anyInt(), any(), anyInt());
+        verify(sheets, times(2)).leerUltimas(any(), any(), any(), anyInt());
+        assertNull(v.estado().ultimoError());
+    }
+
+    @Test void unFalloDeGoogleEnLaSegundaPeticionDeshaceLaRenumeracionYParaElVolcador() throws Exception {
+        choque(null);
+        doNothing().doThrow(new IOException("Google Sheets respondió 503")).when(estructura).aplicar(any(), anyInt(), anyList());
+        Volcador v = volcador(true);
+
+        v.pasada(AHORA_T);
+        v.pasada(AHORA_T.plusSeconds(20));
+
+        verify(dao).renumerar(9, "6611", "6610");
+        verify(dao).renumerar(9, "6610", "6611");
+        verify(dao).falloFila(31, Volcador.MSG_NO_CONFIRMA, AHORA_T);
+        verify(dao, never()).enHoja(anyInt(), any(), anyInt());
+        verify(dao, times(1)).estructuraPendiente(eq(200), any());
+        assertEquals("Google Sheets respondió 503", v.estado().ultimoError());
+    }
+
+    @Test void unBorradoCompensatorioQueNoSeVeAlReleerNoEsMalColocadaSinoSinConfirmar() throws Exception {
+        VentaFila escrita = vf(41, 7, "6606", SKU, 1, 1, VentaFila.EstadoFila.EN_HOJA, SKU, 1, false);
+        VentaFila nueva = crear(42, 7, "6606", SKU2, 2);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(nueva));
+        when(dao.filasDeVenta(7)).thenReturn(List.of(escrita, nueva));
+        pedidoErp(7, "6606");
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        TablaHoja mal = tablaE(filaE(2, "6600", SKU, 1, ""), filaE(3, "6606", SKU, 1, ""), filaE(4, "6650", SKU, 1, ""),
+                filaE(5, "6606", SKU2, 1, ""), filaE(6, "6601", SKU, 1, ""));
+        leer(tablaE(filaE(2, "6600", SKU, 1, ""), filaE(3, "6606", SKU, 1, ""), filaE(4, "6601", SKU, 1, "")), mal, mal);
+        marcas(Map.of(41, 3), Map.of(41, 3, 42, 5), Map.of(41, 3, 42, 5));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(estructura).aplicar(HOJA, 55, List.of(new OpHoja.Borrar(5)));
+        verify(dao).falloFila(42, Volcador.MSG_NO_CONFIRMA, AHORA_T);
+        verify(dao, never()).enHoja(eq(42), any(), anyInt());
+    }
+
+    /** Decision: solo se renumeran los pedidos que se crean enteros en esta pasada. Una linea añadida a un pedido ya en la hoja
+     *  nunca lo renumera, aunque alguien haya escrito a mano una fila con su numero. */
+    @Test void unaLineaAnadidaAUnPedidoExistenteNoLoRenumeraAunqueHayaUnaFilaAManoConSuNumero() throws Exception {
+        VentaFila escrita = vf(41, 7, "6606", SKU, 1, 1, VentaFila.EstadoFila.EN_HOJA, SKU, 1, false);
+        VentaFila nueva = crear(42, 7, "6606", SKU2, 2);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(nueva));
+        when(dao.filasDeVenta(7)).thenReturn(List.of(escrita, nueva));
+        pedidoErp(7, "6606");
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6606", SKU, 1, "")),
+                tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6606", SKU2, 1, ""), filaE(4, "6606", SKU, 1, "")));
+        marcas(Map.of(41, 2), Map.of(41, 2, 42, 3));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao, never()).renumerar(anyInt(), any(), any());
+        verify(estructura, times(1)).aplicar(any(), anyInt(), anyList());
+        verify(dao).enHoja(42, SKU2, 1);
+    }
+
+    @Test void unaFilaPorBorrarConLaMarcaCopiadaNoSeDaPorBorrada() throws Exception {
+        VentaFila borrar = vf(41, 7, "6606", SKU, 1, 1, VentaFila.EstadoFila.BORRAR, SKU, 1, true);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(borrar));
+        when(dao.filasDeVenta(7)).thenReturn(List.of(borrar));
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6606", SKU, 1, "")));
+        when(estructura.marcas(HOJA, 55)).thenReturn(new Marcas(Map.of(), Map.of(41, List.of(2, 3))));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).falloFila(41, Volcador.MSG_MARCA_PERDIDA, AHORA_T);
+        verify(dao, never()).borrada(anyInt());
+        verify(estructura, never()).aplicar(any(), anyInt(), anyList());
+    }
+
+    @Test void unaFilaPorCrearConLaMarcaDuplicadaNoSeVuelveAInsertarNiSeRenumera() throws Exception {
+        VentaFila c1 = crear(31, 9, "6610", SKU, 1);
+        VentaFila c2 = crear(32, 9, "6610", SKU2, 2);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(c1, c2));
+        when(dao.filasDeVenta(9)).thenReturn(List.of(c1, c2));
+        pedidoErp(9, "6610");
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6610", SKU, 1, ""), filaE(3, "6610", SKU, 1, "")));
+        when(estructura.marcas(HOJA, 55)).thenReturn(new Marcas(Map.of(), Map.of(31, List.of(2, 3))));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).falloFila(31, Volcador.MSG_MARCA_PERDIDA, AHORA_T);
+        verify(dao).falloFila(32, Volcador.MSG_MARCA_PERDIDA, AHORA_T);
+        verify(dao, never()).renumerar(anyInt(), any(), any());
+        verify(estructura, never()).aplicar(any(), anyInt(), anyList());
+    }
+
+    @Test void lasCeldasDeUnaFilaConLaMarcaDuplicadaNoSeEscribenPorHuella() throws Exception {
+        when(dao.pendientes(eq(200), any())).thenReturn(List.of(linea(7, "6606", 1, "", false, IMEI, null)));
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tabla(fila(2, "6606", SKU, "", "", ""), fila(3, "6606", SKU, "", "", "")));
+        when(estructura.marcas(HOJA, 55)).thenReturn(new Marcas(Map.of(), Map.of(41, List.of(2, 3))));
+        when(dao.idFilaDeVFila(Set.of(41))).thenReturn(Map.of(41, 7));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).fallo(7, Volcador.MSG_NO_ENCONTRADA, AHORA_T);
+        verify(hoja, never()).escribir(any(), anyInt(), anyList());
+    }
+
+    @Test void lasCeldasDeUnaFilaDelErpSinMarcaNoSeEscribenPorHuella() throws Exception {
+        when(dao.pendientes(eq(200), any())).thenReturn(List.of(linea(7, "6606", 1, "", false, IMEI, null)));
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tabla(fila(2, "6606", SKU, "", "", "")));
+        when(dao.idFilasDelErp(any())).thenReturn(Set.of(7));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).fallo(7, Volcador.MSG_NO_ENCONTRADA, AHORA_T);
+        verify(hoja, never()).escribir(any(), anyInt(), anyList());
+    }
+
+    /** Estructura y celdas en la misma pasada: las celdas van sobre la hoja y las marcas releidas (la fila acaba de crearse). */
+    @Test void lasCeldasDeUnaFilaRecienCreadaVanSobreLaHojaReleida() throws Exception {
+        VentaFila c1 = crear(31, 9, "6610", SKU, 1);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(c1));
+        when(dao.filasDeVenta(9)).thenReturn(List.of(c1));
+        pedidoErp(9, "6610");
+        when(dao.pendientes(eq(200), any())).thenReturn(List.of(linea(931, "6610", 1, "", false, IMEI, null)));
+        when(dao.idFilasDelErp(any())).thenReturn(Set.of(931));
+        when(dao.idFilaDeVFila(Set.of(31))).thenReturn(Map.of(31, 931));
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", SKU, 1, "")),
+                tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6610", SKU, 1, "")),
+                tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6610", SKU, 1, 359000000000009L)));
+        marcas(Map.of(), Map.of(31, 3));
+
+        volcador(true).pasada(AHORA_T);
+
+        var orden = inOrder(estructura, hoja, dao);
+        orden.verify(estructura).aplicar(eq(HOJA), eq(55), anyList());
+        orden.verify(dao).enHoja(31, SKU, 1);
+        orden.verify(hoja).escribir(HOJA, 55, List.of(new PlanVolcado.Celda(3, "L", IMEI, null)));
+        verify(dao).volcada(931, IMEI, false, IMEI, null);
+    }
+
+    /** Si la estructura renumera un pedido, las lineas pendientes se vuelven a pedir (llevan el Order id). */
+    @Test void trasRenumerarSeVuelvenAPedirLasLineasPendientes() throws Exception {
+        VentaFila c1 = crear(31, 9, "6606", SKU, 1);
+        VentaFila renumerada = crear(31, 9, "6607", SKU, 1);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(c1));
+        when(dao.filasDeVenta(9)).thenReturn(List.of(c1), List.of(renumerada));
+        pedidoErp(9, "6606");
+        when(dao.pendientes(eq(200), any())).thenReturn(List.of(linea(931, "6606", 1, "", false, IMEI, null)),
+                List.of(linea(931, "6607", 1, "", false, IMEI, null)));
+        when(dao.idFilaDeVFila(Set.of(31))).thenReturn(Map.of(31, 931));
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", SKU, 1, "")),
+                tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6607", SKU, 1, "")),
+                tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6607", SKU, 1, 359000000000009L)));
+        marcas(Map.of(), Map.of(31, 3));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao, times(2)).pendientes(eq(200), any());
+        verify(hoja).escribir(HOJA, 55, List.of(new PlanVolcado.Celda(3, "L", IMEI, null)));
+        verify(dao).volcada(931, IMEI, false, IMEI, null);
+    }
+
+    @Test void unaFilaBorradaCuyaMarcaReapareceTieneSuPropioMensaje() throws Exception {
+        VentaFila borrada = vf(41, 7, "6606", SKU, 1, 1, VentaFila.EstadoFila.BORRADA, SKU, 1, true);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(borrada));
+        when(dao.filasDeVenta(7)).thenReturn(List.of(borrada));
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", SKU, 1, "")));
+        marcas(Map.of(41, 2));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).falloFila(41, Volcador.MSG_MARCA_REAPARECE, AHORA_T);
     }
 
     @Test void apagadoNoBuscaMarcas() throws Exception {

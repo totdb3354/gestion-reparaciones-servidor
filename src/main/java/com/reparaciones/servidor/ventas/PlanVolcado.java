@@ -70,7 +70,8 @@ public final class PlanVolcado {
 
     /** Como {@link #de(List, TablaHoja, String)}, pero las lineas de {@code filaDeIdFila} (ID_FILA → fila de la marca del ERP) se
      *  buscan por su marca y no por huella: la fila tiene que estar en la ventana y seguir con el Order id y el SKU de la linea (si
-     *  no, {@link Motivo#NO_ENCONTRADA}); dos pendientes con la misma fila de marca son {@link Motivo#AMBIGUA}. */
+     *  no, {@link Motivo#NO_ENCONTRADA}); dos pendientes con la misma fila de marca son {@link Motivo#AMBIGUA}. Una fila 0 (o
+     *  menor) es una fila del ERP sin marca única (perdida o copiada): {@link Motivo#NO_ENCONTRADA}, nunca por huella. */
     public static List<Paso> de(List<EstadoLinea> pendientes, TablaHoja t, String ahoraTexto, Map<Integer, Integer> filaDeIdFila) {
         List<Paso> r = new ArrayList<>();
         if (!columnasEnSuSitio(t)) {
@@ -106,13 +107,13 @@ public final class PlanVolcado {
         Map<Integer, Integer> marcadas = new HashMap<>();
         for (EstadoLinea e : pendientes) {
             Integer fila = filaDeIdFila.get(e.idFila());
-            if (fila != null) marcadas.merge(fila, 1, Integer::sum);
+            if (fila != null && fila > 0) marcadas.merge(fila, 1, Integer::sum);
         }
 
         for (EstadoLinea e : pendientes) {
             Integer filaMarca = filaDeIdFila.get(e.idFila());
             if (filaMarca != null) {
-                r.add(porMarca(e, filaMarca, marcadas.get(filaMarca) > 1, porNumero.get(filaMarca), t, filas, ahoraTexto,
+                r.add(porMarca(e, filaMarca, marcadas.getOrDefault(filaMarca, 0) > 1, porNumero.get(filaMarca), t, filas, ahoraTexto,
                         imeisQueridos));
                 continue;
             }
@@ -137,6 +138,7 @@ public final class PlanVolcado {
      *  SKU (la marca la lleva la fila, pero alguien puede haber reescrito la A o la G a mano). Sin cortados: la fila es exacta. */
     private static Paso porMarca(EstadoLinea e, int fila, boolean compartida, TablaHoja.Fila f, TablaHoja t, List<TablaHoja.Fila> filas,
                                  String ahoraTexto, Map<String, Integer> imeisQueridos) {
+        if (fila <= 0) return sin(e, Motivo.NO_ENCONTRADA);
         if (compartida) return sin(e, Motivo.AMBIGUA);
         if (f == null || !conTexto(e.orderId()) || !conTexto(e.sku())) return sin(e, Motivo.NO_ENCONTRADA);
         String orderId = TablaHoja.texto(t.celda(f, "Order id"));

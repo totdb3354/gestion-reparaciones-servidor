@@ -136,6 +136,7 @@ public class VentasDAO {
     static final String SQL_ESTRUCTURA_PENDIENTE = SQL_FILAS_VENTA + " WHERE f.PENDIENTE_DESDE IS NOT NULL AND f.CONFLICTO_EN IS NULL AND f.INTENTOS < "
             + MAX_INTENTOS + " AND " + espera("f") + " ORDER BY f.ID_VENTA, f.ORDEN LIMIT ?";
     static final String SQL_FILAS_POR_CREAR = "SELECT ID_FILA FROM Venta_fila WHERE ESTADO = 'CREAR' AND ID_FILA IS NOT NULL";
+    static final String SQL_IDFILAS_DEL_ERP = "SELECT DISTINCT ID_FILA FROM Venta_fila WHERE ID_FILA IN (%s)";
     static final String SQL_IDFILA_DE_VFILA = "SELECT ID_VFILA, ID_FILA FROM Venta_fila WHERE ID_FILA IS NOT NULL AND ID_VFILA IN (%s)";
     static final String SQL_EN_HOJA = "UPDATE Venta_fila SET ESTADO = 'EN_HOJA', SKU_HOJA = ?, CANTIDAD_HOJA = ?, PENDIENTE_DESDE = NULL,"
             + " INTENTOS = 0, ULTIMO_ERROR = NULL, ULTIMO_INTENTO = NULL WHERE ID_VFILA = ? AND ESTADO IN ('CREAR','EN_HOJA')"
@@ -420,6 +421,16 @@ public class VentasDAO {
                 return m;
             }, tanda.toArray());
             if (parte != null) r.putAll(parte);
+        }
+        return r;
+    }
+
+    /** De esos ID_FILA, los que son filas del ERP (tienen Venta_fila). */
+    public Set<Integer> idFilasDelErp(Collection<Integer> idFilas) {
+        Set<Integer> r = new LinkedHashSet<>();
+        if (idFilas == null || idFilas.isEmpty()) return r;
+        for (List<Integer> tanda : FilasDAO.trozos(new ArrayList<>(new LinkedHashSet<>(idFilas)))) {
+            r.addAll(jdbc.queryForList(String.format(SQL_IDFILAS_DEL_ERP, FilasDAO.marcas(tanda.size())), Integer.class, tanda.toArray()));
         }
         return r;
     }

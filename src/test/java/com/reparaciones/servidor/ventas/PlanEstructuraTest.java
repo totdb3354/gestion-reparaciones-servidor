@@ -531,4 +531,74 @@ class PlanEstructuraTest {
         TablaHoja t = tabla(otra(150, 6605), suya(200, MOVIL, 1));
         assertEquals(List.of(), PlanEstructura.choques(List.of(a), Map.of(1, 200), t));
     }
+
+    // ── Marcas duplicadas (fila copiada a mano): ambiguas, nunca «no está» ──
+
+    private static Marcas ambigua(Map<Integer, Integer> filas, int id, Integer... filasDeLaCopia) {
+        return new Marcas(filas, Map.of(id, List.of(filasDeLaCopia)));
+    }
+
+    @Test void borrarConLaMarcaDuplicadaNoSeEncuentraNuncaYaNoEsta() {
+        VentaFila b = vf(1, 7, "6606", MOVIL, 1, 1, EstadoFila.BORRAR, MOVIL, 1, true);
+        Plan p = PlanEstructura.de(List.of(b), List.of(b), ambigua(Map.of(), 1, 100, 101),
+                tabla(suya(100, MOVIL, 1), suya(101, MOVIL, 1)), cab(7, "6606"));
+        assertEquals(Motivo.NO_ENCONTRADA, uno(p).motivo());
+        assertTrue(p.ops().isEmpty());
+    }
+
+    @Test void enHojaConLaMarcaDuplicadaNoSeEncuentra() {
+        VentaFila f = vf(1, 7, "6606", MOVIL, 2, 1, EstadoFila.EN_HOJA, MOVIL, 1, true);
+        Plan p = PlanEstructura.de(List.of(f), List.of(f), ambigua(Map.of(), 1, 100, 101),
+                tabla(suya(100, MOVIL, 1), suya(101, MOVIL, 1)), cab(7, "6606"));
+        assertEquals(Motivo.NO_ENCONTRADA, uno(p).motivo());
+        assertTrue(p.ops().isEmpty());
+    }
+
+    @Test void borradaConLaMarcaDuplicadaEspera() {
+        VentaFila f = vf(1, 7, "6606", MOVIL, 1, 1, EstadoFila.BORRADA, MOVIL, 1, true);
+        Plan p = PlanEstructura.de(List.of(f), List.of(f), ambigua(Map.of(), 1, 100, 101),
+                tabla(suya(100, MOVIL, 1), suya(101, MOVIL, 1)), cab(7, "6606"));
+        assertEquals(Motivo.ESPERAR, uno(p).motivo());
+    }
+
+    /** La copia de una fila por crear no la convierte en «sin marca»: ni se vuelve a insertar ni sus copias pasan por filas
+     *  ajenas que obliguen a renumerar el pedido. */
+    @Test void crearConLaMarcaDuplicadaNoSeEncuentraNiSeInsertaNiSeRenumera() {
+        VentaFila c1 = crear(10, 7, "6606", MOVIL, 1, 1);
+        VentaFila c2 = crear(11, 7, "6606", GLS, 1, 2);
+        Plan p = PlanEstructura.de(List.of(c1, c2), List.of(c1, c2), ambigua(Map.of(), 10, 100, 101),
+                tabla(suya(100, MOVIL, 1), suya(101, MOVIL, 1)), cab(7, "6606"));
+        assertEquals(List.of(Motivo.NO_ENCONTRADA, Motivo.NO_ENCONTRADA), p.pasos().stream().map(Paso::motivo).toList());
+        assertTrue(p.ops().isEmpty());
+        assertTrue(p.renumerar().isEmpty());
+        assertTrue(p.nuevos().isEmpty());
+    }
+
+    @Test void choquesNoRenumeraUnPedidoConUnaMarcaDuplicada() {
+        VentaFila a = enHoja(1, MOVIL, 1, 1);
+        VentaFila b = enHoja(2, GLS, 1, 2);
+        Marcas marcas = new Marcas(Map.of(1, 200), Map.of(2, List.of(201, 202)));
+        TablaHoja t = tabla(suya(200, MOVIL, 1), suya(201, GLS, 1), suya(202, GLS, 1));
+        assertEquals(List.of(), PlanEstructura.choques(List.of(a, b), marcas, t));
+    }
+
+    @Test void malColocadasCompruebaUnPedidoConUnaMarcaDuplicada() {
+        VentaFila vieja = vf(1, 7, "6606", MOVIL, 1, 1, EstadoFila.CREAR, null, null, false);
+        VentaFila n = crear(5, 7, "6606", GLS, 1, 5);
+        TablaHoja t = tabla(suya(100, MOVIL, 1), suya(101, MOVIL, 1), otra(299, 6600), suya(300, GLS, 1), otra(301, 6601));
+        Marcas marcas = new Marcas(Map.of(5, 300), Map.of(1, List.of(100, 101)));
+        assertEquals(List.of(5), PlanEstructura.malColocadas(List.of(n), List.of(vieja, n), marcas, t));
+    }
+
+    @Test void nuevosSoloLosPedidosQueSeCreanEnteros() {
+        VentaFila nuevo = crear(11, 7, "6606", MOVIL, 1, 1);
+        VentaFila escrita = vf(20, 8, "6608", MOVIL, 1, 1, EstadoFila.EN_HOJA, MOVIL, 1, false);
+        VentaFila anadida = crear(21, 8, "6608", MOVIL2, 1, 2);
+        TablaHoja t = tabla(filaCompleta(100, 6608, "Fra 6608", "Transferencia", "Cliente Uno SL", MOVIL, 1));
+        Map<Integer, CabeceraAlta> cabeceras = Map.of(7, new CabeceraAlta("6606", "Cliente Uno SL", HOY),
+                8, new CabeceraAlta("6608", "Cliente Uno SL", HOY));
+        Plan p = PlanEstructura.de(List.of(nuevo, anadida), List.of(nuevo, escrita, anadida), Map.of(20, 100), t, cabeceras);
+        assertEquals(List.of(Motivo.INSERTAR, Motivo.INSERTAR), p.pasos().stream().map(Paso::motivo).toList());
+        assertEquals(java.util.Set.of(7), p.nuevos());
+    }
 }

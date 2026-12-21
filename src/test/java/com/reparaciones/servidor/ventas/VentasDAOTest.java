@@ -370,6 +370,13 @@ class VentasDAOTest {
         assertTrue(dao.idFilaDeVFila(List.of()).isEmpty());
     }
 
+    @Test void idFilasDelErpSonLasQueTienenVentaFila() {
+        when(jdbc.queryForList(startsWith("SELECT DISTINCT ID_FILA FROM Venta_fila WHERE ID_FILA IN"), eq(Integer.class), any(Object[].class)))
+                .thenReturn(List.of(900));
+        assertEquals(java.util.Set.of(900), dao.idFilasDelErp(List.of(900, 901)));
+        assertTrue(dao.idFilasDelErp(List.of()).isEmpty());
+    }
+
     @Test void enHojaSoloSiElSkuYLaCantidadSiguenSiendoEsos() {
         dao.enHoja(3, "i15-128", 2);
         verify(jdbc).update(startsWith("UPDATE Venta_fila SET ESTADO = 'EN_HOJA'"), eq("i15-128"), eq(2), eq(3), eq("i15-128"), eq(2));

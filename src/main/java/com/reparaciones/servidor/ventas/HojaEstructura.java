@@ -20,10 +20,8 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /** Operaciones de estructura en «Registro actividad» (insertar, borrar, cambiar y renumerar filas) y las marcas ocultas
  *  ({@code erp-vfila=<ID_VFILA>}, developer metadata de fila) que dicen qué fila es cada línea del ERP. Misma cuenta de servicio que
@@ -52,16 +50,15 @@ public class HojaEstructura {
     /** ID_VFILA → fila (1-based) de las marcas del ERP en la pestaña {@code idPestana}. Una sola petición; descarta las de otras
      *  pestañas y los valores que no son un número. La API omite los enteros a cero: un {@code sheetId} o {@code startIndex}
      *  ausente es 0. Un ID_VFILA con dos marcas en esta pestaña (p. ej. una fila copiada a mano arrastra la marca) es ambiguo:
-     *  no se devuelve, para que el ERP no escriba en ninguna de las dos filas. */
-    public Map<Integer, Integer> marcas(String hoja, int idPestana) throws IOException, InterruptedException {
+     *  va en {@link Marcas#ambiguas()} con todas sus filas (nunca como «no está»), para que el ERP no toque ninguna. */
+    public Marcas marcas(String hoja, int idPestana) throws IOException, InterruptedException {
         ObjectNode cuerpo = json.createObjectNode();
         cuerpo.putArray("dataFilters").addObject().putObject("developerMetadataLookup").put("metadataKey", CLAVE_MARCA);
         JsonNode r = cliente.pedir(HttpRequest.newBuilder(URI.create(ClienteSheetsEscritura.API + ClienteSheetsEscritura.codificar(hoja)
                         + "/developerMetadata:search"))
                 .header("Content-Type", "application/json; charset=UTF-8")
                 .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(cuerpo), StandardCharsets.UTF_8)));
-        Map<Integer, Integer> marcas = new LinkedHashMap<>();
-        Set<Integer> duplicadas = new HashSet<>();
+        Map<Integer, List<Integer>> porId = new LinkedHashMap<>();
         for (JsonNode m : r.path("matchedDeveloperMetadata")) {
             JsonNode dm = m.path("developerMetadata");
             JsonNode rango = dm.path("location").path("dimensionRange");
@@ -72,13 +69,18 @@ public class HojaEstructura {
             if (!inicio.isMissingNode() && !inicio.canConvertToInt()) continue;
             try {
                 int id = Integer.parseInt(dm.path("metadataValue").asText().trim());
-                if (marcas.put(id, inicio.asInt(0) + 1) != null) duplicadas.add(id);
+                porId.computeIfAbsent(id, k -> new ArrayList<>()).add(inicio.asInt(0) + 1);
             } catch (NumberFormatException e) {
                 // valor que no es un ID_VFILA: se ignora
             }
         }
-        marcas.keySet().removeAll(duplicadas);
-        return marcas;
+        Map<Integer, Integer> filas = new LinkedHashMap<>();
+        Map<Integer, List<Integer>> ambiguas = new LinkedHashMap<>();
+        for (Map.Entry<Integer, List<Integer>> e : porId.entrySet()) {
+            if (e.getValue().size() == 1) filas.put(e.getKey(), e.getValue().get(0));
+            else ambiguas.put(e.getKey(), e.getValue().stream().sorted().toList());
+        }
+        return new Marcas(filas, ambiguas);
     }
 
     /** Un solo batchUpdate con las operaciones ordenadas por fila() de mayor a menor. Lanza IOException con el código HTTP. */

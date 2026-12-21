@@ -51,10 +51,15 @@ public final class PlanEstructura {
     /** Si el Order id del pedido está ocupado en la hoja por filas sin marca del ERP: el número libre siguiente. */
     public record Renumeracion(int idVenta, String anterior, String nuevo) {}
 
-    public record Plan(List<Paso> pasos, List<Renumeracion> renumerar) {
+    public record Plan(List<Paso> pasos, List<Renumeracion> renumerar, Set<Integer> nuevos) {
         public Plan {
             pasos = List.copyOf(pasos);
             renumerar = List.copyOf(renumerar);
+            nuevos = Set.copyOf(nuevos);
+        }
+
+        public Plan(List<Paso> pasos, List<Renumeracion> renumerar) {
+            this(pasos, renumerar, Set.of());
         }
 
         /** Las operaciones no nulas de los pasos (cada una una vez: un Insertar lo comparten varias filas), de la fila mayor a la
@@ -92,12 +97,25 @@ public final class PlanEstructura {
      *  @throws IllegalArgumentException si falta la cabecera de un pedido con filas por crear */
     public static Plan de(List<VentaFila> pendientes, List<VentaFila> delPedido, Map<Integer, Integer> marcas, TablaHoja t,
                           Map<Integer, CabeceraAlta> cabeceras) {
-        Ventana v = new Ventana(t, marcas);
+        return de(pendientes, delPedido, Marcas.unicas(marcas), t, cabeceras);
+    }
+
+    /** Como {@link #de(List, List, Map, TablaHoja, Map)} con marcas duplicadas: un ID_VFILA ambiguo nunca es «no está» (CREAR,
+     *  EN_HOJA y BORRAR → NO_ENCONTRADA; BORRADA → ESPERAR), sus filas cuentan como marcadas (no ajenas) y su pedido nunca es
+     *  nuevo ni se renumera. */
+    public static Plan de(List<VentaFila> pendientes, List<VentaFila> delPedido, Marcas m, TablaHoja t,
+                          Map<Integer, CabeceraAlta> cabeceras) {
+        Map<Integer, Integer> marcas = m.filas();
+        Ventana v = new Ventana(t, m);
         Map<Integer, Paso> decididos = new HashMap<>();
         Map<Integer, List<VentaFila>> porCrear = new TreeMap<>();
         for (VentaFila p : pendientes) {
             Integer fila = marcas.get(p.idVFila());
-            if (p.estado() == VentaFila.EstadoFila.CREAR) {
+            if (m.ambiguas().containsKey(p.idVFila())) {
+                // marca copiada: la fila está (quizá dos veces), pero no se sabe cuál es la suya
+                Motivo motivo = p.estado() == VentaFila.EstadoFila.BORRADA ? Motivo.ESPERAR : Motivo.NO_ENCONTRADA;
+                decididos.put(p.idVFila(), new Paso(p, motivo, null, null, null));
+            } else if (p.estado() == VentaFila.EstadoFila.CREAR) {
                 if (fila == null) porCrear.computeIfAbsent(p.idVenta(), k -> new ArrayList<>()).add(p);
                 else if (v.ambigua(fila)) decididos.put(p.idVFila(), new Paso(p, Motivo.NO_ENCONTRADA, null, null, null));
                 else decididos.put(p.idVFila(), new Paso(p, Motivo.YA_ESTA, null, null, null));
@@ -119,6 +137,7 @@ public final class PlanEstructura {
 
         List<Grupo> grupos = new ArrayList<>();
         List<Renumeracion> renumerar = new ArrayList<>();
+        Set<Integer> nuevos = new HashSet<>();
         for (Map.Entry<Integer, List<VentaFila>> e : porCrear.entrySet()) {
             int idVenta = e.getKey();
             List<VentaFila> nuevas = new ArrayList<>(e.getValue());
@@ -130,8 +149,10 @@ public final class PlanEstructura {
                     .filter(f -> f.idVenta() == idVenta && marcas.containsKey(f.idVFila()))
                     .map(f -> marcas.get(f.idVFila())).toList();
 
-            if (filasMarcadas.isEmpty() && todas.values().stream().anyMatch(f -> f.idVenta() == idVenta && escrita(f))) {
-                // Ya tiene filas escritas en la hoja pero ninguna marca: marcas perdidas. Ni pedido nuevo ni renumeración.
+            if (filasMarcadas.isEmpty() && todas.values().stream()
+                    .anyMatch(f -> f.idVenta() == idVenta && (escrita(f) || m.ambiguas().containsKey(f.idVFila())))) {
+                // Ya tiene filas escritas en la hoja pero ninguna marca única (perdidas o copiadas): ni pedido nuevo ni
+                // renumeración.
                 for (VentaFila n : nuevas) decididos.put(n.idVFila(), new Paso(n, Motivo.NO_ENCONTRADA, null, null, null));
                 continue;
             }
@@ -143,6 +164,7 @@ public final class PlanEstructura {
                     renumerar.add(new Renumeracion(idVenta, orderId, escrito));
                 }
                 String[] bc = v.byCDelCliente(cab.cliente());
+                nuevos.add(idVenta);
                 grupos.add(new Grupo(v.ultimaConDatos() + 1, Grupo.NUEVO, idVenta, filasNuevas(nuevas, escrito, bc, cab), nuevas));
                 continue;
             }
@@ -188,7 +210,7 @@ public final class PlanEstructura {
 
         List<Paso> pasos = new ArrayList<>();
         for (VentaFila p : pendientes) pasos.add(decididos.get(p.idVFila()));
-        return new Plan(pasos, renumerar);
+        return new Plan(pasos, renumerar, nuevos);
     }
 
     /** Una fila BORRAR o EN_HOJA, con o sin marca. */
@@ -241,7 +263,13 @@ public final class PlanEstructura {
      *  insertadas sin marca o fuera de la ventana. El orderId de cada VentaFila es el actual. */
     public static List<Integer> malColocadas(List<VentaFila> insertadas, List<VentaFila> delPedido, Map<Integer, Integer> marcas,
                                              TablaHoja t) {
-        Ventana v = new Ventana(t, marcas);
+        return malColocadas(insertadas, delPedido, Marcas.unicas(marcas), t);
+    }
+
+    /** Con marcas duplicadas: un pedido con alguna marca ambigua no es nuevo (se comprueba). */
+    public static List<Integer> malColocadas(List<VentaFila> insertadas, List<VentaFila> delPedido, Marcas m, TablaHoja t) {
+        Map<Integer, Integer> marcas = m.filas();
+        Ventana v = new Ventana(t, m);
         Set<Integer> idsInsertadas = new HashSet<>();
         Map<Integer, Set<Integer>> filasInsertadasDe = new HashMap<>();
         for (VentaFila f : insertadas) {
@@ -251,7 +279,7 @@ public final class PlanEstructura {
         }
         Set<Integer> conOtrasMarcadas = new HashSet<>();
         for (VentaFila f : delPedido) {
-            if (!idsInsertadas.contains(f.idVFila()) && (marcas.containsKey(f.idVFila()) || escrita(f))) {
+            if (!idsInsertadas.contains(f.idVFila()) && (m.presente(f.idVFila()) || escrita(f))) {
                 conOtrasMarcadas.add(f.idVenta());
             }
         }
@@ -274,12 +302,17 @@ public final class PlanEstructura {
      *  de cada VentaFila es el actual. No se renumeran los Order id que no son solo cifras ni los pedidos con alguna fila escrita
      *  (EN_HOJA, BORRAR) sin marca: sus propias filas sin marca no se distinguen de las ajenas. */
     public static List<Renumeracion> choques(List<VentaFila> filas, Map<Integer, Integer> marcas, TablaHoja t) {
-        Ventana v = new Ventana(t, marcas);
+        return choques(filas, Marcas.unicas(marcas), t);
+    }
+
+    /** Con marcas duplicadas: un pedido con alguna marca ambigua nunca se renumera, y las filas de una marca ambigua no son
+     *  ajenas. */
+    public static List<Renumeracion> choques(List<VentaFila> filas, Marcas m, TablaHoja t) {
+        Ventana v = new Ventana(t, m);
         Set<Integer> sinJuzgar = new HashSet<>();
         for (VentaFila f : filas) {
-            boolean escritaSinMarca = escrita(f)
-                    && !marcas.containsKey(f.idVFila());
-            if (escritaSinMarca) sinJuzgar.add(f.idVenta());
+            boolean escritaSinMarca = escrita(f) && !m.filas().containsKey(f.idVFila());
+            if (escritaSinMarca || m.ambiguas().containsKey(f.idVFila())) sinJuzgar.add(f.idVenta());
         }
         Map<Integer, String> orderIdDe = new LinkedHashMap<>();
         for (VentaFila f : filas) {
@@ -299,7 +332,12 @@ public final class PlanEstructura {
     /** Renumerar de las filas marcadas del pedido {@code r} que la hoja aún tiene con el número anterior (las de fuera de la
      *  ventana o con otro Order id no se tocan). */
     public static List<OpHoja> renumerarFilas(Renumeracion r, List<VentaFila> filas, Map<Integer, Integer> marcas, TablaHoja t) {
-        Ventana v = new Ventana(t, marcas);
+        return renumerarFilas(r, filas, Marcas.unicas(marcas), t);
+    }
+
+    public static List<OpHoja> renumerarFilas(Renumeracion r, List<VentaFila> filas, Marcas m, TablaHoja t) {
+        Map<Integer, Integer> marcas = m.filas();
+        Ventana v = new Ventana(t, m);
         List<OpHoja> ops = new ArrayList<>();
         for (VentaFila f : filas) {
             Integer fila = marcas.get(f.idVFila());
@@ -366,7 +404,8 @@ public final class PlanEstructura {
         private final int primera;
         private final int ultimaConDatos;
 
-        Ventana(TablaHoja t, Map<Integer, Integer> marcas) {
+        /** Las filas de las marcas ambiguas cuentan como marcadas (no son ajenas) y, si comparten fila con otra, la hacen ambigua. */
+        Ventana(TablaHoja t, Marcas marcas) {
             this.t = t;
             int min = Integer.MAX_VALUE;
             int ultima = -1;
@@ -377,8 +416,9 @@ public final class PlanEstructura {
             }
             primera = t.filas().isEmpty() ? 2 : min;
             ultimaConDatos = ultima >= 0 ? ultima : primera - 1;
-            filasMarcadas = new HashSet<>(marcas.values());
-            for (Integer fila : marcas.values()) marcasPorFila.merge(fila, 1, Integer::sum);
+            List<Integer> todas = marcas.todasLasFilas();
+            filasMarcadas = new HashSet<>(todas);
+            for (Integer fila : todas) marcasPorFila.merge(fila, 1, Integer::sum);
         }
 
         /** La fila de la ventana; null si está por encima de su primera fila o no está en la tabla. */

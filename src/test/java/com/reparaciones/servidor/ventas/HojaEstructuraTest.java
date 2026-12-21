@@ -75,9 +75,10 @@ class HojaEstructuraTest {
         doReturn(respuesta(200, "{\"matchedDeveloperMetadata\":[" + meta(77, 9, "12") + "," + meta(77, 3, "15") + ","
                 + meta(99, 4, "20") + "]}")).when(http).sendAsync(any(HttpRequest.class), any());
 
-        Map<Integer, Integer> m = hoja.marcas("hoja-secreta", 77);
+        Marcas m = hoja.marcas("hoja-secreta", 77);
 
-        assertEquals(Map.of(12, 10, 15, 4), m);
+        assertEquals(Map.of(12, 10, 15, 4), m.filas());
+        assertTrue(m.ambiguas().isEmpty());
         HttpRequest p = peticion();
         assertEquals("POST", p.method());
         assertTrue(p.uri().toString().endsWith("/spreadsheets/hoja-secreta/developerMetadata:search"), p.uri().toString());
@@ -94,19 +95,26 @@ class HojaEstructuraTest {
                 + "\"location\":{\"dimensionRange\":{\"dimension\":\"ROWS\",\"endIndex\":1}}}}";
         doReturn(respuesta(200, "{\"matchedDeveloperMetadata\":[" + metaSinPestana(9, "12") + "," + sinInicio + "]}"))
                 .when(http).sendAsync(any(HttpRequest.class), any());
-        assertEquals(Map.of(12, 10, 8, 1), hoja.marcas("hoja-secreta", 0));
+        assertEquals(Map.of(12, 10, 8, 1), hoja.marcas("hoja-secreta", 0).filas());
     }
 
     @Test void unaMarcaSinSheetIdSeIgnoraEnOtraPestana() throws Exception {
         doReturn(respuesta(200, "{\"matchedDeveloperMetadata\":[" + metaSinPestana(9, "12") + "]}"))
                 .when(http).sendAsync(any(HttpRequest.class), any());
-        assertTrue(hoja.marcas("hoja-secreta", 77).isEmpty());
+        assertTrue(hoja.marcas("hoja-secreta", 77).filas().isEmpty());
     }
 
-    @Test void unaMarcaDuplicadaEsAmbiguaYNoSeDevuelve() throws Exception {
+    /** Una marca duplicada (fila copiada a mano) es ambigua: no sale en las filas, pero sí con todas sus filas en las ambiguas
+     *  (nunca se confunde con «no está»). */
+    @Test void unaMarcaDuplicadaEsAmbiguaYSeDevuelveConSusFilas() throws Exception {
         doReturn(respuesta(200, "{\"matchedDeveloperMetadata\":[" + meta(77, 9, "12") + "," + meta(77, 3, "15") + ","
                 + meta(77, 20, "12") + "," + meta(99, 4, "15") + "]}")).when(http).sendAsync(any(HttpRequest.class), any());
-        assertEquals(Map.of(15, 4), hoja.marcas("hoja-secreta", 77));
+        Marcas m = hoja.marcas("hoja-secreta", 77);
+        assertEquals(Map.of(15, 4), m.filas());
+        assertEquals(Map.of(12, List.of(10, 21)), m.ambiguas());
+        assertTrue(m.presente(12));
+        assertTrue(m.presente(15));
+        assertFalse(m.presente(99));
     }
 
     @Test void unOrderIdConCeroDelanteSaleComoTexto() throws Exception {
@@ -123,12 +131,13 @@ class HojaEstructuraTest {
     @Test void unValorDeMarcaQueNoEsNumeroSeIgnora() throws Exception {
         doReturn(respuesta(200, "{\"matchedDeveloperMetadata\":[" + meta(77, 9, "abc") + "," + meta(77, 3, "15") + "]}"))
                 .when(http).sendAsync(any(HttpRequest.class), any());
-        assertEquals(Map.of(15, 4), hoja.marcas("hoja-secreta", 77));
+        assertEquals(Map.of(15, 4), hoja.marcas("hoja-secreta", 77).filas());
     }
 
     @Test void sinMarcasDevuelveMapaVacio() throws Exception {
         doReturn(respuesta(200, "{}")).when(http).sendAsync(any(HttpRequest.class), any());
-        assertTrue(hoja.marcas("hoja-secreta", 77).isEmpty());
+        assertTrue(hoja.marcas("hoja-secreta", 77).filas().isEmpty());
+        assertTrue(hoja.marcas("hoja-secreta", 77).ambiguas().isEmpty());
     }
 
     @Test void insertarVaConInsertDimensionCeldasYMarcaEnUnaPeticion() throws Exception {

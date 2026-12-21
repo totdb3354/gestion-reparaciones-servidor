@@ -1,0 +1,281 @@
+package com.reparaciones.servidor.ventas;
+
+import com.reparaciones.servidor.pedidos.TablaHoja;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.io.IOException;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/** Fase de estructura del {@link Volcador}: crea, inserta, borra y cambia las filas de los pedidos del ERP (cola = Venta_fila con
+ *  PENDIENTE_DESDE). Decide con {@link PlanEstructura} sobre la hoja recién leída (ventana + marcas), escribe en una petición,
+ *  relee y solo da por hecho lo que la relectura confirma. Si hace falta arreglar lo escrito (fila nueva fuera de su pedido, fila
+ *  huérfana, Order id que choca), lo hace en una segunda petición que también se comprueba releyendo. Un fallo de Google es
+ *  {@link Volcador.Parada} (lo trata el volcador); un 4xx por el contenido es fallo de las filas afectadas. En el log solo van
+ *  ids del ERP y cantidades. */
+final class FaseEstructura {
+
+    private static final Logger log = LoggerFactory.getLogger(FaseEstructura.class);
+
+    /** Lo leído de la hoja: la ventana y las marcas del ERP. */
+    record Lectura(TablaHoja t, Marcas marcas) {}
+
+    /** Lo que hace falta de la base, cargado antes de leer la hoja: las pendientes (sin las de pedidos que ya no están), todas
+     *  las filas de sus pedidos y la cabecera de los que tienen filas por crear. */
+    record Datos(List<VentaFila> pendientes, List<VentaFila> delPedido, Map<Integer, PlanEstructura.CabeceraAlta> cabeceras) {}
+
+    /** La hoja tal como queda tras la fase y si se ha renumerado algún pedido en la base (las líneas pendientes llevan el Order id). */
+    record Resultado(Lectura lectura, boolean renumerado) {}
+
+    /** Vuelve a leer la hoja y las marcas (con las comprobaciones de columnas del volcador). */
+    interface Lector {
+        Lectura leer() throws Volcador.Parada, InterruptedException;
+    }
+
+    private final VentasDAO dao;
+    private final HojaEstructura hojaEstructura;
+    private final AjustesVentas ajustes;
+
+    FaseEstructura(VentasDAO dao, HojaEstructura hojaEstructura, AjustesVentas ajustes) {
+        this.dao = dao;
+        this.hojaEstructura = hojaEstructura;
+        this.ajustes = ajustes;
+    }
+
+    /** Carga de la base las filas de los pedidos y las cabeceras. Una fila por crear de un pedido que ya no se encuentra no entra
+     *  (fallo, para que espere y no se lea la hoja cada 20 s por ella). */
+    Datos datos(List<VentaFila> estructura, LocalDateTime ahora) {
+        Set<Integer> ventas = new LinkedHashSet<>();
+        for (VentaFila f : estructura) ventas.add(f.idVenta());
+        Map<Integer, PlanEstructura.CabeceraAlta> cabeceras = new HashMap<>();
+        Set<Integer> sinCabecera = new HashSet<>();
+        for (VentaFila f : estructura) {
+            if (f.estado() != VentaFila.EstadoFila.CREAR || cabeceras.containsKey(f.idVenta()) || sinCabecera.contains(f.idVenta())) continue;
+            PlanEstructura.CabeceraAlta c = cabecera(f);
+            if (c == null) sinCabecera.add(f.idVenta());
+            else cabeceras.put(f.idVenta(), c);
+        }
+        List<VentaFila> pendientes = new ArrayList<>();
+        for (VentaFila f : estructura) {
+            if (f.estado() == VentaFila.EstadoFila.CREAR && sinCabecera.contains(f.idVenta())) {
+                dao.falloFila(f.idVFila(), Volcador.MSG_SIN_PEDIDO, ahora);
+                log.warn("Ventas: la fila {} del ERP no tiene pedido; no se crea", f.idVFila());
+            } else {
+                pendientes.add(f);
+            }
+        }
+        List<VentaFila> delPedido = new ArrayList<>();
+        for (int idVenta : ventas) delPedido.addAll(dao.filasDeVenta(idVenta));
+        return new Datos(pendientes, delPedido, cabeceras);
+    }
+
+    private PlanEstructura.CabeceraAlta cabecera(VentaFila f) {
+        if (f.orderId() == null) return null;
+        for (VentasDAO.PedidoAbierto p : dao.pedido(f.orderId()).pedidos()) {
+            if (p.idVenta() == f.idVenta()) return new PlanEstructura.CabeceraAlta(p.orderId(), p.cliente(), p.fecha());
+        }
+        return null;
+    }
+
+    /** Planifica sobre la hoja recién leída, renumera en la base lo que choca, escribe todo en una petición, apunta lo que no
+     *  necesitaba escribir y, si se escribió, relee para confirmar. */
+    Resultado pasar(int idPestana, Datos d, Lectura l, LocalDateTime ahora, Lector lector) throws Volcador.Parada, InterruptedException {
+        Marcas m = l.marcas();
+        PlanEstructura.Plan plan = PlanEstructura.de(d.pendientes(), d.delPedido(), m, l.t(), d.cabeceras());
+        // Una fila por crear que ya tiene marca la insertó una pasada que no llegó a confirmarla: si está fuera de su pedido, no
+        // se da por buena; se borra y se vuelve a insertar.
+        List<VentaFila> creadasConMarca = new ArrayList<>();
+        for (PlanEstructura.Paso paso : plan.pasos()) {
+            if (paso.motivo() == PlanEstructura.Motivo.YA_ESTA && paso.fila().estado() == VentaFila.EstadoFila.CREAR) {
+                creadasConMarca.add(paso.fila());
+            }
+        }
+        Set<Integer> malAntes = creadasConMarca.isEmpty() ? Set.of()
+                : new HashSet<>(PlanEstructura.malColocadas(creadasConMarca, d.delPedido(), m, l.t()));
+        List<OpHoja> ops = new ArrayList<>(plan.ops());
+        for (int id : malAntes) ops.add(new OpHoja.Borrar(m.filas().get(id)));
+        ops = PlanEstructura.ordenar(ops);
+
+        // La base antes que la hoja: si la escritura falla, la pasada siguiente ya parte del número nuevo.
+        for (PlanEstructura.Renumeracion r : plan.renumerar()) dao.renumerar(r.idVenta(), r.nuevo(), r.anterior());
+        boolean renumerado = !plan.renumerar().isEmpty();
+        boolean escrito = false;
+        if (!ops.isEmpty()) {
+            try {
+                hojaEstructura.aplicar(ajustes.hoja(), idPestana, ops);
+                escrito = true;
+            } catch (IOException e) {
+                if (!Volcador.delContenido(e)) throw Volcador.parada(e, true);
+                log.warn("Ventas: Google rechazo las operaciones de estructura ({} operaciones)", ops.size());
+                for (PlanEstructura.Paso paso : plan.pasos()) {
+                    if (paso.op() != null) dao.falloFila(paso.fila().idVFila(), Volcador.mensaje(e), ahora);
+                }
+                for (int id : malAntes) dao.falloFila(id, Volcador.mensaje(e), ahora);
+            }
+        }
+
+        int apuntadas = 0;
+        for (PlanEstructura.Paso paso : plan.pasos()) {
+            if (paso.op() == null && !malAntes.contains(paso.fila().idVFila()) && apuntar(paso, ahora)) apuntadas++;
+        }
+        if (!escrito) {
+            if (!ops.isEmpty() || apuntadas > 0) log.info("Ventas: estructura del Simulador: {} operaciones sin escribir, {} filas apuntadas",
+                    ops.size(), apuntadas);
+            return new Resultado(l, renumerado);
+        }
+        Resultado r = confirmar(idPestana, plan, malAntes, ops.size(), ahora, lector);
+        return new Resultado(r.lectura(), renumerado || r.renumerado());
+    }
+
+    /** Apunta un paso sin operación. Devuelve si había algo que apuntar. */
+    private boolean apuntar(PlanEstructura.Paso paso, LocalDateTime ahora) {
+        VentaFila f = paso.fila();
+        switch (paso.motivo()) {
+            case YA_ESTA -> dao.enHoja(f.idVFila(), f.sku(), f.cantidad());
+            case YA_NO_ESTA -> dao.borrada(f.idVFila());
+            case ADOPTAR -> dao.adoptarHoja(f.idVFila(), paso.skuLeido(), paso.cantidadLeida());
+            case CONFLICTO -> dao.conflictoFila(f.idVFila(), paso.columna(), paso.valorHoja(), ahora);
+            case NO_ENCONTRADA -> dao.falloFila(f.idVFila(), Volcador.MSG_MARCA_PERDIDA, ahora);
+            case ESPERAR -> dao.falloFila(f.idVFila(), f.estado() == VentaFila.EstadoFila.BORRADA
+                    ? Volcador.MSG_MARCA_REAPARECE : Volcador.MSG_FUERA_DE_VENTANA, ahora);
+            default -> {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Tras escribir: relee y arregla en una segunda petición lo que haga falta (fila nueva fuera de su pedido o huérfana → Borrar;
+     *  pedido nuevo cuyo Order id ha aparecido a la vez en otra fila → renumerar en la base y en la hoja). Si la segunda petición
+     *  falla, deshace la renumeración en la base y no confirma las filas de esos pedidos; si llega, vuelve a releer. Solo da por
+     *  hecho lo que se ve en la última lectura: Insertar con marca única (y, si su pedido se renumeró, con el número nuevo en la
+     *  A), Borrar sin marca (ni única ni duplicada), Cambiar con la G y la H como las quiere el ERP. */
+    private Resultado confirmar(int idPestana, PlanEstructura.Plan plan, Set<Integer> malAntes, int escritas, LocalDateTime ahora,
+                                Lector lector) throws Volcador.Parada, InterruptedException {
+        // las VentaFila de los pedidos con filas insertadas, ya con el Order id actual (pudo renumerarse antes de escribir)
+        Set<Integer> ventasInsertadas = new LinkedHashSet<>();
+        List<Integer> idsInsertadas = new ArrayList<>();
+        for (PlanEstructura.Paso paso : plan.pasos()) {
+            if (paso.motivo() != PlanEstructura.Motivo.INSERTAR) continue;
+            ventasInsertadas.add(paso.fila().idVenta());
+            idsInsertadas.add(paso.fila().idVFila());
+        }
+        List<VentaFila> delPedido = new ArrayList<>();
+        for (int idVenta : ventasInsertadas) delPedido.addAll(dao.filasDeVenta(idVenta));
+        Map<Integer, VentaFila> actual = new LinkedHashMap<>();
+        for (VentaFila f : delPedido) actual.put(f.idVFila(), f);
+        List<VentaFila> insertadas = new ArrayList<>();
+        for (int id : idsInsertadas) if (actual.containsKey(id)) insertadas.add(actual.get(id));
+
+        Lectura despues = lector.leer();
+        Marcas m = despues.marcas();
+        Set<Integer> mal = new HashSet<>(PlanEstructura.malColocadas(insertadas, delPedido, m, despues.t()));
+        // una fila que el ERP quitó mientras se insertaba (ya no está en Venta_fila): no se deja en la hoja sin dueño
+        Set<Integer> huerfanas = new HashSet<>();
+        for (int id : idsInsertadas) if (!actual.containsKey(id) && m.filas().containsKey(id)) huerfanas.add(id);
+        // choque en el mismo momento: solo los pedidos que se han creado enteros en esta pasada
+        List<VentaFila> deNuevos = delPedido.stream().filter(f -> plan.nuevos().contains(f.idVenta())).toList();
+        List<PlanEstructura.Renumeracion> choques = deNuevos.isEmpty() ? List.of() : PlanEstructura.choques(deNuevos, m, despues.t());
+
+        List<OpHoja> segunda = new ArrayList<>();
+        for (int id : mal) segunda.add(new OpHoja.Borrar(m.filas().get(id)));
+        for (int id : huerfanas) segunda.add(new OpHoja.Borrar(m.filas().get(id)));
+        Map<Integer, String> numeroNuevo = new HashMap<>();
+        for (PlanEstructura.Renumeracion r : choques) {
+            dao.renumerar(r.idVenta(), r.nuevo(), r.anterior());
+            numeroNuevo.put(r.idVenta(), r.nuevo());
+            segunda.addAll(PlanEstructura.renumerarFilas(r, deNuevos, m, despues.t()));
+            log.warn("Ventas: el Order id del pedido {} del ERP ha aparecido a la vez en otra fila: se renumera", r.idVenta());
+        }
+        boolean segundaEscrita = false;
+        IOException fallo = null;
+        if (!segunda.isEmpty()) {
+            try {
+                hojaEstructura.aplicar(ajustes.hoja(), idPestana, PlanEstructura.ordenar(segunda));
+                segundaEscrita = true;
+            } catch (IOException e) {
+                fallo = e;
+                log.warn("Ventas: no se pudo arreglar lo escrito ({} operaciones); se deshacen {} renumeraciones", segunda.size(),
+                        choques.size());
+                for (PlanEstructura.Renumeracion r : choques) dao.renumerar(r.idVenta(), r.anterior(), r.nuevo());
+            }
+        }
+        Lectura fin = segundaEscrita ? lector.leer() : despues;
+        Marcas mf = fin.marcas();
+
+        int confirmadas = 0, sinConfirmar = 0;
+        for (PlanEstructura.Paso paso : plan.pasos()) {
+            if (paso.op() == null) continue;
+            VentaFila f = paso.fila();
+            int id = f.idVFila();
+            if (huerfanas.contains(id)) continue;
+            Integer fila = mf.filas().get(id);
+            String msg = Volcador.MSG_NO_CONFIRMA;
+            boolean hecha;
+            switch (paso.motivo()) {
+                case INSERTAR -> {
+                    String nuevo = numeroNuevo.get(f.idVenta());
+                    if (mal.contains(id)) {
+                        hecha = false;
+                        if (!mf.presente(id)) msg = Volcador.MSG_MAL_COLOCADA;
+                    } else {
+                        hecha = fila != null && (nuevo == null || segundaEscrita && nuevo.equals(columnaA(fin.t(), fila)));
+                    }
+                }
+                case BORRAR -> hecha = !mf.presente(id);
+                case CAMBIAR -> hecha = fila != null && gyH(fin.t(), fila, f.sku(), f.cantidad());
+                default -> hecha = false;
+            }
+            if (hecha) {
+                if (paso.motivo() == PlanEstructura.Motivo.BORRAR) dao.borrada(id);
+                else dao.enHoja(id, f.sku(), f.cantidad());
+                confirmadas++;
+            } else {
+                dao.falloFila(id, msg, ahora);
+                sinConfirmar++;
+            }
+        }
+        for (int id : malAntes) dao.falloFila(id, mf.presente(id) ? Volcador.MSG_NO_CONFIRMA : Volcador.MSG_MAL_COLOCADA, ahora);
+        for (int id : huerfanas) {
+            if (segundaEscrita && mf.presente(id)) log.warn("Ventas: la fila {} quitada en el ERP sigue en el Simulador", id);
+        }
+        log.info("Ventas: estructura del Simulador: {} operaciones escritas, {} filas confirmadas, {} sin confirmar, {} mal colocadas,"
+                + " {} renumeradas, {} quitadas", escritas, confirmadas, sinConfirmar, mal.size() + malAntes.size(), choques.size(),
+                huerfanas.size());
+        if (fallo != null && !Volcador.delContenido(fallo)) throw Volcador.parada(fallo, true);
+        return new Resultado(fin, !choques.isEmpty());
+    }
+
+    private static String columnaA(TablaHoja t, int fila) {
+        for (TablaHoja.Fila f : t.filas()) {
+            if (f.numero() != fila) continue;
+            String a = TablaHoja.texto(t.celda(f, PlanEstructura.COL_A));
+            return a == null ? null : a.strip();
+        }
+        return null;
+    }
+
+    /** La fila tiene en la G y la H el SKU (sin mayúsculas ni espacios) y la cantidad que quiere el ERP. */
+    private static boolean gyH(TablaHoja t, int fila, String sku, int cantidad) {
+        for (TablaHoja.Fila f : t.filas()) {
+            if (f.numero() != fila) continue;
+            String g = TablaHoja.texto(t.celda(f, PlanEstructura.COL_G));
+            String h = TablaHoja.texto(t.celda(f, PlanEstructura.COL_H));
+            if (g == null || sku == null || !g.strip().equalsIgnoreCase(sku.strip()) || h == null) return false;
+            try {
+                return Integer.parseInt(h.strip()) == cantidad;
+            } catch (NumberFormatException e) {
+                return false;
+            }
+        }
+        return false;
+    }
+}
