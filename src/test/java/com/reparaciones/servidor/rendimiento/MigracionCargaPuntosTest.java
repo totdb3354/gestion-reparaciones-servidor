@@ -89,6 +89,15 @@ class MigracionCargaPuntosTest {
         assertEquals(new TreeMap<>(Valores.v7().mapa()), leidos);
     }
 
+    /** Sin COLLATE la tabla temporal sale con la intercalación por defecto del MariaDB de las VMs (uca1400) y los JOIN con
+     *  Dificultad_puntos (utf8mb4_unicode_ci, crear_bd.sql) dan ERROR 1267 (P1b de preprod, 21/12). */
+    @Test void laTablaTemporalTieneLaIntercalacionDeLaBase() throws Exception {
+        String crear = sentencias(leer("migracion-carga-puntos.sql")).stream()
+                .filter(x -> x.startsWith("CREATE TEMPORARY TABLE Valores_v7")).findFirst().orElseThrow();
+        assertTrue(crear.contains("CLAVE VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"), crear);
+        assertTrue(leer("crear_bd.sql").contains("COLLATE utf8mb4_unicode_ci"));
+    }
+
     @Test void noPisaNingunValorDeDificultadPuntos() throws Exception {
         String t = String.join(";\n", sentencias(leer("migracion-carga-puntos.sql")));
         assertFalse(Pattern.compile("UPDATE Dificultad_puntos[^;]*SET[^;]*\\bPUNTOS\\s*=").matcher(t).find());
