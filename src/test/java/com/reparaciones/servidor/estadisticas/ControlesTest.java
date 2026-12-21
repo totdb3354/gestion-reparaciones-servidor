@@ -13,8 +13,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class ControlesTest {
 
     static final LocalDateTime AHORA = LocalDateTime.of(2026, 12, 15, 20, 0);
-    static final TecnicoEst A = new TecnicoEst(1, "Técnico A", Papel.REPARACION), B = new TecnicoEst(2, "Técnico B", Papel.REPARACION),
-            N = new TecnicoEst(5, "Fuera N", Papel.NO_CUENTA);
+    static final TecnicoEst A = new TecnicoEst(1, "Técnico A", Papel.TALLER), B = new TecnicoEst(2, "Técnico B", Papel.TALLER);
 
     static Controles.Control de(List<Controles.Control> c, String empieza) {
         return c.stream().filter(x -> x.control().startsWith(empieza)).findFirst().orElseThrow(() -> new AssertionError(empieza));
@@ -30,15 +29,23 @@ class ControlesTest {
         assertEquals("REVISAR", c.get(0).estado());          // los REVISAR primero
     }
 
-    @Test void otroSinComentarioYNoCuenta() {
+    @Test void otroSinComentario() {
         List<FilaTrabajo> f = new ArrayList<>();
         for (int i = 0; i < 5; i++) f.add(fila('R', 1, imeiNuevo(), LocalDateTime.of(2026, 12, 14, 10, i), "otroi13", null));
-        f.add(r(5, imeiNuevo(), LocalDateTime.of(2026, 12, 14, 10, 0), "bati13"));
-        var c = Controles.calcular(foto(AHORA, List.of(A, N), f));
+        var c = Controles.calcular(foto(AHORA, List.of(A), f));
         assertEquals("REVISAR", de(c, "«Otro» sin comentario").estado());
-        var nc = de(c, "Técnicos con «No cuenta»");
-        assertEquals("REVISAR", nc.estado());
-        assertTrue(nc.detalle().contains("Fuera N"));
+    }
+
+    @Test void yaNoHayControlDeNoCuenta() {
+        var f = foto(AHORA, List.of(A), List.of());
+        assertTrue(Controles.calcular(f).stream().noneMatch(c -> c.control().contains("No cuenta")));
+    }
+
+    @Test void elApoyoNoDisparaMuchosMenosDias() {
+        var y = new TecnicoEst(2, "Apoyo Y", Papel.APOYO);
+        List<FilaTrabajo> f = new ArrayList<>(baterias(1, LocalDate.of(2026, 10, 12), LocalDate.of(2026, 12, 15), 5));
+        f.addAll(baterias(2, LocalDate.of(2026, 10, 12), LocalDate.of(2026, 12, 7), 5));
+        assertEquals("OK", de(Controles.calcular(foto(AHORA, List.of(A, y), f)), "Técnicos con muchos menos días").estado());
     }
 
     @Test void diasLaborablesSinTrabajoYFestivos() {
@@ -64,7 +71,7 @@ class ControlesTest {
     }
 
     @Test void unTecnicoInactivoNoDisparaMuchosMenosDias() {
-        var b = new TecnicoEst(2, "Técnico B", Papel.REPARACION, false);        // se fue la semana pasada
+        var b = new TecnicoEst(2, "Técnico B", Papel.TALLER, false);        // se fue la semana pasada
         List<FilaTrabajo> f = new ArrayList<>(baterias(1, LocalDate.of(2026, 10, 12), LocalDate.of(2026, 12, 15), 5));
         f.addAll(baterias(2, LocalDate.of(2026, 10, 12), LocalDate.of(2026, 12, 7), 5));
         var x = de(Controles.calcular(foto(AHORA, List.of(A, b), f)), "Técnicos con muchos menos días");

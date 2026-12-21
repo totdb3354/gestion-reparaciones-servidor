@@ -208,11 +208,11 @@ public class RendimientoDAO {
     }
 
     /** Últimos cambios de las tablas, los objetivos, los papeles y los días que no viene (cambian niveles), con la calibración
-     *  y la igualación del día 1. Fechas como las de Logs. */
+     *  y la igualación del día 1 y los cambios desde Datos y método de Estadísticas (EDITAR_PUNTOS). Fechas como las de Logs. */
     public List<Cambio> registro(int limite) {
         return jdbc.query("SELECT FECHA, NOMBRE_USUARIO, ACCION, DETALLE FROM Log_Actividad WHERE ACCION IN"
                         + " ('PUNTOS_FILA','ESTIMACION_CARGA','OBJETIVOS_RENDIMIENTO','CALIBRACION_PUNTOS','PAPEL_ESTADISTICA',"
-                        + "'IGUALACION_GLASS','AUSENCIA')"
+                        + "'IGUALACION_GLASS','AUSENCIA','EDITAR_PUNTOS')"
                         + " ORDER BY FECHA DESC, ID_LOG DESC LIMIT ?",
                 (rs, i) -> new Cambio(rs.getTimestamp("FECHA").toLocalDateTime(), rs.getString("NOMBRE_USUARIO"),
                         rs.getString("ACCION"), rs.getString("DETALLE")), limite);

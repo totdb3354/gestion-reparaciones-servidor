@@ -6,6 +6,7 @@ import com.reparaciones.servidor.util.Jornada;
 import org.junit.jupiter.api.Test;
 
 import java.time.*;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -69,5 +70,22 @@ class EstadisticasServiceTest {
         assertNotSame(a, b);
         assertSame(b, s.foto());
         verify(dao, times(3)).trabajos();
+    }
+
+    @Test void laFotoPuntuaElGlassConLaTablaIgualada() {
+        // la foto puntúa con la tabla vigente, que la igualación del día 1 deja igualada (spec 2026-12-17 §10.3)
+        Map<String, Double> igualada = new HashMap<>(Valores.v7().mapa());
+        igualada.put("glass", 1.25);                               // factor 2: la línea de glass a la escala de reparación
+        EstadisticasDAO dao = mock(EstadisticasDAO.class);
+        when(dao.trabajos()).thenReturn(List.of(new FilaTrabajo("G1", 1, "350000000000001", LocalDateTime.of(2026, 12, 14, 10, 0), "gi14negra", null)));
+        when(dao.tecnicos()).thenReturn(List.of(new TecnicoEst(1, "Técnico A", Papel.TALLER)));
+        when(dao.festivos()).thenReturn(Map.of());
+        DificultadPuntosDAO valoresDao = mock(DificultadPuntosDAO.class);
+        when(valoresDao.getValores()).thenReturn(igualada);
+        HorarioDAO horarioDao = mock(HorarioDAO.class);
+        when(horarioDao.todos()).thenReturn(Map.of());
+        EstadisticasService servicio = new EstadisticasService(dao, valoresDao, horarioDao, new Reloj(Instant.parse("2026-12-15T10:00:00Z")));
+        Foto f = servicio.foto();
+        assertEquals(1.25, f.porDia().firstEntry().getValue().get(0).puntos(), 1e-9);
     }
 }

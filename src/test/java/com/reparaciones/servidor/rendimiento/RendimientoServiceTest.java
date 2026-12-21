@@ -67,10 +67,21 @@ class RendimientoServiceTest {
 
     @Test void conNivelesYEstimacionDeAyerSoloRehaceLaEstimacion() {
         when(dao.hayNiveles(DIC)).thenReturn(true);
+        when(dao.calibracionIntentada(DIC)).thenReturn(true);       // ya se intentó calibrar este mes
         when(dao.estimacionCalculadaEl()).thenReturn(HOY.minusDays(1));
         s.tareaHoraria();
         verify(dao, never()).guardarNiveles(any(), any(), any());
         for (TipoAsignacion t : TipoAsignacion.values()) verify(dao).guardarEstimacionErp(t, null, 0);
+    }
+
+    @Test void elPrimerIntentoDeCalibrarDelMesAvisaALaFotoYRehaceElMesAunqueNoGuardeNada() {
+        // cada intento de escribir en la tabla cuenta como cambio (puede haber escrito a medias); es una vez al mes
+        when(dao.hayNiveles(DIC)).thenReturn(true);
+        when(dao.estimacionCalculadaEl()).thenReturn(HOY);
+        s.tareaHoraria();
+        verify(logDao).insertarIntento(eq("ERP"), eq("CALIBRACION_PUNTOS"), anyString());
+        verify(estadisticas).invalidar();
+        verify(dao).guardarNiveles(eq(DIC), any(), anyMap());
     }
 
     @Test void siFallaNoRevienta() {
@@ -315,6 +326,20 @@ class RendimientoServiceTest {
         verify(logDao, never()).insertarIntento(any(), eq("CALIBRACION_PUNTOS"), any());
         verify(dao, never()).guardarNiveles(any(), any(), any());
         verifyNoInteractions(estadisticas);   // la tabla no cambia: la foto de las estadísticas sigue valiendo
+    }
+
+    @Test void siLaIgualacionFallaAMediasLaFotoSeAvisaIgualYElMesSeRehace() {
+        // calibrado este mes y sin igualación: la igualación escribe glass y se cae al escribir marco (cada UPDATE se
+        // confirma solo, así que glass ya cambió en la tabla que lee la foto de la 1.15.0)
+        mesYaCalibradoEIgualado();
+        when(dao.hayIgualacion(DIC)).thenReturn(false);
+        treintaDiasDeReparacionYDeGlass();
+        doThrow(new RuntimeException("caída")).when(puntosDao).guardarIgualado(eq("marco"), anyDouble());
+        assertDoesNotThrow(() -> s.tareaHoraria());
+        verify(puntosDao).guardarIgualado(eq("glass"), anyDouble());
+        verify(dao, never()).guardarIgualacion(any(), any());          // se reintenta en una hora
+        verify(estadisticas).invalidar();
+        verify(dao).guardarNiveles(eq(DIC), any(), anyMap());          // aunque ya hubiera niveles
     }
 
     // ── Mes por rehacer (un rehacerMes que falla se reintenta en la tarea de cada hora) ──

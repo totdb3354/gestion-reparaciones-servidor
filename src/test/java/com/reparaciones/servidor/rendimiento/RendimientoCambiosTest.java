@@ -68,6 +68,23 @@ class RendimientoCambiosTest {
         orden.verify(estadisticas).invalidar();
     }
 
+    @Test void siCambiarPuntosFallaAMediasLaFotoSeAvisaYElMesQuedaPorRehacer() {
+        doThrow(new RuntimeException("caída")).when(puntosDao).fijarAMano(eq("otro"), anyDouble());
+        assertThrows(RuntimeException.class, () -> s.cambiarPuntos(List.of(new VistasRendimiento.CambioValor("pantalla", 1.6),
+                new VistasRendimiento.CambioValor("otro", 1.3)), 7));
+        verify(puntosDao).fijarAMano("pantalla", 1.6);                 // escrito: se queda (cada UPDATE se confirma solo)
+        verify(estadisticas).invalidar();
+        verify(logDao, never()).insertar(anyInt(), any(), any());
+        verify(dao, never()).guardarNiveles(any(), any(), any());
+        // el mes queda por rehacer: la siguiente tarea de cada hora lo rehace aunque ya haya niveles
+        when(dao.hayNiveles(DIC)).thenReturn(true);
+        when(dao.calibracionIntentada(DIC)).thenReturn(true);
+        when(dao.hayIgualacion(DIC)).thenReturn(true);
+        when(dao.estimacionCalculadaEl()).thenReturn(HOY);
+        s.tareaHoraria();
+        verify(dao).guardarNiveles(eq(DIC), anyList(), anyMap());
+    }
+
     @Test void loQueNoSeMideSeCambiaSinMarcaYNoSePuedeDevolverAlErp() {
         s.cambiarPuntos(List.of(new VistasRendimiento.CambioValor("comb_segunda", 0.6)), 7);
         verify(puntosDao).actualizar("comb_segunda", 0.6);

@@ -53,7 +53,7 @@ public final class RitmoDelDia {
     private static Resultado calcularSinMemo(Foto f) {
         LocalDate hoy = f.hoy(), ayer = hoy.minusDays(1), desde8 = ayer.minusDays(7L * SEMANAS - 1);   // el día sin acabar no entra (corte = último día completo, como el programa externo)
         Set<Integer> tecs = f.tecnicos().values().stream()
-                .filter(t -> t.papel() == Papel.REPARACION || t.papel() == Papel.CRISTAL || t.papel() == Papel.POSVENTA)
+                .filter(t -> t.papel().cuentaEnEquipo())
                 .map(TecnicoEst::idTec).collect(Collectors.toSet());
         // primer cierre y puntos de cada teléfono, por técnico y día
         Map<Clave, Map<String, double[]>> tel = new HashMap<>();

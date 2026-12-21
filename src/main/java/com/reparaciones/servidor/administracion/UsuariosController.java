@@ -11,7 +11,6 @@ import com.reparaciones.servidor.idempotencia.RegistroIdempotencia;
 import com.reparaciones.servidor.model.ContadoresPendientes;
 import com.reparaciones.servidor.model.ValorTexto;
 import com.reparaciones.servidor.pedidos.CalendarioLaboral;
-import com.reparaciones.servidor.rendimiento.Grupo;
 import com.reparaciones.servidor.rendimiento.RendimientoService;
 import com.reparaciones.servidor.security.EstadoUsuarioService;
 import com.reparaciones.servidor.security.PasswordTemporal;
@@ -67,10 +66,10 @@ public class UsuariosController {
 
     public record AltaUsuarioRequest(String nombre, String nombreUsuario, List<String> roles) {}
     public record CambiarRolesRequest(List<String> roles) {}
-    public record PapelRequest(String papel) {}
+    public record PapelRequest(@Schema(allowableValues = {"TALLER", "APOYO"}) String papel) {}
 
-    static final String MSG_PAPEL_SIN_TECNICO = "Solo las personas con el rol Técnico tienen papel en las estadísticas.";
-    static final String MSG_PAPEL_NO_VALIDO = "Papel no válido.";
+    static final String MSG_PAPEL_SIN_TECNICO = "Solo las personas con el rol Técnico tienen grupo.";
+    static final String MSG_GRUPO_NO_VALIDO = "Grupo no válido.";
 
     private final UsuariosDAO           dao;
     private final UsuarioDAO            usuarioDao;
@@ -205,6 +204,8 @@ public class UsuariosController {
                 + ", ANTES: " + texto(e.marcados()) + ", DESPUES: " + texto(nuevos));
     }
 
+    /** Grupo del técnico, Taller o Apoyo (spec §9.3). Lo cambia solo el ADMIN; va al Log, avisa a las estadísticas y rehace
+     *  el mes del rendimiento. Con el mismo grupo no hace nada. */
     @PutMapping("/{idUsu}/papel-estadistica")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @ApiResponses({
@@ -212,18 +213,13 @@ public class UsuariosController {
         @ApiResponse(responseCode = "404", content = @Content),
         @ApiResponse(responseCode = "422", content = @Content)
     })
-    /** Papel en estadísticas (1.15.0) o grupo del rendimiento (carga por puntos, §9.3). PUENTE hasta que las estadísticas
-     *  pasen a un solo equipo: la columna guarda aún los cinco papeles de la 1.15.0 y el selector de grupo manda
-     *  {@code TALLER} o {@code APOYO}. {@code APOYO} es también un papel y se guarda tal cual; {@code TALLER} deja el papel
-     *  si ya es del taller (reparación o cristal) y si no lo pone en {@code REPARACION} ({@link #papelDe}). El cambio avisa
-     *  a las estadísticas, va al registro y rehace el mes del rendimiento. */
     public void cambiarPapel(@PathVariable int idUsu, @RequestBody PapelRequest req,
                              @AuthenticationPrincipal UsuarioPrincipal principal) {
         UsuariosDAO.Estado e = exigir(idUsu);
         if (e.idTec() == null || !e.marcados().contains(Rol.TECNICO))
             throw ValidacionUsuarios.regla(MSG_PAPEL_SIN_TECNICO);
         String antes = dao.papel(e.idTec());
-        Papel nuevo = papelDe(req.papel(), antes);
+        Papel nuevo = papelDe(req.papel());
         if (nuevo.name().equals(antes)) return;
         dao.cambiarPapel(e.idTec(), nuevo);
         estadisticas.invalidar();
@@ -237,18 +233,10 @@ public class UsuariosController {
         }
     }
 
-    /** El papel que se guarda: uno de los cinco de la 1.15.0, o {@code TALLER} del selector de grupo (ver
-     *  {@link #cambiarPapel}). 422 si no es ninguno. */
-    static Papel papelDe(String pedido, String antes) {
-        if (Grupo.TALLER.name().equals(pedido)) {
-            if (antes != null && Grupo.de(antes) == Grupo.TALLER) return Papel.valueOf(antes);
-            return Papel.REPARACION;
-        }
-        try {
-            return Papel.valueOf(pedido);
-        } catch (RuntimeException x) {
-            throw ValidacionUsuarios.regla(MSG_PAPEL_NO_VALIDO);
-        }
+    /** El grupo pedido; 422 si no es TALLER ni APOYO (los cinco papeles de la 1.15.0 ya no existen). */
+    static Papel papelDe(String pedido) {
+        if (pedido != null) for (Papel p : Papel.values()) if (p.name().equals(pedido)) return p;
+        throw ValidacionUsuarios.regla(MSG_GRUPO_NO_VALIDO);
     }
 
     @PatchMapping("/{idUsu}/activar")

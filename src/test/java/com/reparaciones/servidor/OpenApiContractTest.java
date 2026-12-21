@@ -827,6 +827,9 @@ class OpenApiContractTest {
         JsonNode vista = esquemas.path("UsuarioVista").path("properties");
         assertTrue(vista.has("papelEstadistica"));
         assertFalse(vista.has("esEstadistica"));
+        // un solo equipo (carga por puntos, D12): el grupo es TALLER o APOYO en la vista y en el PUT
+        assertEquals("[\"TALLER\",\"APOYO\"]", vista.path("papelEstadistica").path("enum").toString());
+        assertEquals("[\"TALLER\",\"APOYO\"]", esquemas.path("UsuariosPapelRequest").path("properties").path("papel").path("enum").toString());
     }
 
     @Test void lasRutasRetiradasYaNoExisten() throws Exception {

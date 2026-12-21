@@ -58,7 +58,7 @@ public final class Controles {
         List<String> pocos = new ArrayList<>();
         int habituales = 0;
         for (TecnicoEst t : f.tecnicos().values().stream().sorted(Comparator.comparing(TecnicoEst::nombre)).toList()) {
-            if (t.papel() == Papel.APOYO || t.papel() == Papel.NO_CUENTA) continue;
+            if (t.papel() == Papel.APOYO) continue;
             if (!t.activo()) continue;      // quien se fue (o perdió el rol) no se espera: no es un aviso de datos
             // días con trabajo de cada semana hacia atrás (en el índice por técnico solo hay días con algún evento)
             Map<Long, Integer> porSemana = new HashMap<>();
@@ -115,13 +115,6 @@ public final class Controles {
         out.add(fila("Apoyo con trabajo en las últimas 2 semanas", apoyo.values().stream().mapToLong(Long::longValue).sum(), "informativo", true,
                 apoyo.isEmpty() ? "" : apoyo.entrySet().stream().map(en -> en.getKey() + ": " + en.getValue() + " teléfonos")
                         .collect(Collectors.joining(", ")) + ". Cuentan en los teléfonos del taller, no en sus jornadas ni en sus medias"));
-
-        // 8. No cuenta
-        Map<String, Long> nc = f.deNoCuenta().stream().filter(x -> !x.cierre().toLocalDate().isBefore(hoy.minusDays(13)))
-                .collect(Collectors.groupingBy(x -> f.nombre(x.idTec()), TreeMap::new, Collectors.counting()));
-        out.add(fila("Técnicos con «No cuenta» que cierran trabajos (2 semanas)", nc.size(), "0", nc.isEmpty(),
-                nc.isEmpty() ? "" : nc.entrySet().stream().map(en -> en.getKey() + " (" + en.getValue() + " líneas)").collect(Collectors.joining(", "))
-                        + ". Su trabajo no cuenta en nada: cambiar su papel en Gestión › Usuarios si es del taller"));
 
         // 9. Trabajos sin piezas
         out.add(fila("Trabajos cerrados sin piezas en la última semana",

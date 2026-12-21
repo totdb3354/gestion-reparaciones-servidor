@@ -71,7 +71,7 @@ class UsuariosRendimientoTest {
     }
 
     private static UsuarioVista tecnico(int idUsu, String nombre, int idTec) {
-        return new UsuarioVista(idUsu, nombre, "tecnico" + idUsu, List.of("TECNICO"), true, idTec, false, "REPARACION",
+        return new UsuarioVista(idUsu, nombre, "tecnico" + idUsu, List.of("TECNICO"), true, idTec, false, "TALLER",
                 null, null, false, null, null);
     }
 

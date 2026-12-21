@@ -118,12 +118,12 @@ public class RendimientoService {
         return DiasAusente.de(ausenciaDao.entre(desde, hasta));
     }
 
-    /** Grupo de cada técnico activo con el rol Técnico (en el orden de TecnicoDAO). */
-    Map<Integer, Grupo> papeles() {
+    /** El grupo (Taller o Apoyo) de cada técnico activo con el rol Técnico (en el orden de TecnicoDAO). */
+    Map<Integer, Papel> papeles() {
         Map<Integer, String> guardados = dao.papeles();
-        Map<Integer, Grupo> out = new LinkedHashMap<>();
+        Map<Integer, Papel> out = new LinkedHashMap<>();
         for (Tecnico t : tecnicoDao.getAllActivos())
-            out.put(t.getIdTec(), Grupo.de(guardados.get(t.getIdTec())));
+            out.put(t.getIdTec(), Papel.de(guardados.get(t.getIdTec())));
         return out;
     }
 
@@ -277,7 +277,8 @@ public class RendimientoService {
 
     /** Cada hora (TareaRendimiento): calibración e igualación de glass (una vez al mes), base del mes y estimación del día si
      *  faltan. La calibración y la igualación van fuera de «si no hay niveles»: si algo rehízo el mes el día 1 antes que la
-     *  tarea (un cambio de grupo, por ejemplo), se hacen igual, y si cambian la tabla se rehace el mes. También se rehace si
+     *  tarea (un cambio de grupo, por ejemplo), se hacen igual, y si intentan cambiar la tabla (aunque fallen a medias o no
+     *  guarden nada: una vez al mes) se avisa a la foto de las estadísticas y se rehace el mes. También se rehace si
      *  quedó por rehacer ({@link #apuntarRehacer()}). La calibración se intenta una vez al mes aunque no guarde nada (ninguna
      *  clave con 30 casos), y la igualación va detrás de ese intento. Cada paso va por separado: si uno falla se apunta y los
      *  demás siguen (sin calibrar quedan los últimos valores). Nunca lanza. */
@@ -294,8 +295,8 @@ public class RendimientoService {
         try {
             calibrado = calibradoEsteMes() || dao.calibracionIntentada(mes);
             if (!calibrado) {
+                cambioTabla = true;                 // pase lo que pase, puede haber escrito algo (autocommit)
                 calibrar();
-                cambioTabla = calibradoEsteMes();   // sin casos no guarda nada
                 calibrado = true;
                 dao.apuntarCalibracion(mes);        // y no se repite cada hora
             }
@@ -303,11 +304,11 @@ public class RendimientoService {
             log.warn("Rendimiento: la calibración falló; se siguen usando los últimos valores", e);
         }
         try {
-            if (calibrado && !dao.hayIgualacion(mes)) { igualarGlass(mes); cambioTabla = true; }   // después de calibrar
+            if (calibrado && !dao.hayIgualacion(mes)) { cambioTabla = true; igualarGlass(mes); }   // después de calibrar
         } catch (RuntimeException e) {
             log.warn("Rendimiento: la igualación de glass falló; se reintenta en una hora", e);
         }
-        if (cambioTabla) estadisticas.invalidar();   // ya escrito: la foto nueva verá los valores nuevos
+        if (cambioTabla) estadisticas.invalidar();   // ya escrito (o a medias): la foto nueva verá lo que haya
         boolean pendiente = rehacerPendiente.getAndSet(false);
         if (!hayNiveles || cambioTabla || pendiente) {
             try {
@@ -337,7 +338,7 @@ public class RendimientoService {
         Map<Integer, RendimientoDAO.NivelGuardado> niv = new LinkedHashMap<>(dao.niveles(YearMonth.from(hoy)));
         niv.keySet().retainAll(activos);   // los inactivos salen de la mediana desde el siguiente cálculo (spec §7)
         Double med = Niveles.medianaTaller(niv.values().stream().filter(n -> !n.usaMediana())
-                .map(n -> new Niveles.Propio(Grupo.de(n.papel()), n.nivel(), n.jornadas())).toList(),
+                .map(n -> new Niveles.Propio(Papel.de(n.papel()), n.nivel(), n.jornadas())).toList(),
                 dao.parametros().minEquipo());
         double mediana = med == null ? 0 : med;
         Map<Integer, Double> cien = new LinkedHashMap<>();
@@ -386,12 +387,12 @@ public class RendimientoService {
         Map<Integer, Niveles.Ritmo> sem = iniSem.isAfter(ayer) ? Map.of() : Niveles.ritmo(ev, h, fest, iniSem, ayer, aus);
         Map<Integer, Niveles.Ritmo> semAnt = Niveles.ritmo(ev, h, fest, iniSemAnt, iniSem.minusDays(1), aus);
         Map<Integer, RendimientoDAO.NivelGuardado> niv = dao.niveles(YearMonth.from(hoy));
-        Map<Integer, Grupo> pap = papeles();
+        Map<Integer, Papel> pap = papeles();
         Map<Integer, Horario> vigentes = horarioDao.vigentes(hoy);
         Niveles.Parametros p = dao.parametros();
         List<Tecnico> tecnicos = tecnicoDao.getAllActivos();
         // apoyo: también los inactivos, porque su trabajo pasado sigue fuera de la línea «Taller»
-        Set<Integer> apoyo = dao.papeles().entrySet().stream().filter(e -> Grupo.de(e.getValue()) == Grupo.APOYO)
+        Set<Integer> apoyo = dao.papeles().entrySet().stream().filter(e -> Papel.de(e.getValue()) == Papel.APOYO)
                 .map(Map.Entry::getKey).collect(Collectors.toSet());
         Predicate<Evento> delEquipo = e -> !apoyo.contains(e.idTec());
         java.text.Collator orden = java.text.Collator.getInstance(new Locale("es"));
@@ -399,7 +400,7 @@ public class RendimientoService {
         List<VistaTecnicos.FilaApoyo> filasApoyo = new ArrayList<>();
         for (Tecnico t : tecnicos) {
             int id = t.getIdTec();
-            if (pap.get(id) == Grupo.APOYO) {
+            if (pap.get(id) == Papel.APOYO) {
                 Predicate<Evento> suyo = e -> e.idTec() == id;
                 filasApoyo.add(new VistaTecnicos.FilaApoyo(id, t.getNombre(),
                         puntos(ev, suyo, iniMes, ayer), telefonos(ev, suyo, iniMes, ayer).size(),
@@ -523,7 +524,7 @@ public class RendimientoService {
         for (int id : ids) {
             Niveles.Ritmo x = r.getOrDefault(id, new Niveles.Ritmo(0, 0, 0, 0));
             out.add(new VistasRendimiento.RitmoTecnico(id, nombres.getOrDefault(id, "Técnico " + id),
-                    Grupo.de(papeles.get(id)).name(), x.puntos(), x.jornadas(), x.puntosExtra(), x.horasExtra()));
+                    Papel.de(papeles.get(id)).name(), x.puntos(), x.jornadas(), x.puntosExtra(), x.horasExtra()));
         }
         return out;
     }
@@ -584,27 +585,37 @@ public class RendimientoService {
                 throw regla(c.clave() + " no se mide por tiempo: no tiene valor del ERP al que volver.");
         }
         StringBuilder det = new StringBuilder();
-        for (VistasRendimiento.CambioValor c : cambios) {
-            DificultadPuntosDAO.FilaPuntos f = filas.get(c.clave());
-            boolean medible = IgualacionGlass.calculaElErp(c.clave());
-            String antes = Formato.num(f.puntos()) + (f.aMano() ? " (a mano)" : "");
-            if (c.puntos() == null) {
-                if (!f.aMano()) continue;
-                puntosDao.quitarAMano(c.clave());
-                double vuelta = f.puntosErp() == null ? f.puntos() : f.puntosErp();
-                anotar(det, c.clave(), antes, Formato.num(vuelta) + " (ERP)");
-            } else if (medible) {
-                if (f.aMano() && Math.abs(f.puntos() - c.puntos()) < 0.0005) continue;
-                puntosDao.fijarAMano(c.clave(), c.puntos());
-                anotar(det, c.clave(), antes, Formato.num(c.puntos()) + " (a mano)");
-            } else {
-                if (Math.abs(f.puntos() - c.puntos()) < 0.0005) continue;
-                puntosDao.actualizar(c.clave(), c.puntos());
-                anotar(det, c.clave(), antes, Formato.num(c.puntos()));
+        boolean escrito = false;
+        try {
+            for (VistasRendimiento.CambioValor c : cambios) {
+                DificultadPuntosDAO.FilaPuntos f = filas.get(c.clave());
+                boolean medible = IgualacionGlass.calculaElErp(c.clave());
+                String antes = Formato.num(f.puntos()) + (f.aMano() ? " (a mano)" : "");
+                if (c.puntos() == null) {
+                    if (!f.aMano()) continue;
+                    puntosDao.quitarAMano(c.clave());
+                    escrito = true;
+                    double vuelta = f.puntosErp() == null ? f.puntos() : f.puntosErp();
+                    anotar(det, c.clave(), antes, Formato.num(vuelta) + " (ERP)");
+                } else if (medible) {
+                    if (f.aMano() && Math.abs(f.puntos() - c.puntos()) < 0.0005) continue;
+                    puntosDao.fijarAMano(c.clave(), c.puntos());
+                    escrito = true;
+                    anotar(det, c.clave(), antes, Formato.num(c.puntos()) + " (a mano)");
+                } else {
+                    if (Math.abs(f.puntos() - c.puntos()) < 0.0005) continue;
+                    puntosDao.actualizar(c.clave(), c.puntos());
+                    escrito = true;
+                    anotar(det, c.clave(), antes, Formato.num(c.puntos()));
+                }
             }
+        } catch (RuntimeException e) {
+            if (escrito) apuntarRehacer();   // lo escrito se queda (cada UPDATE se confirma solo): la tarea de cada hora rehace el mes
+            throw e;
+        } finally {
+            if (escrito) estadisticas.invalidar();   // la foto de la 1.15.0 lee la misma tabla: verá lo que haya
         }
         if (det.length() == 0) return;
-        estadisticas.invalidar();   // ya escrito (cada UPDATE se confirma solo): la foto nueva verá los valores nuevos
         logDao.insertar(idUsu, "PUNTOS_FILA", det.toString());
         rehacerMes(YearMonth.from(hoy()));   // si falla, los valores quedan guardados y el mes queda por rehacer (tarea de cada hora)
     }
@@ -690,10 +701,10 @@ public class RendimientoService {
         Map<Integer, RendimientoDAO.NivelGuardado> niv = new LinkedHashMap<>(dao.niveles(YearMonth.from(hoy())));
         niv.keySet().retainAll(idsActivos);
         Map<Integer, Niveles.Ritmo> ritmos = new HashMap<>();
-        Map<Integer, Grupo> papeles = new LinkedHashMap<>();
+        Map<Integer, Papel> papeles = new LinkedHashMap<>();
         niv.forEach((id, n) -> {
             ritmos.put(id, new Niveles.Ritmo(n.puntos(), n.jornadas(), 0, 0));
-            papeles.put(id, Grupo.de(n.papel()));
+            papeles.put(id, Papel.de(n.papel()));
         });
         Map<Integer, Niveles.Nivel> nuevos = new HashMap<>();
         for (Niveles.Nivel n : Niveles.calcular(ritmos, papeles, p)) nuevos.put(n.idTec(), n);

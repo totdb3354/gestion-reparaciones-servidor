@@ -19,6 +19,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
@@ -26,9 +27,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-/** Papel en estadísticas (1.15.0, spec estadísticas base §4.6 y §6.1) y grupo del rendimiento (spec
- *  2026-12-17-carga-por-puntos §9.3) desde Gestión › Usuarios. Hasta que las estadísticas pasen a un solo equipo, los dos
- *  van por el mismo PUT y la misma columna: el selector de grupo manda TALLER o APOYO (ver UsuariosController#cambiarPapel). */
+/** Grupo del técnico, Taller o Apoyo (spec 2026-12-17-carga-por-puntos §9.3, D12 y D13), desde Gestión › Usuarios. Lo
+ *  usan las estadísticas de la 1.15.0 y el rendimiento: un solo PUT y una sola columna. */
 class PapelEstadisticaTest {
 
     final UsuariosDAO dao = mock(UsuariosDAO.class);
@@ -46,60 +46,63 @@ class PapelEstadisticaTest {
         when(rendimiento.hoy()).thenReturn(LocalDate.of(2026, 12, 16));
     }
 
-    @Test void cambiaElPapelLoApuntaYAvisaALasEstadisticas() {
-        tecnico("REPARACION");
-        ctl.cambiarPapel(11, new UsuariosController.PapelRequest("POSVENTA"), admin);
-        verify(dao).cambiarPapel(21, Papel.POSVENTA);
-        verify(est).invalidar();
-        verify(logDao).insertar(1, "PAPEL_ESTADISTICA", "ID_USU: 11, NOMBRE: Persona A, ANTES: REPARACION, DESPUES: POSVENTA");
-    }
-
-    @Test void cambiaElPapelLoApuntaYRehaceElMes() {
-        tecnico("REPARACION");
+    @Test void cambiaElGrupoLoApuntaAvisaYRehaceElMes() {
+        tecnico("TALLER");
         ctl.cambiarPapel(11, new UsuariosController.PapelRequest("APOYO"), admin);
         verify(dao).cambiarPapel(21, Papel.APOYO);
+        verify(est).invalidar();
         verify(rendimiento).rehacerMes(YearMonth.of(2026, 12));
-        verify(logDao).insertar(1, "PAPEL_ESTADISTICA", "ID_USU: 11, NOMBRE: Persona A, ANTES: REPARACION, DESPUES: APOYO");
+        verify(logDao).insertar(1, "PAPEL_ESTADISTICA", "ID_USU: 11, NOMBRE: Persona A, ANTES: TALLER, DESPUES: APOYO");
     }
 
-    @Test void sinRolTecnicoOPapelRaroEs422() {
+    @Test void delApoyoAlTallerTambien() {
+        tecnico("APOYO");
+        ctl.cambiarPapel(11, new UsuariosController.PapelRequest("TALLER"), admin);
+        verify(dao).cambiarPapel(21, Papel.TALLER);
+        verify(est).invalidar();
+        verify(rendimiento).rehacerMes(YearMonth.of(2026, 12));
+        verify(logDao).insertar(1, "PAPEL_ESTADISTICA", "ID_USU: 11, NOMBRE: Persona A, ANTES: APOYO, DESPUES: TALLER");
+    }
+
+    @Test void sinRolTecnicoOGrupoRaroEs422() {
         when(dao.estado(12)).thenReturn(Optional.of(new UsuariosDAO.Estado(12, "Persona B", Set.of(Rol.LOGISTICA), true, null)));
         var e1 = assertThrows(ResponseStatusException.class, () -> ctl.cambiarPapel(12, new UsuariosController.PapelRequest("APOYO"), admin));
         assertEquals(422, e1.getStatusCode().value());
+        assertEquals("Solo las personas con el rol Técnico tienen grupo.", e1.getReason());
         when(dao.estado(11)).thenReturn(Optional.of(new UsuariosDAO.Estado(11, "Persona A", Set.of(Rol.TECNICO), true, 21)));
-        var e2 = assertThrows(ResponseStatusException.class, () -> ctl.cambiarPapel(11, new UsuariosController.PapelRequest("JEFE"), admin));
-        assertEquals(422, e2.getStatusCode().value());
-        assertEquals("Papel no válido.", e2.getReason());
+        for (String raro : java.util.Arrays.asList("JEFE", null)) {
+            var e2 = assertThrows(ResponseStatusException.class, () -> ctl.cambiarPapel(11, new UsuariosController.PapelRequest(raro), admin));
+            assertEquals(422, e2.getStatusCode().value());
+            assertEquals("Grupo no válido.", e2.getReason());
+        }
         verify(dao, never()).cambiarPapel(anyInt(), any());
     }
 
-    @Test void elTallerDelSelectorDeGrupoDejaElPapelSiYaEsDelTaller() {
-        tecnico("CRISTAL");
-        ctl.cambiarPapel(11, new UsuariosController.PapelRequest("TALLER"), admin);
+    @Test void posventaYaNoEsUnGrupo() {
+        tecnico("TALLER");
+        for (String viejo : List.of("POSVENTA", "REPARACION", "CRISTAL", "NO_CUENTA")) {
+            var e = assertThrows(ResponseStatusException.class,
+                    () -> ctl.cambiarPapel(11, new UsuariosController.PapelRequest(viejo), admin));
+            assertEquals(422, e.getStatusCode().value());
+            assertEquals("Grupo no válido.", e.getReason());
+        }
         verify(dao, never()).cambiarPapel(anyInt(), any());
-        verifyNoInteractions(logDao, est, rendimiento);
-    }
-
-    @Test void elTallerDelSelectorDeGrupoPoneReparacionAQuienNoEsDelTaller() {
-        tecnico("NO_CUENTA");
-        ctl.cambiarPapel(11, new UsuariosController.PapelRequest("TALLER"), admin);
-        verify(dao).cambiarPapel(21, Papel.REPARACION);
-        verify(est).invalidar();
-        verify(rendimiento).rehacerMes(YearMonth.of(2026, 12));
-        verify(logDao).insertar(1, "PAPEL_ESTADISTICA", "ID_USU: 11, NOMBRE: Persona A, ANTES: NO_CUENTA, DESPUES: REPARACION");
+        verify(rendimiento, never()).rehacerMes(any());
     }
 
     @Test void elMismoPapelNoEscribeNada() {
-        tecnico("CRISTAL");
-        ctl.cambiarPapel(11, new UsuariosController.PapelRequest("CRISTAL"), admin);
+        tecnico("TALLER");
+        ctl.cambiarPapel(11, new UsuariosController.PapelRequest("TALLER"), admin);
         tecnico("APOYO");
         ctl.cambiarPapel(11, new UsuariosController.PapelRequest("APOYO"), admin);
         verify(dao, never()).cambiarPapel(anyInt(), any());
+        verify(rendimiento, never()).rehacerMes(any());
+        verify(est, never()).invalidar();
         verifyNoInteractions(logDao, est, rendimiento);
     }
 
     @Test void siRehacerFallaElPapelQuedaGuardado() {
-        tecnico("REPARACION");
+        tecnico("TALLER");
         when(rendimiento.rehacerMes(any())).thenThrow(new RuntimeException("sin base"));
         assertDoesNotThrow(() -> ctl.cambiarPapel(11, new UsuariosController.PapelRequest("APOYO"), admin));
         verify(dao).cambiarPapel(21, Papel.APOYO);
@@ -122,7 +125,7 @@ class PapelEstadisticaTest {
         when(rs.getString("NOMBRE")).thenReturn("Persona A");
         when(rs.getString("NOMBRE_USUARIO")).thenReturn("a");
         when(rs.getBoolean("ACTIVO")).thenReturn(true);
-        when(rs.getString("PAPEL_ESTADISTICA")).thenReturn("CRISTAL");
+        when(rs.getString("PAPEL_ESTADISTICA")).thenReturn("APOYO");
         when(rs.getString("ROLES")).thenReturn("LOGISTICA", "TECNICO");
         when(jdbc.query(anyString(), any(org.springframework.jdbc.core.RowMapper.class))).thenAnswer(inv -> {
             var m = (org.springframework.jdbc.core.RowMapper<UsuarioVista>) inv.getArgument(1);
@@ -130,6 +133,6 @@ class PapelEstadisticaTest {
         });
         var l = new UsuariosDAO(jdbc).listar();
         assertNull(l.get(0).papelEstadistica());
-        assertEquals("CRISTAL", l.get(1).papelEstadistica());
+        assertEquals("APOYO", l.get(1).papelEstadistica());
     }
 }

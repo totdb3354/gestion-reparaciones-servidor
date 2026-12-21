@@ -1,8 +1,8 @@
 package com.reparaciones.servidor.rendimiento;
 
+import com.reparaciones.servidor.estadisticas.DiaDeLinea;
 import com.reparaciones.servidor.estadisticas.Evento;
 import com.reparaciones.servidor.estadisticas.Jornadas;
-import com.reparaciones.servidor.estadisticas.Tarea;
 import com.reparaciones.servidor.estadisticas.Valores;
 
 import java.time.LocalDate;
@@ -18,9 +18,10 @@ public final class IgualacionGlass {
     private IgualacionGlass() {}
 
     public static final List<String> CLAVES = List.of("glass", "marco", "laser");
-    public static final double MIN_JORNADAS_DIA = 0.5;
-    public static final double MAX_GLASS_EN_REPARACION = 0.10;
-    public static final double MIN_LINEA_GLASS = 0.90;
+    /** Los umbrales del tipo de día, los de {@link DiaDeLinea} (aquí como alias). */
+    public static final double MIN_JORNADAS_DIA = DiaDeLinea.MIN_JORNADAS_DIA;
+    public static final double MAX_GLASS_EN_REPARACION = DiaDeLinea.MAX_GLASS_EN_REPARACION;
+    public static final double MIN_LINEA_GLASS = DiaDeLinea.MIN_LINEA_GLASS;
     public static final int MIN_DIAS = 30;
 
     public record Medida(Double r, Double g, int diasR, int diasG) {
@@ -36,12 +37,12 @@ public final class IgualacionGlass {
     }
 
     static boolean esGlass(Evento e) {
-        return e.tarea() == Tarea.GLASS || e.tarea() == Tarea.MARCO || e.tarea() == Tarea.LASER;
+        return DiaDeLinea.esGlass(e);
     }
 
     /** Línea de glass: glass, marco, láser y lo que acompaña a un trabajo G (abrir, cerrar). */
     static boolean deLineaGlass(Evento e) {
-        return esGlass(e) || e.clase() == 'G';
+        return DiaDeLinea.deLineaGlass(e);
     }
 
     /** Días de un técnico del equipo en horario laboral, de MIN_JORNADAS_DIA o más, sin los días que no viene. Un día de
@@ -59,16 +60,12 @@ public final class IgualacionGlass {
         for (List<Evento> dia : porDia.values()) {
             Evento uno = dia.get(0);
             double jornadas = horarios.de(uno.idTec(), uno.dia()).horasDe(uno.dia().getDayOfWeek()) / Jornadas.HORAS_JORNADA;
-            if (jornadas < MIN_JORNADAS_DIA) continue;
-            double total = 0, glass = 0, linea = 0;
-            for (Evento e : dia) {
-                total += e.puntos();
-                if (esGlass(e)) glass += e.puntos();
-                if (deLineaGlass(e)) linea += e.puntos();
-            }
-            if (total <= 0) continue;
-            if (glass / total <= MAX_GLASS_EN_REPARACION) { pR += total; jR += jornadas; dR++; }
-            else if (linea / total >= MIN_LINEA_GLASS) { pG += total; jG += jornadas; dG++; }
+            DiaDeLinea.Tipo tipo = DiaDeLinea.de(dia, jornadas);
+            if (tipo == null || tipo == DiaDeLinea.Tipo.MIXTO) continue;
+            double total = 0;
+            for (Evento e : dia) total += e.puntos();
+            if (tipo == DiaDeLinea.Tipo.REPARACION) { pR += total; jR += jornadas; dR++; }
+            else { pG += total; jG += jornadas; dG++; }
         }
         return new Medida(jR > 0 ? pR / jR : null, jG > 0 ? pG / jG : null, dR, dG);
     }
