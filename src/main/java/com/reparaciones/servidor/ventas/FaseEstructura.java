@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /** Fase de estructura del {@link Volcador}: crea, inserta, borra y cambia las filas de los pedidos del ERP (cola = Venta_fila con
@@ -89,6 +90,13 @@ final class FaseEstructura {
      *  necesitaba escribir y, si se escribió, relee para confirmar. */
     Resultado pasar(int idPestana, Datos d, Lectura l, LocalDateTime ahora, Lector lector) throws Volcador.Parada, InterruptedException {
         Marcas m = l.marcas();
+        int antesDeAdoptar = d.pendientes().size();
+        Map<Integer, String> adoptados = new HashMap<>();
+        d = numeroDeLaHoja(d, l, ahora, adoptados);
+        if (d.pendientes().isEmpty()) {
+            log.info("Ventas: estructura del Simulador: {} filas con otro Order id en la hoja", antesDeAdoptar);
+            return new Resultado(l, !adoptados.isEmpty());
+        }
         PlanEstructura.Plan plan = PlanEstructura.de(d.pendientes(), d.delPedido(), m, l.t(), d.cabeceras());
         // Una fila por crear que ya tiene marca la insertó una pasada que no llegó a confirmarla: si está fuera de su pedido, no
         // se da por buena; se borra y se vuelve a insertar.
@@ -106,7 +114,7 @@ final class FaseEstructura {
 
         // La base antes que la hoja: si la escritura falla, la pasada siguiente ya parte del número nuevo.
         for (PlanEstructura.Renumeracion r : plan.renumerar()) dao.renumerar(r.idVenta(), r.nuevo(), r.anterior());
-        boolean renumerado = !plan.renumerar().isEmpty();
+        boolean renumerado = !plan.renumerar().isEmpty() || !adoptados.isEmpty();
         boolean escrito = false;
         if (!ops.isEmpty()) {
             try {
@@ -133,7 +141,7 @@ final class FaseEstructura {
         int apuntadas = 0;
         for (PlanEstructura.Paso paso : plan.pasos()) {
             int id = paso.fila().idVFila();
-            if (paso.op() == null && !malAntes.contains(id) && !yaEsta.contains(id) && apuntar(paso, ahora)) apuntadas++;
+            if (paso.op() == null && !malAntes.contains(id) && !yaEsta.contains(id) && apuntar(paso, l, ahora)) apuntadas++;
         }
         if (!escrito && yaEsta.isEmpty()) {
             if (!ops.isEmpty() || apuntadas > 0) log.info("Ventas: estructura del Simulador: {} operaciones sin escribir, {} filas apuntadas",
@@ -144,11 +152,69 @@ final class FaseEstructura {
         return new Resultado(r.lectura(), renumerado || r.renumerado());
     }
 
-    /** Apunta un paso sin operación. Devuelve si había algo que apuntar. */
-    private boolean apuntar(PlanEstructura.Paso paso, LocalDateTime ahora) {
+    /** Un pedido nuevo cuyas filas marcadas tienen en la A otro número que el de la base (p. ej. una renumeración que llegó a la
+     *  hoja pero se deshizo en la base, o una A cambiada a mano): si es un número libre (solo cifras, en ninguna fila sin marca y
+     *  de ningún otro pedido de la base), el ERP lo adopta (base primero) y sigue; si no, sus filas marcadas quedan en conflicto en
+     *  la A (lo resuelve una persona) y las demás fallan. Devuelve los datos con los números adoptados y sin esos pedidos. */
+    private Datos numeroDeLaHoja(Datos d, Lectura l, LocalDateTime ahora, Map<Integer, String> adoptados) {
+        List<PlanEstructura.ADistinta> distintas = PlanEstructura.aDistinta(d.pendientes(), d.delPedido(), l.marcas(), l.t());
+        if (distintas.isEmpty()) return d;
+        Map<Integer, String> enConflicto = new HashMap<>();
+        for (PlanEstructura.ADistinta a : distintas) {
+            Optional<Integer> otro = a.adoptable() ? dao.idVentaDe(a.numeroHoja()) : Optional.empty();
+            if (a.adoptable() && (otro.isEmpty() || otro.get() == a.idVenta())) {
+                dao.renumerar(a.idVenta(), a.numeroHoja(), a.numeroBase());
+                adoptados.put(a.idVenta(), a.numeroHoja());
+                log.warn("Ventas: el pedido {} del ERP tiene otro Order id en el Simulador (libre): se adopta", a.idVenta());
+            } else {
+                enConflicto.put(a.idVenta(), a.numeroHoja());
+                log.warn("Ventas: el pedido {} del ERP tiene otro Order id en el Simulador: conflicto en la A", a.idVenta());
+            }
+        }
+        List<VentaFila> pendientes = new ArrayList<>();
+        for (VentaFila f : d.pendientes()) {
+            String hoja = enConflicto.get(f.idVenta());
+            if (hoja == null) {
+                pendientes.add(conNumero(f, adoptados));
+            } else if (f.estado() == VentaFila.EstadoFila.CREAR && l.marcas().filas().containsKey(f.idVFila())) {
+                dao.conflictoFila(f.idVFila(), "A", hoja, ahora);
+            } else {
+                dao.falloFila(f.idVFila(), Volcador.MSG_ORDER_ID_DISTINTO, ahora);
+            }
+        }
+        List<VentaFila> delPedido = d.delPedido().stream().map(f -> conNumero(f, adoptados)).toList();
+        Map<Integer, PlanEstructura.CabeceraAlta> cabeceras = new HashMap<>(d.cabeceras());
+        for (Map.Entry<Integer, String> e : adoptados.entrySet()) {
+            PlanEstructura.CabeceraAlta c = cabeceras.get(e.getKey());
+            if (c != null) cabeceras.put(e.getKey(), new PlanEstructura.CabeceraAlta(e.getValue(), c.cliente(), c.fecha()));
+        }
+        return new Datos(pendientes, delPedido, cabeceras);
+    }
+
+    private static VentaFila conNumero(VentaFila f, Map<Integer, String> numeros) {
+        String n = numeros.get(f.idVenta());
+        if (n == null) return f;
+        return new VentaFila(f.idVFila(), f.idVenta(), n, f.idFila(), f.sku(), f.cantidad(), f.orden(), f.estado(), f.skuHoja(),
+                f.cantidadHoja(), f.pendienteDesde(), f.intentos(), f.conflictoEn());
+    }
+
+    /** Apunta un paso sin operación. Una fila por crear ya marcada solo se da por buena con su Order id en la A (si no, conflicto
+     *  en la A; fuera de la ventana, espera). Devuelve si había algo que apuntar. */
+    private boolean apuntar(PlanEstructura.Paso paso, Lectura l, LocalDateTime ahora) {
         VentaFila f = paso.fila();
         switch (paso.motivo()) {
-            case YA_ESTA -> dao.enHoja(f.idVFila(), f.sku(), f.cantidad());
+            case YA_ESTA -> {
+                Integer fila = l.marcas().filas().get(f.idVFila());
+                if (f.estado() != VentaFila.EstadoFila.CREAR) {
+                    dao.enHoja(f.idVFila(), f.sku(), f.cantidad());
+                } else if (fila == null || !enVentana(l.t(), fila)) {
+                    dao.falloFila(f.idVFila(), Volcador.MSG_FUERA_DE_VENTANA, ahora);
+                } else if (!mismoNumero(columnaA(l.t(), fila), f.orderId())) {
+                    dao.conflictoFila(f.idVFila(), "A", columnaA(l.t(), fila), ahora);
+                } else {
+                    dao.enHoja(f.idVFila(), f.sku(), f.cantidad());
+                }
+            }
             case YA_NO_ESTA -> dao.borrada(f.idVFila());
             case ADOPTAR -> dao.adoptarHoja(f.idVFila(), paso.skuLeido(), paso.cantidadLeida());
             case CONFLICTO -> dao.conflictoFila(f.idVFila(), paso.columna(), paso.valorHoja(), ahora);
@@ -204,10 +270,19 @@ final class FaseEstructura {
         for (int id : mal) segunda.add(new OpHoja.Borrar(m.filas().get(id)));
         for (int id : huerfanas) segunda.add(new OpHoja.Borrar(m.filas().get(id)));
         Map<Integer, String> numeroNuevo = new HashMap<>();
+        List<PlanEstructura.Renumeracion> aplicadas = new ArrayList<>();
         for (PlanEstructura.Renumeracion r : choques) {
+            List<OpHoja> suyas = PlanEstructura.renumerarFilas(r, deNuevos, m, despues.t());
+            if (suyas.isEmpty()) {
+                // ninguna fila suya en la ventana con el número anterior (A cambiada a mano o fuera): no se cambia la base; sus
+                // filas no se confirman (la A no es su número) y la pasada siguiente decide
+                log.warn("Ventas: el pedido {} del ERP choca pero no tiene filas que renumerar: no se renumera", r.idVenta());
+                continue;
+            }
             dao.renumerar(r.idVenta(), r.nuevo(), r.anterior());
             numeroNuevo.put(r.idVenta(), r.nuevo());
-            segunda.addAll(PlanEstructura.renumerarFilas(r, deNuevos, m, despues.t()));
+            aplicadas.add(r);
+            segunda.addAll(suyas);
             log.warn("Ventas: el Order id del pedido {} del ERP ha aparecido a la vez en otra fila: se renumera", r.idVenta());
         }
         boolean segundaEscrita = false;
@@ -219,8 +294,8 @@ final class FaseEstructura {
             } catch (IOException e) {
                 fallo = e;
                 log.warn("Ventas: no se pudo arreglar lo escrito ({} operaciones); se deshacen {} renumeraciones", segunda.size(),
-                        choques.size());
-                for (PlanEstructura.Renumeracion r : choques) dao.renumerar(r.idVenta(), r.anterior(), r.nuevo());
+                        aplicadas.size());
+                for (PlanEstructura.Renumeracion r : aplicadas) dao.deshacerRenumerar(r.idVenta(), r.anterior(), r.nuevo());
             }
         }
         Lectura fin = segundaEscrita ? lector.leer() : despues;
@@ -230,9 +305,7 @@ final class FaseEstructura {
         for (PlanEstructura.Paso paso : plan.pasos()) {
             VentaFila y = paso.fila();
             if (!yaEsta.contains(y.idVFila())) continue;
-            Integer fila = mf.filas().get(y.idVFila());
-            String nuevo = numeroNuevo.get(y.idVenta());
-            if (fila != null && (nuevo == null || segundaEscrita && nuevo.equals(columnaA(fin.t(), fila)))) {
+            if (conSuNumero(y, actual, numeroNuevo, segundaEscrita, fin)) {
                 dao.enHoja(y.idVFila(), y.sku(), y.cantidad());
                 confirmadas++;
             } else {
@@ -251,12 +324,11 @@ final class FaseEstructura {
             boolean hecha;
             switch (paso.motivo()) {
                 case INSERTAR -> {
-                    String nuevo = numeroNuevo.get(f.idVenta());
                     if (mal.contains(id)) {
                         hecha = false;
                         if (!mf.presente(id)) msg = Volcador.MSG_MAL_COLOCADA;
                     } else {
-                        hecha = fila != null && (nuevo == null || segundaEscrita && nuevo.equals(columnaA(fin.t(), fila)));
+                        hecha = conSuNumero(f, actual, numeroNuevo, segundaEscrita, fin);
                     }
                 }
                 case BORRAR -> hecha = !mf.presente(id);
@@ -279,10 +351,31 @@ final class FaseEstructura {
             if (segundaEscrita && mf.presente(id)) log.warn("Ventas: la fila {} quitada en el ERP sigue en el Simulador", id);
         }
         log.info("Ventas: estructura del Simulador: {} operaciones escritas, {} filas confirmadas, {} sin confirmar, {} mal colocadas,"
-                + " {} renumeradas, {} quitadas", escritas, confirmadas, sinConfirmar, mal.size() + malAntes.size(), choques.size(),
+                + " {} renumeradas, {} quitadas", escritas, confirmadas, sinConfirmar, mal.size() + malAntes.size(), aplicadas.size(),
                 huerfanas.size());
         if (fallo != null && !Volcador.delContenido(fallo)) throw Volcador.parada(fallo, true);
-        return new Resultado(fin, !choques.isEmpty());
+        return new Resultado(fin, !aplicadas.isEmpty());
+    }
+
+    /** Una fila por crear se da por buena si tiene marca única en la última lectura y en su A el Order id actual del pedido: el
+     *  nuevo si se renumeró en esta pasada (y la hoja lo recibió), si no el de la base. */
+    private static boolean conSuNumero(VentaFila f, Map<Integer, VentaFila> actual, Map<Integer, String> numeroNuevo,
+                                       boolean segundaEscrita, Lectura fin) {
+        Integer fila = fin.marcas().filas().get(f.idVFila());
+        if (fila == null) return false;
+        String nuevo = numeroNuevo.get(f.idVenta());
+        if (nuevo != null && !segundaEscrita) return false;
+        VentaFila deBase = actual.getOrDefault(f.idVFila(), f);
+        return mismoNumero(columnaA(fin.t(), fila), nuevo != null ? nuevo : deBase.orderId());
+    }
+
+    private static boolean mismoNumero(String a, String orderId) {
+        return a != null && orderId != null && a.equals(orderId.strip());
+    }
+
+    private static boolean enVentana(TablaHoja t, int fila) {
+        for (TablaHoja.Fila f : t.filas()) if (f.numero() == fila) return true;
+        return false;
     }
 
     private static String columnaA(TablaHoja t, int fila) {

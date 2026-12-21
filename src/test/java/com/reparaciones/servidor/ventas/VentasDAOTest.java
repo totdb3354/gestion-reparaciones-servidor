@@ -443,6 +443,22 @@ class VentasDAOTest {
                 contains("ID_FILA IN (SELECT ID_FILA FROM Venta_linea WHERE ID_VENTA = ?)")), eq("7002"), eq(4));
     }
 
+    @Test void deshacerRenumerarVuelveAlNumeroAnteriorYLimpiaElCambiadoDe() {
+        when(jdbc.update(startsWith("UPDATE Venta_pedido SET ORDER_ID = ?, NUMERO_CAMBIADO_DE = CASE"), eq("7001"), eq("7001"), eq(4),
+                eq("7002"))).thenReturn(1);
+        dao.deshacerRenumerar(4, "7001", "7002");
+        var orden = inOrder(jdbc);
+        orden.verify(jdbc).update(and(startsWith("UPDATE Venta_pedido SET ORDER_ID = ?"),
+                contains("CASE WHEN NUMERO_CAMBIADO_DE = ? THEN NULL ELSE NUMERO_CAMBIADO_DE END")), eq("7001"), eq("7001"), eq(4), eq("7002"));
+        orden.verify(jdbc).update(startsWith("UPDATE Pedido_fila SET PEDIDO = ?"), eq("7001"), eq(4));
+        assertTrue(VentasDAO.SQL_DESHACER_RENUMERAR.endsWith("WHERE ID_VENTA = ? AND ORDER_ID = ?"));
+    }
+
+    @Test void deshacerRenumerarNoTocaLasFilasSiElPedidoYaNoTieneEseNumero() {
+        dao.deshacerRenumerar(4, "7001", "7002");
+        verify(jdbc, never()).update(startsWith("UPDATE Pedido_fila"), any(Object[].class));
+    }
+
     @Test void cancelarPoneCanceladoEn() {
         dao.cancelar(4, AHORA);
         verify(jdbc).update(startsWith("UPDATE Venta_pedido SET CANCELADO_EN = ?"), eq(Timestamp.valueOf(AHORA)), eq(4));

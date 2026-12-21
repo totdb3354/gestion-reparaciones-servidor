@@ -152,6 +152,9 @@ public class VentasDAO {
     static final String SQL_CONFLICTO_FILA = "UPDATE Venta_fila SET CONFLICTO_EN = ?, CONFLICTO_HOJA = ?, CONFLICTO_COL = ? WHERE ID_VFILA = ?"
             + " AND CONFLICTO_EN IS NULL";
     static final String SQL_RENUMERAR_PEDIDO = "UPDATE Venta_pedido SET ORDER_ID = ?, NUMERO_CAMBIADO_DE = COALESCE(NUMERO_CAMBIADO_DE, ?) WHERE ID_VENTA = ?";
+    /** Deshace un renumerar: solo si el pedido sigue con el número puesto, y sin dejar un «número cambiado de» que ya no vale. */
+    static final String SQL_DESHACER_RENUMERAR = "UPDATE Venta_pedido SET ORDER_ID = ?,"
+            + " NUMERO_CAMBIADO_DE = CASE WHEN NUMERO_CAMBIADO_DE = ? THEN NULL ELSE NUMERO_CAMBIADO_DE END WHERE ID_VENTA = ? AND ORDER_ID = ?";
     static final String SQL_RENUMERAR_FILAS = "UPDATE Pedido_fila SET PEDIDO = ? WHERE ID_FILA IN (SELECT ID_FILA FROM Venta_linea WHERE ID_VENTA = ?)";
     static final String SQL_CANCELAR = "UPDATE Venta_pedido SET CANCELADO_EN = ? WHERE ID_VENTA = ?";
     static final String SQL_MAYOR_ORDER_ID = "SELECT MAX(CAST(ORDER_ID AS UNSIGNED)) FROM Venta_pedido WHERE ORDER_ID REGEXP '^[0-9]{1,9}$'";
@@ -485,6 +488,13 @@ public class VentasDAO {
     public void renumerar(int idVenta, String nuevo, String anterior) {
         jdbc.update(SQL_RENUMERAR_PEDIDO, nuevo, anterior, idVenta);
         jdbc.update(SQL_RENUMERAR_FILAS, nuevo, idVenta);
+    }
+
+    /** Vuelve al número {@code anterior} un pedido que se renumeró a {@code nuevo} (si sigue con {@code nuevo}), con el PEDIDO de
+     *  sus filas móviles, y borra el «número cambiado de» si era {@code anterior} (lo puso ese renumerar). */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void deshacerRenumerar(int idVenta, String anterior, String nuevo) {
+        if (jdbc.update(SQL_DESHACER_RENUMERAR, anterior, anterior, idVenta, nuevo) > 0) jdbc.update(SQL_RENUMERAR_FILAS, anterior, idVenta);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)

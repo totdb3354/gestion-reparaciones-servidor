@@ -40,7 +40,7 @@ public final class PlanEstructura {
     public enum Motivo { INSERTAR, BORRAR, CAMBIAR, YA_ESTA, YA_NO_ESTA, ADOPTAR, CONFLICTO, ESPERAR, NO_ENCONTRADA }
 
     /** Lo decidido para una VentaFila: la operación (si hay), para CONFLICTO la columna («A», «G», «H») y el valor de la hoja, y
-     *  para ADOPTAR el SKU y la cantidad que tiene la hoja. */
+     *  para ADOPTAR (solo complementos) el SKU y la cantidad que tiene la hoja. */
     public record Paso(VentaFila fila, Motivo motivo, OpHoja op, String columna, String valorHoja, String skuLeido,
                        Integer cantidadLeida) {
         public Paso(VentaFila fila, Motivo motivo, OpHoja op, String columna, String valorHoja) {
@@ -254,6 +254,12 @@ public final class PlanEstructura {
             return new Paso(p, Motivo.CAMBIAR, new OpHoja.Cambiar(fila, p.sku(), p.cantidad()), null, null);
         }
         if (gComoLaVio && hComoLaVio) return new Paso(p, Motivo.YA_ESTA, null, null, null);
+        // Un móvil no se adopta: su SKU solo cambia quitando y añadiendo (para que la reserva se mueva) y el lector empareja sus
+        // filas por la marca con el SKU de antes; adoptarlo en silencio descuadraría. Lo resuelve una persona.
+        if (p.esMovil()) {
+            if (!gComoLaVio) return new Paso(p, Motivo.CONFLICTO, null, "G", g);
+            return new Paso(p, Motivo.CONFLICTO, null, "H", hTexto);
+        }
         // La hoja manda si el ERP no quería nada, pero solo si lo que tiene se puede guardar.
         if (g == null) return new Paso(p, Motivo.CONFLICTO, null, "G", null);
         if (h == null || h <= 0) return new Paso(p, Motivo.CONFLICTO, null, "H", hTexto);
@@ -337,6 +343,43 @@ public final class PlanEstructura {
             String orderId = e.getValue();
             if (!NUMERO.matcher(orderId).matches() || !v.ocupadoSinMarca(orderId)) continue;
             r.add(new Renumeracion(e.getKey(), orderId, siguienteLibre(orderId, v.mayorNumeroEnA(), ocupados)));
+        }
+        return r;
+    }
+
+    /** Un pedido nuevo cuyas filas marcadas de la ventana no tienen en la A su Order id de la base: {@code numeroHoja} es el que
+     *  tienen (el primero distinto si no todas tienen el mismo) y {@code adoptable} dice si el ERP puede quedárselo (todas el mismo,
+     *  solo cifras y en ninguna fila sin marca). Que no sea de otro pedido de la base lo comprueba quien llama. */
+    public record ADistinta(int idVenta, String numeroBase, String numeroHoja, boolean adoptable) {}
+
+    /** Los pedidos nuevos por estado (todas sus filas por crear, ninguna con la marca duplicada) con alguna fila pendiente marcada
+     *  cuya A no es su Order id. Las filas marcadas fuera de la ventana no cuentan (si no queda ninguna dentro, no se juzga). */
+    public static List<ADistinta> aDistinta(List<VentaFila> pendientes, List<VentaFila> delPedido, Marcas m, TablaHoja t) {
+        Ventana v = new Ventana(t, m);
+        Map<Integer, VentaFila> todas = new LinkedHashMap<>();
+        for (VentaFila f : delPedido) todas.put(f.idVFila(), f);
+        for (VentaFila f : pendientes) todas.putIfAbsent(f.idVFila(), f);
+        Set<Integer> ventas = new java.util.LinkedHashSet<>();
+        for (VentaFila p : pendientes) {
+            if (p.estado() == VentaFila.EstadoFila.CREAR && m.filas().containsKey(p.idVFila())) ventas.add(p.idVenta());
+        }
+        List<ADistinta> r = new ArrayList<>();
+        for (int idVenta : ventas) {
+            List<VentaFila> delMismo = todas.values().stream().filter(f -> f.idVenta() == idVenta).toList();
+            if (delMismo.stream().anyMatch(f -> escrita(f) || m.ambiguas().containsKey(f.idVFila()))) continue;
+            String base = delMismo.get(0).orderId() == null ? "" : delMismo.get(0).orderId().strip();
+            List<String> enA = new ArrayList<>();
+            for (VentaFila f : delMismo) {
+                Integer fila = m.filas().get(f.idVFila());
+                if (fila == null || v.fila(fila) == null) continue;
+                String a = v.a(fila);
+                enA.add(a == null ? "" : a);
+            }
+            if (enA.isEmpty() || enA.stream().allMatch(base::equals)) continue;
+            String distinto = enA.stream().filter(a -> !a.equals(base)).findFirst().orElseThrow();
+            boolean adoptable = enA.stream().allMatch(distinto::equals) && NUMERO.matcher(distinto).matches()
+                    && !v.ocupadoSinMarca(distinto);
+            r.add(new ADistinta(idVenta, base, distinto, adoptable));
         }
         return r;
     }

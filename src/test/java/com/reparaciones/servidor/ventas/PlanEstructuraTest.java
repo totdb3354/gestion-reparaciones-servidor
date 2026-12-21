@@ -310,6 +310,24 @@ class PlanEstructuraTest {
         assertEquals(2, s.cantidadLeida());
     }
 
+    @Test void unMovilConLaGCambiadaAManoNoSeAdoptaEsConflictoEnLaG() {
+        // el SKU de un móvil solo cambia quitando y añadiendo (para que la reserva se mueva): adoptarlo descuadraría
+        VentaFila f = vf(3, 7, "6606", MOVIL, 1, 3, EstadoFila.EN_HOJA, MOVIL, 1, false);
+        Paso s = uno(plan(List.of(f), List.of(f), Map.of(3, 102), tabla(suya(102, MOVIL2, 1))));
+        assertEquals(Motivo.CONFLICTO, s.motivo());
+        assertEquals("G", s.columna());
+        assertEquals(MOVIL2, s.valorHoja());
+        assertNull(s.op());
+    }
+
+    @Test void unMovilConLaHCambiadaAManoNoSeAdoptaEsConflictoEnLaH() {
+        VentaFila f = vf(3, 7, "6606", MOVIL, 1, 3, EstadoFila.EN_HOJA, MOVIL, 1, false);
+        Paso s = uno(plan(List.of(f), List.of(f), Map.of(3, 102), tabla(suya(102, MOVIL, 2))));
+        assertEquals(Motivo.CONFLICTO, s.motivo());
+        assertEquals("H", s.columna());
+        assertEquals("2", s.valorHoja());
+    }
+
     @Test void enHojaSinCambioYLaHojaIgualYaEsta() {
         VentaFila f = vf(3, 7, "6606", GLS, 1, 3, EstadoFila.EN_HOJA, GLS, 1, true);
         Paso s = uno(plan(List.of(f), List.of(f), Map.of(3, 102), tabla(suya(102, GLS, 1))));

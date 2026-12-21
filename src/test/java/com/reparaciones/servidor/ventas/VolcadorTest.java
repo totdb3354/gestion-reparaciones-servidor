@@ -683,21 +683,26 @@ class VolcadorTest {
     @Test void losDemasMotivosSeApuntanSinEscribir() throws Exception {
         VentaFila perdida = vf(41, 7, "6606", SKU, 1, 1, VentaFila.EstadoFila.EN_HOJA, SKU, 1, true);
         VentaFila conflicto = vf(42, 7, "6606", SKU2, 2, 2, VentaFila.EstadoFila.EN_HOJA, SKU, 1, true);
-        VentaFila adoptar = vf(43, 7, "6606", SKU, 1, 3, VentaFila.EstadoFila.EN_HOJA, SKU, 1, true);
+        // 43 es un complemento (sin ID_FILA): lo cambiado a mano se adopta; 45 es un móvil: no se adopta, es conflicto
+        VentaFila adoptar = new VentaFila(43, 7, "6606", null, "GLS24", 1, 3, VentaFila.EstadoFila.EN_HOJA, "GLS24", 1,
+                AHORA_T.minusMinutes(1), 0, null);
         VentaFila yaNoEsta = vf(44, 7, "6606", SKU, 1, 4, VentaFila.EstadoFila.BORRAR, SKU, 1, true);
-        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(perdida, conflicto, adoptar, yaNoEsta));
-        when(dao.filasDeVenta(7)).thenReturn(List.of(perdida, conflicto, adoptar, yaNoEsta));
+        VentaFila movil = vf(45, 7, "6606", SKU, 1, 5, VentaFila.EstadoFila.EN_HOJA, SKU, 1, true);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(perdida, conflicto, adoptar, yaNoEsta, movil));
+        when(dao.filasDeVenta(7)).thenReturn(List.of(perdida, conflicto, adoptar, yaNoEsta, movil));
         when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
-        // 42 quiere SKU2 x2 pero alguien cambio la G; en la 43 alguien puso 3 (el ERP no queria nada: la adopta)
-        leer(tablaE(filaE(2, "6606", "i13128NegroB", 1, ""), filaE(3, "6606", SKU, 3, "")));
-        marcas(Map.of(42, 2, 43, 3));
+        // 42 quiere SKU2 x2 pero alguien cambio la G; en la 43 y en la 45 alguien puso 3 (el ERP no queria nada)
+        leer(tablaE(filaE(2, "6606", "i13128NegroB", 1, ""), filaE(3, "6606", "GLS24", 3, ""), filaE(4, "6606", SKU, 3, "")));
+        marcas(Map.of(42, 2, 43, 3, 45, 4));
 
         volcador(true).pasada(AHORA_T);
 
         verify(dao).falloFila(41, Volcador.MSG_MARCA_PERDIDA, AHORA_T);
         verify(dao).conflictoFila(42, "G", "i13128NegroB", AHORA_T);
-        verify(dao).adoptarHoja(43, SKU, 3);
+        verify(dao).adoptarHoja(43, "GLS24", 3);
         verify(dao).borrada(44);
+        verify(dao).conflictoFila(45, "H", "3", AHORA_T);
+        verify(dao, never()).adoptarHoja(eq(45), any(), anyInt());
         verify(estructura, never()).aplicar(any(), anyInt(), anyList());
         verify(sheets, times(1)).leerUltimas(any(), any(), any(), anyInt());
     }
@@ -810,7 +815,7 @@ class VolcadorTest {
 
         var orden = inOrder(dao);
         orden.verify(dao).renumerar(9, "6611", "6610");
-        orden.verify(dao).renumerar(9, "6610", "6611");
+        orden.verify(dao).deshacerRenumerar(9, "6610", "6611");
         verify(dao).falloFila(31, Volcador.MSG_NO_CONFIRMA, AHORA_T);
         verify(dao, never()).enHoja(anyInt(), any(), anyInt());
         verify(sheets, times(2)).leerUltimas(any(), any(), any(), anyInt());
@@ -826,7 +831,7 @@ class VolcadorTest {
         v.pasada(AHORA_T.plusSeconds(20));
 
         verify(dao).renumerar(9, "6611", "6610");
-        verify(dao).renumerar(9, "6610", "6611");
+        verify(dao).deshacerRenumerar(9, "6610", "6611");
         verify(dao).falloFila(31, Volcador.MSG_NO_CONFIRMA, AHORA_T);
         verify(dao, never()).enHoja(anyInt(), any(), anyInt());
         verify(dao, times(1)).estructuraPendiente(eq(200), any());
@@ -1038,6 +1043,149 @@ class VolcadorTest {
         verify(dao, never()).renumerar(anyInt(), any(), any());
         verify(estructura, never()).aplicar(any(), anyInt(), anyList());
         verify(sheets, times(1)).leerUltimas(any(), any(), any(), anyInt());
+    }
+
+    // ---- Una fila por crear solo se da por buena si su A es el Order id actual del pedido ----
+
+    private static final TablaHoja CHOQUE_ANTES = tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6607", SKU, 1, ""));
+    private static final TablaHoja CHOQUE_DESPUES = tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6607", SKU, 1, ""),
+            filaE(4, "6610", SKU, 1, ""), filaE(5, "6610", SKU2, 1, ""));
+
+    /** (a) La segunda peticion no responde pero Google la aplico: la base vuelve al 6610 y la hoja tiene el 6611. En la pasada
+     *  siguiente el 6611 esta libre: se adopta y se confirma. */
+    @Test void siLaHojaQuedoConElNumeroNuevoYLaBaseNoSeAdoptaEnLaPasadaSiguiente() throws Exception {
+        VentaFila c1 = crear(31, 9, "6610", SKU, 1);
+        VentaFila adoptada = crear(31, 9, "6611", SKU, 1);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(c1));
+        when(dao.filasDeVenta(9)).thenReturn(List.of(c1), List.of(c1), List.of(c1), List.of(adoptada));
+        pedidoErp(9, "6610");
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(CHOQUE_ANTES, CHOQUE_DESPUES, tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6607", SKU, 1, ""),
+                filaE(4, "6611", SKU, 1, ""), filaE(5, "6610", SKU2, 1, "")));
+        marcas(Map.of(), Map.of(31, 4));
+        doNothing().doThrow(new IOException("Google Sheets no respondió a tiempo")).when(estructura).aplicar(any(), anyInt(), anyList());
+        Volcador v = volcador(true);
+
+        v.pasada(AHORA_T);
+        verify(dao).deshacerRenumerar(9, "6610", "6611");
+        verify(dao).falloFila(31, Volcador.MSG_NO_CONFIRMA, AHORA_T);
+        verify(dao, never()).enHoja(anyInt(), any(), anyInt());
+
+        v.pasada(AHORA_T.plusSeconds(61));
+        verify(dao, times(2)).renumerar(9, "6611", "6610");
+        verify(dao).enHoja(31, SKU, 1);
+        verify(estructura, times(2)).aplicar(any(), anyInt(), anyList());
+    }
+
+    /** (b) La segunda peticion llega pero al releer la A sigue con el 6610: la base se queda con el 6611 y la fila sin confirmar.
+     *  En la pasada siguiente la hoja dice 6610, ocupado por la fila ajena: conflicto en la A, nunca confirmada. */
+    @Test void siLaHojaSigueConElNumeroViejoYOcupadoEsConflictoEnLaA() throws Exception {
+        VentaFila c1 = crear(31, 9, "6610", SKU, 1);
+        VentaFila renumerada = crear(31, 9, "6611", SKU, 1);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(c1), List.of(renumerada));
+        when(dao.filasDeVenta(9)).thenReturn(List.of(c1), List.of(c1), List.of(renumerada));
+        pedidoErp(9, "6610");
+        pedidoErp(9, "6611");
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(CHOQUE_ANTES, CHOQUE_DESPUES, CHOQUE_DESPUES, CHOQUE_DESPUES);
+        marcas(Map.of(), Map.of(31, 4));
+        Volcador v = volcador(true);
+
+        v.pasada(AHORA_T);
+        verify(dao).falloFila(31, Volcador.MSG_NO_CONFIRMA, AHORA_T);
+
+        v.pasada(AHORA_T.plusSeconds(20));
+        verify(dao).conflictoFila(31, "A", "6610", AHORA_T.plusSeconds(20));
+        verify(dao, never()).enHoja(anyInt(), any(), anyInt());
+        verify(dao, times(1)).renumerar(anyInt(), any(), any());
+    }
+
+    /** (c) Alguien cambio a mano la A de una fila ya insertada por un numero libre: el ERP lo adopta. */
+    @Test void unaAEscritaAManoConUnNumeroLibreSeAdopta() throws Exception {
+        VentaFila c1 = crear(31, 9, "6610", SKU, 1);
+        VentaFila adoptada = crear(31, 9, "7000", SKU, 1);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(c1));
+        when(dao.filasDeVenta(9)).thenReturn(List.of(c1), List.of(adoptada));
+        pedidoErp(9, "6610");
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", SKU2, 1, ""), filaE(3, "7000", SKU, 1, "")));
+        marcas(Map.of(31, 3));
+
+        volcador(true).pasada(AHORA_T);
+
+        var orden = inOrder(dao);
+        orden.verify(dao).renumerar(9, "7000", "6610");
+        orden.verify(dao).enHoja(31, SKU, 1);
+        verify(estructura, never()).aplicar(any(), anyInt(), anyList());
+    }
+
+    @Test void unaAEscritaAManoQueNoEsUnNumeroLibreEsConflicto() throws Exception {
+        VentaFila c1 = crear(31, 9, "6610", SKU, 1);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(c1));
+        when(dao.filasDeVenta(9)).thenReturn(List.of(c1));
+        pedidoErp(9, "6610");
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", SKU2, 1, ""), filaE(3, "ABC", SKU, 1, "")));
+        marcas(Map.of(31, 3));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).conflictoFila(31, "A", "ABC", AHORA_T);
+        verify(dao, never()).enHoja(anyInt(), any(), anyInt());
+        verify(dao, never()).renumerar(anyInt(), any(), any());
+    }
+
+    @Test void unNumeroDeOtroPedidoDelErpNoSeAdopta() throws Exception {
+        VentaFila c1 = crear(31, 9, "6610", SKU, 1);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(c1));
+        when(dao.filasDeVenta(9)).thenReturn(List.of(c1));
+        pedidoErp(9, "6610");
+        when(dao.idVentaDe("7000")).thenReturn(java.util.Optional.of(12));
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", SKU2, 1, ""), filaE(3, "7000", SKU, 1, "")));
+        marcas(Map.of(31, 3));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).conflictoFila(31, "A", "7000", AHORA_T);
+        verify(dao, never()).renumerar(anyInt(), any(), any());
+    }
+
+    /** Un choque sin ninguna fila propia que renumerar (su A cambiada a mano entre la escritura y la relectura) no cambia el
+     *  numero en la base, y la fila no se confirma. */
+    @Test void unChoqueSinFilasQueRenumerarNoCambiaLaBase() throws Exception {
+        VentaFila c1 = crear(31, 9, "6610", SKU, 1);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(c1));
+        when(dao.filasDeVenta(9)).thenReturn(List.of(c1));
+        pedidoErp(9, "6610");
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(CHOQUE_ANTES, tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6607", SKU, 1, ""), filaE(4, "6699", SKU, 1, ""),
+                filaE(5, "6610", SKU2, 1, "")));
+        marcas(Map.of(), Map.of(31, 4));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao, never()).renumerar(anyInt(), any(), any());
+        verify(estructura, times(1)).aplicar(any(), anyInt(), anyList());
+        verify(dao).falloFila(31, Volcador.MSG_NO_CONFIRMA, AHORA_T);
+        verify(dao, never()).enHoja(anyInt(), any(), anyInt());
+    }
+
+    /** En un pedido ya escrito, una fila por crear marcada con otra A no se confirma: conflicto en la A. */
+    @Test void unaFilaPorCrearDeUnPedidoEscritoConOtraAEsConflicto() throws Exception {
+        VentaFila escrita = vf(41, 7, "6606", SKU, 1, 1, VentaFila.EstadoFila.EN_HOJA, SKU, 1, false);
+        VentaFila creada = crear(42, 7, "6606", SKU2, 2);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(creada));
+        when(dao.filasDeVenta(7)).thenReturn(List.of(escrita, creada));
+        pedidoErp(7, "6606");
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6699", SKU2, 1, "")));
+        marcas(Map.of(41, 2, 42, 3));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).conflictoFila(42, "A", "6699", AHORA_T);
+        verify(dao, never()).enHoja(anyInt(), any(), anyInt());
     }
 
     @Test void apagadoNoBuscaMarcas() throws Exception {
