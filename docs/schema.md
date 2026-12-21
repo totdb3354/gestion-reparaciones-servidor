@@ -4,7 +4,7 @@ Fuente de verdad: `sql/crear_bd.sql` (y las migraciones de `sql/` para entornos 
 Tablas (generado con grep el 2026-09-14):
 
 - `Componente`
-- `Tecnico` (1.15.0: `PAPEL_ESTADISTICA` —`REPARACION`, `CRISTAL`, `POSVENTA`, `APOYO` o `NO_CUENTA`—, cómo cuenta en Estadísticas › Rendimiento; sustituye a `ES_ESTADISTICA`, que se queda sin uso para poder volver atrás; ver `sql/migracion-estadisticas-base.sql`. Carga por puntos: saca de esa columna el grupo —Taller = `REPARACION` o `CRISTAL`; lo demás, Apoyo, sin nivel ni objetivo— hasta que las estadísticas pasen a un solo equipo, que deja el ENUM en `TALLER`/`APOYO`)
+- `Tecnico` (`PAPEL_ESTADISTICA` —`TALLER` o `APOYO`, por defecto `TALLER`—: el grupo en las Estadísticas y en la carga por puntos; un solo equipo, Taller, y el apoyo aparte, sin nivel ni objetivo. Entró en la 1.15.0 con cinco valores —`REPARACION`, `CRISTAL`, `POSVENTA`, `APOYO`, `NO_CUENTA`; ver `sql/migracion-estadisticas-base.sql`— y la carga por puntos los convierte: `REPARACION` y `CRISTAL` → `TALLER`; `APOYO`, `POSVENTA` y `NO_CUENTA` → `APOYO`; ver `sql/migracion-carga-puntos.sql`. Sustituye a `ES_ESTADISTICA`, que se queda sin uso para poder volver atrás)
 - `Cliente`
 - `Telefono`
 - `Usuario` (1.4.0: `NOMBRE` —nombre visible—, `ACTIVO` —puede entrar— y `VERSION_ROLES` —sube con cada cambio de roles y cierra las sesiones con los de antes—; `ROL`, el rol único de antes, se mantiene al día solo para poder volver a la 1.3.1 y se quitará en una 1.3.x; `COLOR` VARCHAR(20) NULL —color de la cuenta, NULL = azul; spec 2026-12-18-color-cuenta, ver `sql/migracion-color-cuenta.sql`)
@@ -19,7 +19,7 @@ Tablas (generado con grep el 2026-09-14):
 - `Proveedor`
 - `Lote`
 - `TipoCambio`
-- `Dificultad_puntos` (valores de puntos por clave, editables por el admin; 1.15.0: `PUNTOS` pasa a `DECIMAL(5,3)` con la valoración v7 y entran las claves `laser`, `revision`, `puerto_carga`, `face_id`, `digitalizador` y las de combinación `comb_segunda`, `comb_bateria_chasis`, `comb_tope_otro`, `comb_tope_telefono` y `union_dias`. Carga por puntos: `PUNTOS` es el valor vigente; `PUNTOS_ERP` el último que midió el ERP, `A_MANO` si alguien lo fijó a mano —la calibración no lo pisa—, `MINUTOS`, `CASOS` y `CALCULADO_AT` de la calibración mensual; ver `sql/migracion-carga-puntos.sql`)
+- `Dificultad_puntos` (valores de puntos por clave, editables por el admin; 1.15.0: `PUNTOS` pasa a `DECIMAL(5,3)` con la valoración v7 y entran las claves `laser`, `revision`, `puerto_carga`, `face_id`, `digitalizador` y las de combinación `comb_segunda`, `comb_bateria_chasis`, `comb_tope_otro`, `comb_tope_telefono` y `union_dias`. Carga por puntos: `PUNTOS` es el valor vigente; `PUNTOS_ERP` el último que midió el ERP, `A_MANO` si alguien lo fijó a mano —la calibración y la igualación no lo pisan; también para lo que el admin cambió desde la 1.15.0 (migración)—, `MINUTOS`, `CASOS` y `CALCULADO_AT` de la calibración mensual; ver `sql/migracion-carga-puntos.sql`)
 - `Calendario_festivo` (festivos por fecha; los usan Pedidos y, desde la 1.15.0, las Estadísticas: un cierre en festivo es hora extra)
 - `Parametro`
 - `Bloque_compra` (0.9.9: cabecera de pedido a un proveedor; `Compra_componente.ID_BLOQUE` y, desde la 0.9.15, `Compra_otro.ID_BLOQUE` apuntan a ella)
@@ -51,3 +51,4 @@ Tablas (generado con grep el 2026-09-14):
 - `Ausencia` (carga por puntos: días enteros que no viene un técnico, uno por técnico y fecha, con quién y cuándo lo marcó; se borra con su técnico)
 - `Igualacion_glass` (carga por puntos: la medida de cada mes —R, G, días de cada tipo y factor R/G, nulo si hubo pocos días— con la que se igualan glass, marco y láser)
 - `Parametro`: claves `OBJ_PESO_MEDIA`, `OBJ_PESO_MEJOR`, `OBJ_MIN_EQUIPO` y `OBJ_MIN_OBJETIVO` (pesos y mínimos del objetivo mensual)
+- `Tecnico_papel_antes` (`ID_TEC`, `PAPEL_ESTADISTICA`, `GUARDADO_AT`) y `Dificultad_puntos_antes` (`CLAVE`, `PUNTOS`): no están en `crear_bd.sql`; las deja la migración de la carga por puntos para su vuelta atrás (`sql/vuelta-atras-carga-puntos.sql`), que las renombra a `*_devuelto` al volver atrás. `sql/comprobar-carga-puntos.sql` solo lee y vale antes, después y tras la vuelta atrás

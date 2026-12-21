@@ -82,9 +82,8 @@ CREATE TABLE Tecnico (
     ACTIVO         BOOLEAN      NOT NULL DEFAULT TRUE,
     ES_ESTADISTICA BOOLEAN      NOT NULL DEFAULT TRUE,
     ES_GLASS       BOOLEAN      NOT NULL DEFAULT FALSE,
-    -- 1.15.0. La carga por puntos saca de aquí el grupo (Taller = REPARACION o CRISTAL; lo demás, Apoyo) hasta que las
-    -- estadísticas pasen a un solo equipo, que deja ENUM('TALLER','APOYO') (spec 2026-12-17-carga-por-puntos §9.3).
-    PAPEL_ESTADISTICA ENUM('REPARACION','CRISTAL','POSVENTA','APOYO','NO_CUENTA') NOT NULL DEFAULT 'REPARACION',
+    -- Grupo (spec 2026-12-17-carga-por-puntos §9.3): un solo equipo, Taller, y el apoyo aparte (como las horas extra).
+    PAPEL_ESTADISTICA ENUM('TALLER','APOYO') NOT NULL DEFAULT 'TALLER',
     PRIMARY KEY (ID_TEC)
 );
 

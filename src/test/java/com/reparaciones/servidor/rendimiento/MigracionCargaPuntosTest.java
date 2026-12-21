@@ -1,0 +1,157 @@
+package com.reparaciones.servidor.rendimiento;
+
+import com.reparaciones.servidor.estadisticas.Valores;
+import org.junit.jupiter.api.Test;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/** sql/migracion-carga-puntos.sql sobre una base con la 1.15.0, su vuelta atrás y su comprobación (no hay base embebida: se
+ *  prueba el texto, como DdlTallerTest). Secciones: «-- 0)», «-- 1) Vista previa», «-- 2) Migración», «-- 3) Comprobación». */
+class MigracionCargaPuntosTest {
+
+    static String leer(String f) throws Exception { return Files.readString(Path.of("sql", f), StandardCharsets.UTF_8); }
+
+    /** Sentencias sin comentarios «--», en orden, con los espacios juntados. */
+    static List<String> sentencias(String sql) {
+        StringBuilder sin = new StringBuilder();
+        for (String l : sql.split("\n")) {
+            int c = l.indexOf("--");
+            sin.append(c >= 0 ? l.substring(0, c) : l).append('\n');
+        }
+        List<String> out = new ArrayList<>();
+        for (String s : sin.toString().split(";")) {
+            String t = s.strip().replaceAll("\\s+", " ");
+            if (!t.isEmpty()) out.add(t);
+        }
+        return out;
+    }
+
+    /** Lo que hay entre la marca de una sección y la siguiente «-- N)». */
+    static String seccion(String sql, String marca) {
+        int i = sql.indexOf(marca);
+        assertTrue(i >= 0, "falta la sección " + marca);
+        Matcher m = Pattern.compile("\n-- \\d\\)").matcher(sql);
+        int fin = m.find(i + marca.length()) ? m.start() : sql.length();
+        return sql.substring(i, fin);
+    }
+
+    static final Pattern ESCRIBE = Pattern.compile("^(ALTER|UPDATE|INSERT|DELETE|DROP|RENAME|CREATE(?! TEMPORARY))\\b",
+            Pattern.CASE_INSENSITIVE);
+
+    static int indice(List<String> s, String empieza) {
+        for (int i = 0; i < s.size(); i++) if (s.get(i).startsWith(empieza)) return i;
+        return fail("no está: " + empieza);
+    }
+
+    @Test void lasVistasPreviasYLaComprobacionNoEscriben() throws Exception {
+        String mig = leer("migracion-carga-puntos.sql"), vuelta = leer("vuelta-atras-carga-puntos.sql");
+        for (String trozo : List.of(seccion(mig, "-- 1) Vista previa"), seccion(mig, "-- 3) Comprobación"),
+                seccion(vuelta, "-- 1) Vista previa"), seccion(vuelta, "-- 3) Comprobación"), leer("comprobar-carga-puntos.sql")))
+            for (String s : sentencias(trozo))
+                if (!s.startsWith("USE ") && !s.startsWith("SET SESSION")) assertFalse(ESCRIBE.matcher(s).find(), s);
+    }
+
+    @Test void loPrimeroQueEscribeEsGuardarElRepartoYLosValoresSinIfNotExists() throws Exception {
+        List<String> s = sentencias(seccion(leer("migracion-carga-puntos.sql"), "-- 2) Migración"));
+        assertTrue(s.get(0).startsWith("CREATE TABLE Tecnico_papel_antes AS SELECT ID_TEC, PAPEL_ESTADISTICA"), s.get(0));
+        assertTrue(s.get(1).startsWith("CREATE TABLE Dificultad_puntos_antes AS SELECT CLAVE, PUNTOS"), s.get(1));
+    }
+
+    @Test void elPapelPasaPorSeisValoresYAcabaEnTallerYApoyo() throws Exception {
+        List<String> s = sentencias(seccion(leer("migracion-carga-puntos.sql"), "-- 2) Migración"));
+        String t = String.join(";\n", s);
+        assertFalse(t.contains("ADD COLUMN PAPEL_ESTADISTICA") || t.contains("ADD COLUMN IF NOT EXISTS PAPEL_ESTADISTICA"));
+        int seis = indice(s, "ALTER TABLE Tecnico MODIFY PAPEL_ESTADISTICA ENUM('REPARACION','CRISTAL','POSVENTA','APOYO','NO_CUENTA','TALLER')");
+        int conv = indice(s, "UPDATE Tecnico SET PAPEL_ESTADISTICA = CASE");
+        int dos = indice(s, "ALTER TABLE Tecnico MODIFY PAPEL_ESTADISTICA ENUM('TALLER','APOYO') NOT NULL DEFAULT 'TALLER'");
+        assertTrue(seis < conv && conv < dos);
+        assertEquals("UPDATE Tecnico SET PAPEL_ESTADISTICA = CASE"
+                + " WHEN PAPEL_ESTADISTICA IN ('REPARACION','CRISTAL','TALLER') THEN 'TALLER'"
+                + " WHEN PAPEL_ESTADISTICA IN ('APOYO','POSVENTA','NO_CUENTA') THEN 'APOYO'"
+                + " ELSE PAPEL_ESTADISTICA END", s.get(conv));   // lo raro se queda y el último MODIFY se para
+    }
+
+    @Test void losValoresV7DelFicheroSonLosDelMotor() throws Exception {
+        String ins = sentencias(leer("migracion-carga-puntos.sql")).stream()
+                .filter(x -> x.startsWith("INSERT INTO Valores_v7")).findFirst().orElseThrow();
+        Map<String, Double> leidos = new TreeMap<>();
+        Matcher m = Pattern.compile("\\('([a-z_]+)', ([0-9.]+)\\)").matcher(ins);
+        while (m.find()) leidos.put(m.group(1), Double.valueOf(m.group(2)));
+        assertEquals(new TreeMap<>(Valores.v7().mapa()), leidos);
+    }
+
+    @Test void noPisaNingunValorDeDificultadPuntos() throws Exception {
+        String t = String.join(";\n", sentencias(leer("migracion-carga-puntos.sql")));
+        assertFalse(Pattern.compile("UPDATE Dificultad_puntos[^;]*SET[^;]*\\bPUNTOS\\s*=").matcher(t).find());
+        assertFalse(t.contains("ON DUPLICATE KEY UPDATE"));
+        assertTrue(t.contains("INSERT IGNORE INTO Dificultad_puntos (CLAVE, PUNTOS) SELECT CLAVE, V7 FROM Valores_v7"));
+    }
+
+    @Test void loCambiadoPorElAdminQuedaAManoSoloEnLasClavesQueCalculaElErp() throws Exception {
+        String upd = sentencias(leer("migracion-carga-puntos.sql")).stream()
+                .filter(x -> x.startsWith("UPDATE Dificultad_puntos d JOIN Valores_v7 v")).findFirst().orElseThrow();
+        assertTrue(upd.contains("SET d.A_MANO = TRUE"));
+        assertTrue(upd.contains("AND d.PUNTOS <> v.V7 AND (d.PUNTOS_ERP IS NULL OR d.PUNTOS <> d.PUNTOS_ERP)"));
+        Matcher m = Pattern.compile("d\\.CLAVE IN \\(([^)]*)\\)").matcher(upd);
+        assertTrue(m.find());
+        Set<String> claves = new TreeSet<>();
+        for (String c : m.group(1).split(",")) claves.add(c.strip().replace("'", ""));
+        Set<String> erp = new TreeSet<>(CalibracionFilas.MEDIBLES.keySet());
+        erp.addAll(IgualacionGlass.CLAVES);
+        assertEquals(erp, claves);
+    }
+
+    @Test void loNuevoSePuedeRelanzar() throws Exception {
+        for (String s : sentencias(seccion(leer("migracion-carga-puntos.sql"), "-- 2) Migración"))) {
+            if (s.contains("ADD COLUMN")) assertEquals(s.split("ADD COLUMN", -1).length, s.split("ADD COLUMN IF NOT EXISTS", -1).length, s);
+            if (s.startsWith("CREATE TABLE") && !s.contains("_antes AS SELECT")) assertTrue(s.startsWith("CREATE TABLE IF NOT EXISTS"), s);
+            if (s.startsWith("INSERT INTO")) fail("sin IGNORE: " + s);
+        }
+    }
+
+    @Test void soloNombraLaBaseEnElUse() throws Exception {
+        for (String f : List.of("migracion-carga-puntos.sql", "vuelta-atras-carga-puntos.sql", "comprobar-carga-puntos.sql"))
+            for (String s : sentencias(leer(f)))
+                if (!s.equals("USE gestion_reparaciones")) assertFalse(s.contains("gestion_reparaciones"), f + ": " + s);
+    }
+
+    @Test void lasTablasNuevasYElPapelSonLosDeCrearBd() throws Exception {
+        String mig = String.join(";\n", sentencias(leer("migracion-carga-puntos.sql")));
+        String bd = String.join(";\n", sentencias(leer("crear_bd.sql")));
+        for (String tabla : List.of("Carga_estimacion", "Objetivo_mes", "Ausencia", "Igualacion_glass")) {
+            Matcher a = Pattern.compile("CREATE TABLE IF NOT EXISTS " + tabla + " (\\(.*?\\))(?=;|$)").matcher(mig);
+            Matcher b = Pattern.compile("CREATE TABLE " + tabla + " (\\(.*?\\))(?=;|$)").matcher(bd);
+            assertTrue(a.find() && b.find(), tabla);
+            assertEquals(b.group(1), a.group(1), tabla);
+        }
+        assertTrue(bd.contains("PAPEL_ESTADISTICA ENUM('TALLER','APOYO') NOT NULL DEFAULT 'TALLER'"));
+        // Solo en Tecnico: Nsys_movil.ESTADO tiene su propio 'NO_CUENTA' (stock de NSYS), que no tiene que ver con el papel.
+        Matcher tecnico = Pattern.compile("CREATE TABLE Tecnico (\\(.*?\\))(?=;|$)").matcher(bd);
+        assertTrue(tecnico.find());
+        assertFalse(tecnico.group(1).contains("'NO_CUENTA'"), tecnico.group(1));
+    }
+
+    @Test void laVueltaAtrasSeParaSinCopiaYDeshaceEnOrden() throws Exception {
+        List<String> s = sentencias(leer("vuelta-atras-carga-puntos.sql"));
+        int primera = 0;
+        while (s.get(primera).startsWith("USE ") || s.get(primera).startsWith("SET SESSION")) primera++;
+        assertTrue(s.get(primera).startsWith("SELECT COUNT(*) AS GUARDADOS FROM Tecnico_papel_antes"), s.get(primera));
+        int roles = indice(s, "DELETE FROM Usuario_Rol WHERE ROL = 'RENDIMIENTO'");
+        int enumRoles = indice(s, "ALTER TABLE Usuario_Rol MODIFY ROL ENUM('TECNICO','LOGISTICA','ADMIN') NOT NULL");
+        int valores = indice(s, "UPDATE Dificultad_puntos d JOIN Dificultad_puntos_antes a ON a.CLAVE = d.CLAVE SET d.PUNTOS = a.PUNTOS");
+        int seis = indice(s, "ALTER TABLE Tecnico MODIFY PAPEL_ESTADISTICA ENUM('REPARACION','CRISTAL','POSVENTA','APOYO','NO_CUENTA','TALLER')");
+        int datos = indice(s, "UPDATE Tecnico t JOIN Tecnico_papel_antes a ON a.ID_TEC = t.ID_TEC SET t.PAPEL_ESTADISTICA = a.PAPEL_ESTADISTICA");
+        int altas = indice(s, "UPDATE Tecnico SET PAPEL_ESTADISTICA = 'REPARACION' WHERE PAPEL_ESTADISTICA = 'TALLER'");
+        int cinco = indice(s, "ALTER TABLE Tecnico MODIFY PAPEL_ESTADISTICA ENUM('REPARACION','CRISTAL','POSVENTA','APOYO','NO_CUENTA') NOT NULL DEFAULT 'REPARACION'");
+        int renombra = indice(s, "RENAME TABLE Tecnico_papel_antes TO Tecnico_papel_devuelto");
+        assertTrue(primera < roles && roles < enumRoles && enumRoles < valores && valores < seis && seis < datos
+                && datos < altas && altas < cinco && cinco < renombra);
+    }
+}
