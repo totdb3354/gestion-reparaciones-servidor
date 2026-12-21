@@ -1,0 +1,427 @@
+package com.reparaciones.servidor.ventas;
+
+import com.reparaciones.servidor.pedidos.TablaHoja;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.regex.Pattern;
+
+/** Qué operaciones de estructura hay que hacer en «Registro actividad» para llevar las filas del ERP ({@link VentaFila}) a su
+ *  estado deseado, y las comprobaciones de después (fila insertada fuera de su pedido, Order id que choca). Puro: sin base de datos
+ *  ni HTTP. Las filas son las reales de la hoja (1-based); la tabla es la ventana leída (las últimas filas, no la hoja entera). */
+public final class PlanEstructura {
+
+    static final String COL_A = "Order id";
+    static final String COL_B = "Linea facturación";
+    static final String COL_C = "Forma de pago";
+    static final String COL_F = "Cliente";
+    static final String COL_G = "SKU";
+    static final String COL_H = "Cantidad";
+    /** Un Order id numérico que cuenta para «el mayor» (como {@code VentasDAO.SQL_MAYOR_ORDER_ID}). */
+    private static final Pattern NUMERO = Pattern.compile("[0-9]{1,9}");
+    /** Cualquier Order id solo de cifras que cabe en un long: ocupa ese número. */
+    private static final Pattern CIFRAS = Pattern.compile("[0-9]{1,18}");
+
+    private PlanEstructura() {}
+
+    public enum Motivo { INSERTAR, BORRAR, CAMBIAR, YA_ESTA, YA_NO_ESTA, ADOPTAR, CONFLICTO, ESPERAR, NO_ENCONTRADA }
+
+    /** Lo decidido para una VentaFila: la operación (si hay), para CONFLICTO la columna («A», «G», «H») y el valor de la hoja, y
+     *  para ADOPTAR el SKU y la cantidad que tiene la hoja. */
+    public record Paso(VentaFila fila, Motivo motivo, OpHoja op, String columna, String valorHoja, String skuLeido,
+                       Integer cantidadLeida) {
+        public Paso(VentaFila fila, Motivo motivo, OpHoja op, String columna, String valorHoja) {
+            this(fila, motivo, op, columna, valorHoja, null, null);
+        }
+    }
+
+    /** Si el Order id del pedido está ocupado en la hoja por filas sin marca del ERP: el número libre siguiente. */
+    public record Renumeracion(int idVenta, String anterior, String nuevo) {}
+
+    public record Plan(List<Paso> pasos, List<Renumeracion> renumerar) {
+        public Plan {
+            pasos = List.copyOf(pasos);
+            renumerar = List.copyOf(renumerar);
+        }
+
+        /** Las operaciones no nulas de los pasos (cada una una vez: un Insertar lo comparten varias filas), de la fila mayor a la
+         *  menor y, en la misma fila, primero lo que cambia la fila (Cambiar, Renumerar), luego Borrar y al final Insertar: así
+         *  cada operación encuentra su fila donde estaba al leer ({@code HojaEstructura.aplicar} ordena de forma estable).
+         *  En {@link #de} solo se renumeran pedidos sin filas marcadas (sus filas nuevas ya van con el número nuevo), así que no
+         *  hay Renumerar aquí; para renumerar filas ya escritas está {@link #renumerarFilas}. */
+        public List<OpHoja> ops() {
+            Set<OpHoja> vistas = Collections.newSetFromMap(new IdentityHashMap<>());
+            List<OpHoja> ops = new ArrayList<>();
+            for (Paso p : pasos) if (p.op() != null && vistas.add(p.op())) ops.add(p.op());
+            return ordenar(ops);
+        }
+    }
+
+    /** Cliente, fecha y Order id actual de un pedido, para escribir sus filas nuevas. */
+    public record CabeceraAlta(String orderId, String cliente, LocalDate fecha) {}
+
+    /** De la fila mayor a la menor; en la misma fila: Cambiar/Renumerar, Borrar, Insertar. */
+    public static List<OpHoja> ordenar(Collection<OpHoja> ops) {
+        List<OpHoja> r = new ArrayList<>(ops);
+        r.sort(Comparator.comparingInt(OpHoja::fila).reversed().thenComparingInt(PlanEstructura::rango));
+        return r;
+    }
+
+    private static int rango(OpHoja op) {
+        if (op instanceof OpHoja.Insertar) return 2;
+        if (op instanceof OpHoja.Borrar) return 1;
+        return 0;
+    }
+
+    /** {@code pendientes}: filas con PENDIENTE_DESDE (cualquier estado); {@code delPedido}: TODAS las VentaFila de los pedidos de los
+     *  pendientes (para saber qué filas suyas están ya en la hoja); {@code marcas}: ID_VFILA → fila; {@code cabeceras}: idVenta →
+     *  (orderId, cliente, fecha), obligatoria para todo pedido con filas por crear.
+     *  @throws IllegalArgumentException si falta la cabecera de un pedido con filas por crear */
+    public static Plan de(List<VentaFila> pendientes, List<VentaFila> delPedido, Map<Integer, Integer> marcas, TablaHoja t,
+                          Map<Integer, CabeceraAlta> cabeceras) {
+        Ventana v = new Ventana(t, marcas);
+        Map<Integer, Paso> decididos = new HashMap<>();
+        Map<Integer, List<VentaFila>> porCrear = new TreeMap<>();
+        for (VentaFila p : pendientes) {
+            Integer fila = marcas.get(p.idVFila());
+            if (p.estado() == VentaFila.EstadoFila.CREAR) {
+                if (fila == null) porCrear.computeIfAbsent(p.idVenta(), k -> new ArrayList<>()).add(p);
+                else if (v.ambigua(fila)) decididos.put(p.idVFila(), new Paso(p, Motivo.NO_ENCONTRADA, null, null, null));
+                else decididos.put(p.idVFila(), new Paso(p, Motivo.YA_ESTA, null, null, null));
+            } else if (p.estado() == VentaFila.EstadoFila.BORRADA) {
+                decididos.put(p.idVFila(), new Paso(p, fila == null ? Motivo.YA_NO_ESTA : Motivo.ESPERAR, null, null, null));
+            } else {
+                decididos.put(p.idVFila(), marcada(p, fila, v));
+            }
+        }
+
+        // Todas las filas conocidas de cada pedido (delPedido y, por si acaso, los pendientes).
+        Map<Integer, VentaFila> todas = new LinkedHashMap<>();
+        for (VentaFila f : delPedido) todas.put(f.idVFila(), f);
+        for (VentaFila f : pendientes) todas.putIfAbsent(f.idVFila(), f);
+
+        Set<Long> ocupados = new HashSet<>(v.numerosEnA());
+        for (CabeceraAlta c : cabeceras.values()) ocupar(ocupados, c.orderId());
+        for (VentaFila f : todas.values()) ocupar(ocupados, f.orderId());
+
+        List<Grupo> grupos = new ArrayList<>();
+        List<Renumeracion> renumerar = new ArrayList<>();
+        for (Map.Entry<Integer, List<VentaFila>> e : porCrear.entrySet()) {
+            int idVenta = e.getKey();
+            List<VentaFila> nuevas = new ArrayList<>(e.getValue());
+            nuevas.sort(Comparator.comparingInt(VentaFila::orden).thenComparingInt(VentaFila::idVFila));
+            CabeceraAlta cab = cabeceras.get(idVenta);
+            if (cab == null) throw new IllegalArgumentException("Falta la cabecera del pedido " + idVenta);
+            String orderId = cab.orderId() != null ? cab.orderId().strip() : nuevas.get(0).orderId().strip();
+            List<Integer> filasMarcadas = todas.values().stream()
+                    .filter(f -> f.idVenta() == idVenta && marcas.containsKey(f.idVFila()))
+                    .map(f -> marcas.get(f.idVFila())).toList();
+
+            if (filasMarcadas.isEmpty()) {
+                // Pedido nuevo (reglas 2 y 3): debajo de la última fila con datos, con el número libre si el suyo está ocupado.
+                String escrito = orderId;
+                if (v.ocupadoSinMarca(orderId) && NUMERO.matcher(orderId).matches()) {
+                    escrito = siguienteLibre(orderId, v.mayorNumeroEnA(), ocupados);
+                    renumerar.add(new Renumeracion(idVenta, orderId, escrito));
+                }
+                String[] bc = v.byCDelCliente(cab.cliente());
+                grupos.add(new Grupo(v.ultimaConDatos() + 1, Grupo.NUEVO, idVenta, filasNuevas(nuevas, escrito, bc, cab), nuevas));
+                continue;
+            }
+
+            // Línea añadida a un pedido ya en la hoja (regla 4).
+            if (filasMarcadas.stream().anyMatch(f -> v.fila(f) == null)) {
+                for (VentaFila n : nuevas) decididos.put(n.idVFila(), new Paso(n, Motivo.ESPERAR, null, null, null));
+                continue;
+            }
+            List<VentaFila> propias = todas.values().stream()
+                    .filter(f -> f.idVenta() == idVenta && marcas.containsKey(f.idVFila()))
+                    .filter(f -> !v.ambigua(marcas.get(f.idVFila())))
+                    .filter(f -> mismoPedido(v.a(marcas.get(f.idVFila())), orderId)).toList();
+            if (propias.isEmpty()) {
+                for (VentaFila n : nuevas) decididos.put(n.idVFila(), new Paso(n, Motivo.ESPERAR, null, null, null));
+                continue;
+            }
+            Integer primerComplemento = propias.stream()
+                    .filter(f -> SincroVentas.esComplemento(f.skuHoja() != null ? f.skuHoja() : f.sku()))
+                    .map(f -> marcas.get(f.idVFila())).min(Integer::compare).orElse(null);
+            int ultima = propias.stream().mapToInt(f -> marcas.get(f.idVFila())).max().orElseThrow();
+            String[] bc = v.byCDelPedido(orderId);
+            if (bc == null) bc = v.byCDelCliente(cab.cliente());
+            List<OpHoja.FilaNueva> filas = filasNuevas(nuevas, orderId, bc, cab);
+            grupos.add(primerComplemento != null
+                    ? new Grupo(primerComplemento, Grupo.ANTES, idVenta, filas, nuevas)
+                    : new Grupo(ultima + 1, Grupo.DESPUES, idVenta, filas, nuevas));
+        }
+
+        // Un solo Insertar por fila: primero lo que va detrás de su pedido (pegado a la fila de encima), luego lo que va antes de
+        // un complemento (pegado a la de debajo) y al final los pedidos nuevos, por pedido.
+        grupos.sort(Comparator.comparingInt(Grupo::fila).thenComparingInt(Grupo::tipo).thenComparingInt(Grupo::idVenta));
+        Map<Integer, List<Grupo>> porFila = new LinkedHashMap<>();
+        for (Grupo g : grupos) porFila.computeIfAbsent(g.fila(), k -> new ArrayList<>()).add(g);
+        for (Map.Entry<Integer, List<Grupo>> e : porFila.entrySet()) {
+            List<OpHoja.FilaNueva> filas = new ArrayList<>();
+            for (Grupo g : e.getValue()) filas.addAll(g.filas());
+            OpHoja.Insertar ins = new OpHoja.Insertar(e.getKey(), List.copyOf(filas));
+            for (Grupo g : e.getValue()) {
+                for (VentaFila n : g.ventaFilas()) decididos.put(n.idVFila(), new Paso(n, Motivo.INSERTAR, ins, null, null));
+            }
+        }
+
+        List<Paso> pasos = new ArrayList<>();
+        for (VentaFila p : pendientes) pasos.add(decididos.get(p.idVFila()));
+        return new Plan(pasos, renumerar);
+    }
+
+    /** Una fila BORRAR o EN_HOJA, con o sin marca. */
+    private static Paso marcada(VentaFila p, Integer fila, Ventana v) {
+        if (fila == null) {
+            return new Paso(p, p.estado() == VentaFila.EstadoFila.BORRAR ? Motivo.YA_NO_ESTA : Motivo.NO_ENCONTRADA, null, null, null);
+        }
+        if (v.ambigua(fila)) return new Paso(p, Motivo.NO_ENCONTRADA, null, null, null);
+        if (v.fila(fila) == null) return new Paso(p, Motivo.ESPERAR, null, null, null);
+        String a = v.a(fila);
+        if (!mismoPedido(a, p.orderId())) return new Paso(p, Motivo.CONFLICTO, null, "A", a);
+        String g = v.texto(fila, COL_G);
+        String skuVisto = p.skuHoja() != null ? p.skuHoja() : p.sku();
+        if (p.estado() == VentaFila.EstadoFila.BORRAR) {
+            if (!mismoSku(g, skuVisto)) return new Paso(p, Motivo.CONFLICTO, null, "G", g);
+            return new Paso(p, Motivo.BORRAR, new OpHoja.Borrar(fila), null, null);
+        }
+        String hTexto = v.texto(fila, COL_H);
+        Integer h = entero(hTexto);
+        int cantidadVista = p.cantidadHoja() != null ? p.cantidadHoja() : p.cantidad();
+        boolean gComoLaVio = mismoSku(g, skuVisto);
+        boolean hComoLaVio = h != null && h == cantidadVista;
+        boolean quiereCambio = !mismoSku(p.sku(), skuVisto) || p.cantidad() != cantidadVista;
+        if (quiereCambio) {
+            if (!gComoLaVio) return new Paso(p, Motivo.CONFLICTO, null, "G", g);
+            if (!hComoLaVio) return new Paso(p, Motivo.CONFLICTO, null, "H", hTexto);
+            return new Paso(p, Motivo.CAMBIAR, new OpHoja.Cambiar(fila, p.sku(), p.cantidad()), null, null);
+        }
+        if (gComoLaVio && hComoLaVio) return new Paso(p, Motivo.YA_ESTA, null, null, null);
+        // La hoja manda si el ERP no quería nada, pero solo si lo que tiene se puede guardar.
+        if (g == null) return new Paso(p, Motivo.CONFLICTO, null, "G", null);
+        if (h == null || h <= 0) return new Paso(p, Motivo.CONFLICTO, null, "H", hTexto);
+        return new Paso(p, Motivo.ADOPTAR, null, null, null, g, h);
+    }
+
+    private static List<OpHoja.FilaNueva> filasNuevas(List<VentaFila> nuevas, String orderId, String[] bc, CabeceraAlta cab) {
+        List<OpHoja.FilaNueva> r = new ArrayList<>();
+        for (VentaFila n : nuevas) {
+            r.add(new OpHoja.FilaNueva(n.idVFila(), orderId, bc[0], bc[1], cab.fecha(), cab.cliente(), n.sku(), n.cantidad()));
+        }
+        return r;
+    }
+
+    /** Tras aplicar y releer: ids de VentaFila insertadas que han quedado fuera de su pedido → se borrarán y se reintentarán.
+     *  Un bloque de filas insertadas del mismo pedido está bien si la fila de encima o la de debajo del bloque tiene su Order id
+     *  (las insertadas no se avalan entre ellas). No se comprueba un pedido sin más filas marcadas que las insertadas (pedido nuevo,
+     *  como lo decide {@link #de}) ni una insertada sin marca o fuera de la ventana. El orderId de cada VentaFila es el actual. */
+    public static List<Integer> malColocadas(List<VentaFila> insertadas, List<VentaFila> delPedido, Map<Integer, Integer> marcas,
+                                             TablaHoja t) {
+        Ventana v = new Ventana(t, marcas);
+        Set<Integer> idsInsertadas = new HashSet<>();
+        Map<Integer, Set<Integer>> filasInsertadasDe = new HashMap<>();
+        for (VentaFila f : insertadas) {
+            idsInsertadas.add(f.idVFila());
+            Integer fila = marcas.get(f.idVFila());
+            if (fila != null) filasInsertadasDe.computeIfAbsent(f.idVenta(), k -> new HashSet<>()).add(fila);
+        }
+        Set<Integer> conOtrasMarcadas = new HashSet<>();
+        for (VentaFila f : delPedido) {
+            if (!idsInsertadas.contains(f.idVFila()) && marcas.containsKey(f.idVFila())) conOtrasMarcadas.add(f.idVenta());
+        }
+        List<Integer> mal = new ArrayList<>();
+        for (VentaFila f : insertadas) {
+            Integer fila = marcas.get(f.idVFila());
+            if (fila == null || !conOtrasMarcadas.contains(f.idVenta()) || v.fila(fila) == null) continue;
+            Set<Integer> bloque = filasInsertadasDe.get(f.idVenta());
+            int encima = fila - 1;
+            while (bloque.contains(encima)) encima--;
+            int debajo = fila + 1;
+            while (bloque.contains(debajo)) debajo++;
+            if (!mismoPedido(v.a(encima), f.orderId()) && !mismoPedido(v.a(debajo), f.orderId())) mal.add(f.idVFila());
+        }
+        return mal;
+    }
+
+    /** Tras aplicar y releer: pedidos cuyo Order id tiene en la hoja filas SIN marca del ERP (choque en el mismo momento), con el
+     *  número libre siguiente. El orderId de cada VentaFila es el actual. Los Order id que no son solo cifras no se renumeran. */
+    public static List<Renumeracion> choques(List<VentaFila> filas, Map<Integer, Integer> marcas, TablaHoja t) {
+        Ventana v = new Ventana(t, marcas);
+        Map<Integer, String> orderIdDe = new LinkedHashMap<>();
+        for (VentaFila f : filas) if (f.orderId() != null) orderIdDe.putIfAbsent(f.idVenta(), f.orderId().strip());
+        Set<Long> ocupados = new HashSet<>(v.numerosEnA());
+        for (String o : orderIdDe.values()) ocupar(ocupados, o);
+        List<Renumeracion> r = new ArrayList<>();
+        for (Map.Entry<Integer, String> e : orderIdDe.entrySet()) {
+            String orderId = e.getValue();
+            if (!NUMERO.matcher(orderId).matches() || !v.ocupadoSinMarca(orderId)) continue;
+            r.add(new Renumeracion(e.getKey(), orderId, siguienteLibre(orderId, v.mayorNumeroEnA(), ocupados)));
+        }
+        return r;
+    }
+
+    /** Renumerar de las filas marcadas del pedido {@code r} que la hoja aún tiene con el número anterior (las de fuera de la
+     *  ventana o con otro Order id no se tocan). */
+    public static List<OpHoja> renumerarFilas(Renumeracion r, List<VentaFila> filas, Map<Integer, Integer> marcas, TablaHoja t) {
+        Ventana v = new Ventana(t, marcas);
+        List<OpHoja> ops = new ArrayList<>();
+        for (VentaFila f : filas) {
+            Integer fila = marcas.get(f.idVFila());
+            if (f.idVenta() != r.idVenta() || fila == null || v.ambigua(fila) || v.fila(fila) == null) continue;
+            if (mismoPedido(v.a(fila), r.anterior())) ops.add(new OpHoja.Renumerar(fila, r.nuevo()));
+        }
+        return ordenar(ops);
+    }
+
+    /** max(mayor Order id numérico de la tabla, el propio) + 1, saltando los ocupados; lo apunta como ocupado. */
+    private static String siguienteLibre(String propio, long mayorEnA, Set<Long> ocupados) {
+        long n = Math.max(mayorEnA, Long.parseLong(propio)) + 1;
+        while (ocupados.contains(n)) n++;
+        ocupados.add(n);
+        return String.valueOf(n);
+    }
+
+    private static void ocupar(Set<Long> ocupados, String orderId) {
+        if (orderId == null) return;
+        String s = orderId.strip();
+        if (CIFRAS.matcher(s).matches()) ocupados.add(Long.parseLong(s));
+    }
+
+    private static boolean mismoPedido(String a, String orderId) {
+        return a != null && orderId != null && a.equals(orderId.strip());
+    }
+
+    private static boolean mismoSku(String a, String b) {
+        return a != null && b != null && a.strip().equalsIgnoreCase(b.strip());
+    }
+
+    private static String normal(String s) {
+        return s == null ? "" : s.strip().toLowerCase(Locale.ROOT);
+    }
+
+    private static Integer entero(String s) {
+        if (s == null) return null;
+        try {
+            return Integer.valueOf(s.strip());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /** Filas nuevas de un pedido que van juntas a una fila. {@code tipo}: DESPUES (detrás de su pedido), ANTES (antes de un
+     *  complemento suyo), NUEVO (pedido nuevo, debajo de la última fila con datos). */
+    private record Grupo(int fila, int tipo, int idVenta, List<OpHoja.FilaNueva> filas, List<VentaFila> ventaFilas) {
+        static final int DESPUES = 0;
+        static final int ANTES = 1;
+        static final int NUEVO = 2;
+    }
+
+    /** La tabla leída por número de fila, con las marcas. */
+    private static final class Ventana {
+        private final TablaHoja t;
+        private final Map<Integer, TablaHoja.Fila> porNumero = new HashMap<>();
+        private final Set<Integer> filasMarcadas;
+        private final Map<Integer, Integer> marcasPorFila = new HashMap<>();
+        private final int primera;
+        private final int ultimaConDatos;
+
+        Ventana(TablaHoja t, Map<Integer, Integer> marcas) {
+            this.t = t;
+            int min = Integer.MAX_VALUE;
+            int ultima = -1;
+            for (TablaHoja.Fila f : t.filas()) {
+                porNumero.put(f.numero(), f);
+                min = Math.min(min, f.numero());
+                if (f.celdas().stream().anyMatch(c -> TablaHoja.texto(c) != null)) ultima = Math.max(ultima, f.numero());
+            }
+            primera = t.filas().isEmpty() ? 2 : min;
+            ultimaConDatos = ultima >= 0 ? ultima : primera - 1;
+            filasMarcadas = new HashSet<>(marcas.values());
+            for (Integer fila : marcas.values()) marcasPorFila.merge(fila, 1, Integer::sum);
+        }
+
+        /** La fila de la ventana; null si está por encima de su primera fila o no está en la tabla. */
+        TablaHoja.Fila fila(int numero) {
+            return numero < primera ? null : porNumero.get(numero);
+        }
+
+        /** Más de una VentaFila con marca en esa fila: no se sabe de cuál es. */
+        boolean ambigua(int numero) {
+            return marcasPorFila.getOrDefault(numero, 0) > 1;
+        }
+
+        int ultimaConDatos() {
+            return ultimaConDatos;
+        }
+
+        String texto(int numero, String columna) {
+            TablaHoja.Fila f = fila(numero);
+            return f == null ? null : TablaHoja.texto(t.celda(f, columna));
+        }
+
+        String a(int numero) {
+            return texto(numero, COL_A);
+        }
+
+        /** El Order id está en la columna A en alguna fila sin marca del ERP. */
+        boolean ocupadoSinMarca(String orderId) {
+            for (TablaHoja.Fila f : t.filas()) {
+                if (!filasMarcadas.contains(f.numero()) && mismoPedido(TablaHoja.texto(t.celda(f, COL_A)), orderId)) return true;
+            }
+            return false;
+        }
+
+        Set<Long> numerosEnA() {
+            Set<Long> r = new HashSet<>();
+            for (TablaHoja.Fila f : t.filas()) ocupar(r, TablaHoja.texto(t.celda(f, COL_A)));
+            return r;
+        }
+
+        long mayorNumeroEnA() {
+            long mayor = 0;
+            for (TablaHoja.Fila f : t.filas()) {
+                String a = TablaHoja.texto(t.celda(f, COL_A));
+                if (a != null && NUMERO.matcher(a).matches()) mayor = Math.max(mayor, Long.parseLong(a));
+            }
+            return mayor;
+        }
+
+        /** B y C de la última fila (mayor número) cuyo cliente (F) es ese; vacías si no hay. */
+        String[] byCDelCliente(String cliente) {
+            String buscado = normal(cliente);
+            return byCDeLaUltima(f -> !buscado.isEmpty() && buscado.equals(normal(TablaHoja.texto(t.celda(f, COL_F)))),
+                    new String[] {"", ""});
+        }
+
+        /** B y C de la última fila del pedido; null si no hay ninguna en la ventana. */
+        String[] byCDelPedido(String orderId) {
+            return byCDeLaUltima(f -> mismoPedido(TablaHoja.texto(t.celda(f, COL_A)), orderId), null);
+        }
+
+        private String[] byCDeLaUltima(java.util.function.Predicate<TablaHoja.Fila> cumple, String[] siNo) {
+            TablaHoja.Fila mejor = null;
+            for (TablaHoja.Fila f : t.filas()) {
+                if (cumple.test(f) && (mejor == null || f.numero() > mejor.numero())) mejor = f;
+            }
+            if (mejor == null) return siNo;
+            return new String[] {Objects.requireNonNullElse(TablaHoja.texto(t.celda(mejor, COL_B)), ""),
+                    Objects.requireNonNullElse(TablaHoja.texto(t.celda(mejor, COL_C)), "")};
+        }
+    }
+}

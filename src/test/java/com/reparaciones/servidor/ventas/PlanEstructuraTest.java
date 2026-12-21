@@ -1,0 +1,436 @@
+package com.reparaciones.servidor.ventas;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.reparaciones.servidor.pedidos.TablaHoja;
+import com.reparaciones.servidor.ventas.PlanEstructura.CabeceraAlta;
+import com.reparaciones.servidor.ventas.PlanEstructura.Motivo;
+import com.reparaciones.servidor.ventas.PlanEstructura.Paso;
+import com.reparaciones.servidor.ventas.PlanEstructura.Plan;
+import com.reparaciones.servidor.ventas.PlanEstructura.Renumeracion;
+import com.reparaciones.servidor.ventas.VentaFila.EstadoFila;
+import org.junit.jupiter.api.Test;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class PlanEstructuraTest {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final LocalDateTime T = LocalDateTime.of(2026, 12, 21, 10, 0);
+    private static final LocalDate HOY = LocalDate.of(2026, 12, 21);
+    private static final String MOVIL = "i15Pro256NegroA";
+    private static final String MOVIL2 = "i14esim128RojoA100";
+    private static final String GLS = "GLS24";
+
+    // A Order id, B Linea facturación, C Forma de pago, D Fecha, F Cliente, G SKU, H Cantidad
+    static final Map<String, Integer> COLUMNAS = Map.of("Order id", 0, "Linea facturación", 1, "Forma de pago", 2, "Fecha", 3,
+            "Cliente", 5, "SKU", 6, "Cantidad", 7);
+
+    /** Fila de 8 celdas (hasta la H); {@code orderId} y {@code cantidad} pueden ser texto o número. */
+    static TablaHoja.Fila filaCompleta(int n, Object orderId, String b, String c, String cliente, String sku, Object cantidad) {
+        Object[] v = new Object[8];
+        v[0] = orderId;
+        v[1] = b;
+        v[2] = c;
+        v[3] = "14/12/2026";
+        v[5] = cliente;
+        v[6] = sku;
+        v[7] = cantidad;
+        List<JsonNode> celdas = new ArrayList<>();
+        for (Object o : v) celdas.add(JSON.valueToTree(o == null ? "" : o));
+        return new TablaHoja.Fila(n, celdas);
+    }
+
+    /** Fila de otro pedido, de otro cliente. */
+    static TablaHoja.Fila otra(int n, Object orderId) {
+        return filaCompleta(n, orderId, "Fra otro", "Tarjeta", "Marketplace B2B SL", MOVIL2, 1);
+    }
+
+    /** Fila del pedido 6606 de «Cliente Uno SL». */
+    static TablaHoja.Fila suya(int n, String sku, Object cantidad) {
+        return filaCompleta(n, 6606, "Fra 6606", "Transferencia 6606", "Cliente Uno SL", sku, cantidad);
+    }
+
+    static TablaHoja.Fila vacia(int n) {
+        List<JsonNode> celdas = new ArrayList<>();
+        for (int i = 0; i < 8; i++) celdas.add(JSON.valueToTree(""));
+        return new TablaHoja.Fila(n, celdas);
+    }
+
+    static TablaHoja tabla(TablaHoja.Fila... filas) {
+        return new TablaHoja(COLUMNAS, List.of(filas));
+    }
+
+    static VentaFila vf(int id, int idVenta, String orderId, String sku, int cantidad, int orden, EstadoFila estado,
+                        String skuHoja, Integer cantidadHoja, boolean pendiente) {
+        return new VentaFila(id, idVenta, orderId, GLS.equals(sku) ? null : 900 + id, sku, cantidad, orden, estado, skuHoja,
+                cantidadHoja, pendiente ? T : null, 0, null);
+    }
+
+    static VentaFila crear(int id, int idVenta, String orderId, String sku, int cantidad, int orden) {
+        return vf(id, idVenta, orderId, sku, cantidad, orden, EstadoFila.CREAR, null, null, true);
+    }
+
+    static VentaFila enHoja(int id, String sku, int cantidad, int orden) {
+        return vf(id, 7, "6606", sku, cantidad, orden, EstadoFila.EN_HOJA, sku, cantidad, false);
+    }
+
+    static Map<Integer, CabeceraAlta> cab(int idVenta, String orderId) {
+        return Map.of(idVenta, new CabeceraAlta(orderId, "Cliente Uno SL", HOY));
+    }
+
+    private static Paso uno(Plan p) {
+        assertEquals(1, p.pasos().size());
+        return p.pasos().get(0);
+    }
+
+    private static Plan plan(List<VentaFila> pendientes, List<VentaFila> delPedido, Map<Integer, Integer> marcas, TablaHoja t) {
+        return PlanEstructura.de(pendientes, delPedido, marcas, t, cab(7, "6606"));
+    }
+
+    // ── 1 ──
+    @Test void crearConMarcaYaEsta() {
+        VentaFila f = crear(10, 7, "6606", MOVIL, 1, 1);
+        Plan p = plan(List.of(f), List.of(f), Map.of(10, 100), tabla(suya(100, MOVIL, 1)));
+        Paso paso = uno(p);
+        assertEquals(Motivo.YA_ESTA, paso.motivo());
+        assertNull(paso.op());
+        assertTrue(p.ops().isEmpty());
+    }
+
+    // ── 2 ──
+    @Test void pedidoNuevoVaEnUnSoloInsertarDebajoDeLaUltimaFilaConDatosConByCDelCliente() {
+        TablaHoja t = tabla(filaCompleta(100, 6600, "Fra vieja", "Pagaré", "Cliente Uno SL", MOVIL, 1), otra(101, 6601),
+                filaCompleta(102, 6602, "Fra nueva", "Transferencia", "  cliente UNO sl ", MOVIL2, 1), otra(103, 6603), vacia(104));
+        VentaFila b = crear(12, 7, "6606", GLS, 2, 2);
+        VentaFila a = crear(11, 7, "6606", MOVIL, 1, 1);
+        Plan p = plan(List.of(b, a), List.of(a, b), Map.of(), t);
+
+        assertTrue(p.renumerar().isEmpty());
+        assertEquals(2, p.pasos().size());
+        assertTrue(p.pasos().stream().allMatch(s -> s.motivo() == Motivo.INSERTAR));
+        assertEquals(1, p.ops().size());
+        OpHoja.Insertar ins = (OpHoja.Insertar) p.ops().get(0);
+        assertEquals(104, ins.fila());
+        assertEquals(List.of(new OpHoja.FilaNueva(11, "6606", "Fra nueva", "Transferencia", HOY, "Cliente Uno SL", MOVIL, 1),
+                new OpHoja.FilaNueva(12, "6606", "Fra nueva", "Transferencia", HOY, "Cliente Uno SL", GLS, 2)), ins.filas());
+    }
+
+    @Test void pedidoNuevoDeUnClienteSinFilasVaConByCVacias() {
+        VentaFila a = crear(11, 7, "6606", MOVIL, 1, 1);
+        Plan p = plan(List.of(a), List.of(a), Map.of(), tabla(otra(100, 6600)));
+        OpHoja.Insertar ins = (OpHoja.Insertar) p.ops().get(0);
+        assertEquals(101, ins.fila());
+        assertEquals("", ins.filas().get(0).lineaFact());
+        assertEquals("", ins.filas().get(0).formaPago());
+    }
+
+    @Test void conLaVentanaVaciaSeInsertaEnSuPrimeraFila() {
+        VentaFila a = crear(11, 7, "6606", MOVIL, 1, 1);
+        assertEquals(50, plan(List.of(a), List.of(a), Map.of(), tabla(vacia(50), vacia(51))).ops().get(0).fila());
+        assertEquals(2, plan(List.of(a), List.of(a), Map.of(), tabla()).ops().get(0).fila());
+    }
+
+    // ── 3 ──
+    @Test void pedidoNuevoConSuOrderIdYaEnLaHojaSeRenumeraAlSiguienteLibre() {
+        TablaHoja t = tabla(otra(100, 6606), otra(101, "6610"), otra(102, "ABC-99"));
+        VentaFila a = crear(11, 7, "6606", MOVIL, 1, 1);
+        Plan p = plan(List.of(a), List.of(a), Map.of(), t);
+        assertEquals(List.of(new Renumeracion(7, "6606", "6611")), p.renumerar());
+        OpHoja.Insertar ins = (OpHoja.Insertar) p.ops().get(0);
+        assertEquals(103, ins.fila());
+        assertEquals("6611", ins.filas().get(0).orderId());
+    }
+
+    @Test void laRenumeracionSaltaLosNumerosDeOtrosPedidosDelMismoPlan() {
+        // 6606 y 6607 escritos a mano en la hoja; los pedidos 7 (6606) y 8 (6607) del ERP chocan los dos; 6608 es del pedido 9.
+        TablaHoja t = tabla(otra(100, 6606), otra(101, 6607));
+        VentaFila a = crear(11, 7, "6606", MOVIL, 1, 1);
+        VentaFila b = crear(21, 8, "6607", MOVIL, 1, 1);
+        VentaFila c = crear(31, 9, "6608", MOVIL, 1, 1);
+        Map<Integer, CabeceraAlta> cabs = new HashMap<>(cab(7, "6606"));
+        cabs.put(8, new CabeceraAlta("6607", "Cliente Uno SL", HOY));
+        cabs.put(9, new CabeceraAlta("6608", "Cliente Uno SL", HOY));
+        Plan p = PlanEstructura.de(List.of(a, b, c), List.of(a, b, c), Map.of(), t, cabs);
+        assertEquals(List.of(new Renumeracion(7, "6606", "6609"), new Renumeracion(8, "6607", "6610")), p.renumerar());
+        OpHoja.Insertar ins = (OpHoja.Insertar) p.ops().get(0);
+        assertEquals(List.of("6609", "6610", "6608"), ins.filas().stream().map(OpHoja.FilaNueva::orderId).toList());
+    }
+
+    @Test void dosPedidosNuevosVanEnUnSoloInsertarPorPedidoYOrden() {
+        VentaFila a2 = crear(12, 7, "6606", GLS, 1, 2);
+        VentaFila a1 = crear(11, 7, "6606", MOVIL, 1, 1);
+        VentaFila b1 = crear(21, 8, "6607", MOVIL2, 1, 1);
+        Map<Integer, CabeceraAlta> cabs = new HashMap<>(cab(7, "6606"));
+        cabs.put(8, new CabeceraAlta("6607", "Marketplace B2B SL", HOY));
+        Plan p = PlanEstructura.de(List.of(b1, a2, a1), List.of(a1, a2, b1), Map.of(), tabla(otra(100, 6600)), cabs);
+        assertEquals(1, p.ops().size());
+        OpHoja.Insertar ins = (OpHoja.Insertar) p.ops().get(0);
+        assertEquals(101, ins.fila());
+        assertEquals(List.of(11, 12, 21), ins.filas().stream().map(OpHoja.FilaNueva::idVFila).toList());
+        assertEquals("Marketplace B2B SL", ins.filas().get(2).cliente());
+        assertEquals("Fra otro", ins.filas().get(2).lineaFact());
+    }
+
+    // ── 4 ──
+    @Test void lineaAnadidaVaAntesDelPrimerComplementoDelPedido() {
+        TablaHoja t = tabla(otra(99, 6600), suya(100, MOVIL, 1), suya(101, MOVIL2, 1), suya(102, GLS, 1), suya(103, "12M10", 1),
+                otra(104, 6607));
+        List<VentaFila> marcadas = List.of(enHoja(1, MOVIL, 1, 1), enHoja(2, MOVIL2, 1, 2), enHoja(3, GLS, 1, 3),
+                enHoja(4, "12M10", 1, 4));
+        VentaFila n2 = crear(6, 7, "6606", MOVIL2, 1, 6);
+        VentaFila n1 = crear(5, 7, "6606", MOVIL, 1, 5);
+        List<VentaFila> todas = new ArrayList<>(marcadas);
+        todas.add(n1);
+        todas.add(n2);
+        Plan p = plan(List.of(n2, n1), todas, Map.of(1, 100, 2, 101, 3, 102, 4, 103), t);
+        assertEquals(1, p.ops().size());
+        OpHoja.Insertar ins = (OpHoja.Insertar) p.ops().get(0);
+        assertEquals(102, ins.fila());
+        assertEquals(List.of(5, 6), ins.filas().stream().map(OpHoja.FilaNueva::idVFila).toList());
+        assertEquals("6606", ins.filas().get(0).orderId());
+        assertEquals("Fra 6606", ins.filas().get(0).lineaFact());
+        assertTrue(p.renumerar().isEmpty());
+    }
+
+    @Test void lineaAnadidaSinComplementosVaDetrasDeLaUltimaFilaDelPedido() {
+        TablaHoja t = tabla(suya(100, MOVIL, 1), suya(101, MOVIL2, 1), otra(102, 6607));
+        VentaFila n = crear(5, 7, "6606", GLS, 1, 5);
+        Plan p = plan(List.of(n), List.of(enHoja(1, MOVIL, 1, 1), enHoja(2, MOVIL2, 1, 2), n), Map.of(1, 100, 2, 101), t);
+        assertEquals(new OpHoja.Insertar(102, List.of(new OpHoja.FilaNueva(5, "6606", "Fra 6606", "Transferencia 6606", HOY,
+                "Cliente Uno SL", GLS, 1))), p.ops().get(0));
+        assertEquals(Motivo.INSERTAR, uno(p).motivo());
+    }
+
+    @Test void lineaAnadidaYPedidoNuevoEnLaMismaFilaVanEnUnSoloInsertar() {
+        TablaHoja t = tabla(otra(99, 6600), suya(100, MOVIL, 1));
+        VentaFila n = crear(5, 7, "6606", GLS, 1, 5);
+        VentaFila nuevo = crear(21, 8, "6607", MOVIL, 1, 1);
+        Map<Integer, CabeceraAlta> cabs = new HashMap<>(cab(7, "6606"));
+        cabs.put(8, new CabeceraAlta("6607", "Cliente Uno SL", HOY));
+        Plan p = PlanEstructura.de(List.of(n, nuevo), List.of(enHoja(1, MOVIL, 1, 1), n, nuevo), Map.of(1, 100), t, cabs);
+        assertEquals(1, p.ops().size());
+        OpHoja.Insertar ins = (OpHoja.Insertar) p.ops().get(0);
+        assertEquals(101, ins.fila());
+        assertEquals(List.of(5, 21), ins.filas().stream().map(OpHoja.FilaNueva::idVFila).toList());
+    }
+
+    @Test void enLaMismaFilaLoQueCambiaOBorraVaAntesQueElInsertar() {
+        // El GLS de la 102 pasa a 3 y se añade un móvil antes de él: Cambiar(102) debe aplicarse antes que Insertar(102).
+        TablaHoja t = tabla(suya(100, MOVIL, 1), suya(101, GLS, 1), suya(102, "12M10", 1), otra(103, 6607));
+        VentaFila gls = vf(3, 7, "6606", GLS, 3, 2, EstadoFila.EN_HOJA, GLS, 1, true);
+        VentaFila garantia = vf(4, 7, "6606", "12M10", 1, 3, EstadoFila.BORRAR, "12M10", 1, true);
+        VentaFila n = crear(5, 7, "6606", MOVIL2, 1, 4);
+        Plan p = plan(List.of(n, garantia, gls), List.of(enHoja(1, MOVIL, 1, 1), gls, garantia, n), Map.of(1, 100, 3, 101, 4, 102), t);
+        List<OpHoja> ops = p.ops();
+        assertEquals(List.of(new OpHoja.Borrar(102), new OpHoja.Cambiar(101, GLS, 3)), ops.subList(0, 2));
+        assertEquals(101, ops.get(2).fila());
+        assertInstanceOf(OpHoja.Insertar.class, ops.get(2));
+    }
+
+    @Test void lineaAnadidaAUnPedidoConFilasFueraDeLaVentanaEspera() {
+        VentaFila n = crear(5, 7, "6606", GLS, 1, 5);
+        Plan p = plan(List.of(n), List.of(enHoja(1, MOVIL, 1, 1), n), Map.of(1, 40), tabla(otra(100, 6600)));
+        assertEquals(Motivo.ESPERAR, uno(p).motivo());
+        assertTrue(p.ops().isEmpty());
+    }
+
+    // ── 5 ──
+    @Test void borrarConMarcaYFilaSuyaBorra() {
+        VentaFila f = vf(3, 7, "6606", GLS, 1, 3, EstadoFila.BORRAR, GLS, 1, true);
+        Plan p = plan(List.of(f), List.of(f), Map.of(3, 102), tabla(suya(101, MOVIL, 1), suya(102, " gls24 ", 1)));
+        Paso s = uno(p);
+        assertEquals(Motivo.BORRAR, s.motivo());
+        assertEquals(new OpHoja.Borrar(102), s.op());
+        assertEquals(List.of(new OpHoja.Borrar(102)), p.ops());
+    }
+
+    // ── 6 ──
+    @Test void borrarConElSkuOElPedidoCambiadosAManoEsConflicto() {
+        VentaFila f = vf(3, 7, "6606", GLS, 1, 3, EstadoFila.BORRAR, GLS, 1, true);
+        Paso g = uno(plan(List.of(f), List.of(f), Map.of(3, 102), tabla(suya(102, "GLS48", 1))));
+        assertEquals(Motivo.CONFLICTO, g.motivo());
+        assertNull(g.op());
+        assertEquals("G", g.columna());
+        assertEquals("GLS48", g.valorHoja());
+
+        Paso a = uno(plan(List.of(f), List.of(f), Map.of(3, 102), tabla(otra(101, 6600), filaCompleta(102, "6699", "", "",
+                "Cliente Uno SL", GLS, 1))));
+        assertEquals(Motivo.CONFLICTO, a.motivo());
+        assertEquals("A", a.columna());
+        assertEquals("6699", a.valorHoja());
+    }
+
+    // ── 7 ──
+    @Test void borrarSinMarcaYaNoEsta() {
+        VentaFila f = vf(3, 7, "6606", GLS, 1, 3, EstadoFila.BORRAR, GLS, 1, true);
+        Plan p = plan(List.of(f), List.of(f), Map.of(), tabla(suya(100, MOVIL, 1)));
+        assertEquals(Motivo.YA_NO_ESTA, uno(p).motivo());
+        assertTrue(p.ops().isEmpty());
+    }
+
+    // ── 8 ──
+    @Test void enHojaConCambioPendienteYLaHojaComoLaVioElErpCambia() {
+        VentaFila f = vf(3, 7, "6606", GLS, 3, 3, EstadoFila.EN_HOJA, GLS, 1, true);
+        Plan p = plan(List.of(f), List.of(f), Map.of(3, 102), tabla(suya(102, "gls24", "1")));
+        Paso s = uno(p);
+        assertEquals(Motivo.CAMBIAR, s.motivo());
+        assertEquals(new OpHoja.Cambiar(102, GLS, 3), s.op());
+    }
+
+    // ── 9 ──
+    @Test void enHojaConCambioPendientePeroGoHCambiadosAManoEsConflicto() {
+        VentaFila f = vf(3, 7, "6606", GLS, 3, 3, EstadoFila.EN_HOJA, GLS, 1, true);
+        Paso g = uno(plan(List.of(f), List.of(f), Map.of(3, 102), tabla(suya(102, "GLS48", 1))));
+        assertEquals(Motivo.CONFLICTO, g.motivo());
+        assertEquals("G", g.columna());
+        assertEquals("GLS48", g.valorHoja());
+        assertNull(g.op());
+
+        Paso h = uno(plan(List.of(f), List.of(f), Map.of(3, 102), tabla(suya(102, GLS, 2))));
+        assertEquals(Motivo.CONFLICTO, h.motivo());
+        assertEquals("H", h.columna());
+        assertEquals("2", h.valorHoja());
+    }
+
+    // ── 10 ──
+    @Test void enHojaSinCambioPendienteYLaHojaDistintaSeAdopta() {
+        VentaFila f = vf(3, 7, "6606", GLS, 1, 3, EstadoFila.EN_HOJA, GLS, 1, true);
+        Paso s = uno(plan(List.of(f), List.of(f), Map.of(3, 102), tabla(suya(102, " gls48 ", 2))));
+        assertEquals(Motivo.ADOPTAR, s.motivo());
+        assertNull(s.op());
+        assertEquals("gls48", s.skuLeido());
+        assertEquals(2, s.cantidadLeida());
+    }
+
+    @Test void enHojaSinCambioYLaHojaIgualYaEsta() {
+        VentaFila f = vf(3, 7, "6606", GLS, 1, 3, EstadoFila.EN_HOJA, GLS, 1, true);
+        Paso s = uno(plan(List.of(f), List.of(f), Map.of(3, 102), tabla(suya(102, GLS, 1))));
+        assertEquals(Motivo.YA_ESTA, s.motivo());
+        assertNull(s.op());
+    }
+
+    @Test void unaCantidadIlegibleEnLaHojaNoSeAdoptaEsConflicto() {
+        VentaFila f = vf(3, 7, "6606", GLS, 1, 3, EstadoFila.EN_HOJA, GLS, 1, true);
+        Paso s = uno(plan(List.of(f), List.of(f), Map.of(3, 102), tabla(suya(102, GLS, "dos"))));
+        assertEquals(Motivo.CONFLICTO, s.motivo());
+        assertEquals("H", s.columna());
+        assertEquals("dos", s.valorHoja());
+    }
+
+    // ── 11 ──
+    @Test void enHojaPendienteSinMarcaNoSeEncuentra() {
+        VentaFila f = vf(3, 7, "6606", GLS, 3, 3, EstadoFila.EN_HOJA, GLS, 1, true);
+        Plan p = plan(List.of(f), List.of(f), Map.of(), tabla(suya(102, GLS, 1)));
+        assertEquals(Motivo.NO_ENCONTRADA, uno(p).motivo());
+        assertTrue(p.ops().isEmpty());
+    }
+
+    @Test void dosMarcasEnLaMismaFilaNoSeTocan() {
+        VentaFila a = vf(3, 7, "6606", GLS, 3, 3, EstadoFila.EN_HOJA, GLS, 1, true);
+        VentaFila b = vf(4, 7, "6606", GLS, 1, 4, EstadoFila.BORRAR, GLS, 1, true);
+        Plan p = plan(List.of(a, b), List.of(a, b), Map.of(3, 102, 4, 102), tabla(suya(102, GLS, 1)));
+        assertTrue(p.pasos().stream().allMatch(s -> s.motivo() == Motivo.NO_ENCONTRADA));
+        assertTrue(p.ops().isEmpty());
+    }
+
+    // ── 12 ──
+    @Test void unaFilaMarcadaFueraDeLaVentanaEspera() {
+        VentaFila f = vf(3, 7, "6606", GLS, 3, 3, EstadoFila.EN_HOJA, GLS, 1, true);
+        VentaFila b = vf(4, 7, "6606", GLS, 1, 4, EstadoFila.BORRAR, GLS, 1, true);
+        TablaHoja t = tabla(otra(100, 6600), otra(101, 6601));
+        Plan p = plan(List.of(f, b), List.of(f, b), Map.of(3, 40, 4, 150), t);
+        assertEquals(List.of(Motivo.ESPERAR, Motivo.ESPERAR), p.pasos().stream().map(Paso::motivo).toList());
+        assertTrue(p.ops().isEmpty());
+    }
+
+    // ── 13 ──
+    @Test void malColocadasSoloLasQueNoTienenSuPedidoAlLado() {
+        List<VentaFila> pedido = new ArrayList<>();
+        Map<Integer, Integer> marcas = new HashMap<>();
+        List<TablaHoja.Fila> filas = new ArrayList<>();
+        filas.add(otra(99, 6600));
+        for (int i = 0; i < 20; i++) {
+            pedido.add(enHoja(100 + i, MOVIL, 1, i + 1));
+            marcas.put(100 + i, 100 + i);
+            filas.add(suya(100 + i, MOVIL, 1));
+        }
+        VentaFila nueva = crear(500, 7, "6606", GLS, 1, 30);
+        pedido.add(nueva);
+        // bien: 120, debajo de 100-119
+        marcas.put(500, 120);
+        List<TablaHoja.Fila> bien = new ArrayList<>(filas);
+        bien.add(suya(120, GLS, 1));
+        bien.add(otra(121, 6607));
+        assertEquals(List.of(), PlanEstructura.malColocadas(List.of(nueva), pedido, marcas,
+                new TablaHoja(COLUMNAS, bien)));
+
+        // mal: el pedido está en 100-119 pero la fila nueva quedó en 130, entre otros dos pedidos
+        marcas.put(500, 130);
+        List<TablaHoja.Fila> mal = new ArrayList<>(filas);
+        mal.add(otra(129, 6601));
+        mal.add(suya(130, GLS, 1));
+        mal.add(otra(131, 6602));
+        assertEquals(List.of(500), PlanEstructura.malColocadas(List.of(nueva), pedido, marcas, new TablaHoja(COLUMNAS, mal)));
+    }
+
+    @Test void dosInsertadasJuntasLejosDeSuPedidoNoSeDanPorBuenas() {
+        VentaFila vieja = enHoja(1, MOVIL, 1, 1);
+        VentaFila n1 = crear(5, 7, "6606", GLS, 1, 5);
+        VentaFila n2 = crear(6, 7, "6606", "12M10", 1, 6);
+        TablaHoja t = tabla(suya(100, MOVIL, 1), otra(101, 6600), suya(102, GLS, 1), suya(103, "12M10", 1), otra(104, 6601));
+        assertEquals(List.of(5, 6), PlanEstructura.malColocadas(List.of(n1, n2), List.of(vieja, n1, n2),
+                Map.of(1, 100, 5, 102, 6, 103), t));
+        // pegadas a la vieja: bien
+        TablaHoja t2 = tabla(suya(100, MOVIL, 1), suya(101, GLS, 1), suya(102, "12M10", 1), otra(103, 6600));
+        assertEquals(List.of(), PlanEstructura.malColocadas(List.of(n1, n2), List.of(vieja, n1, n2),
+                Map.of(1, 100, 5, 101, 6, 102), t2));
+    }
+
+    @Test void unPedidoNuevoEnteroNuncaEstaMalColocado() {
+        VentaFila a = crear(11, 7, "6606", MOVIL, 1, 1);
+        VentaFila b = crear(12, 7, "6606", GLS, 1, 2);
+        TablaHoja t = tabla(otra(100, 6600), suya(101, MOVIL, 1), suya(102, GLS, 1));
+        assertEquals(List.of(), PlanEstructura.malColocadas(List.of(a, b), List.of(a, b), Map.of(11, 101, 12, 102), t));
+        // un pedido de una sola fila, entre otros dos
+        TablaHoja t1 = tabla(otra(100, 6600), suya(101, MOVIL, 1), otra(102, 6601));
+        assertEquals(List.of(), PlanEstructura.malColocadas(List.of(a), List.of(a), Map.of(11, 101), t1));
+    }
+
+    // ── 14 ──
+    @Test void choqueConUnaFilaSinMarcaRenumeraAlSiguienteLibre() {
+        VentaFila a = enHoja(1, MOVIL, 1, 1);
+        VentaFila b = enHoja(2, GLS, 1, 2);
+        Map<Integer, Integer> marcas = Map.of(1, 200, 2, 201);
+        TablaHoja t = tabla(otra(150, 6606), otra(151, 6605), suya(200, MOVIL, 1), suya(201, GLS, 1));
+        assertEquals(List.of(new Renumeracion(7, "6606", "6607")), PlanEstructura.choques(List.of(a, b), marcas, t));
+
+        TablaHoja t2 = tabla(otra(150, 6606), otra(151, "6607"), suya(200, MOVIL, 1), suya(201, GLS, 1));
+        assertEquals(List.of(new Renumeracion(7, "6606", "6608")), PlanEstructura.choques(List.of(a, b), marcas, t2));
+    }
+
+    @Test void renumerarFilasSoloLasMarcadasQueSiguenConElNumeroAnterior() {
+        VentaFila a = enHoja(1, MOVIL, 1, 1);
+        VentaFila b = enHoja(2, GLS, 1, 2);
+        VentaFila c = enHoja(3, "12M10", 1, 3);
+        VentaFila otroPedido = vf(9, 8, "6600", MOVIL, 1, 1, EstadoFila.EN_HOJA, MOVIL, 1, false);
+        TablaHoja t = tabla(otra(150, 6606), suya(200, MOVIL, 1), suya(201, GLS, 1),
+                filaCompleta(202, "6699", "", "", "Cliente Uno SL", "12M10", 1), otra(203, 6600));
+        assertEquals(List.of(new OpHoja.Renumerar(201, "6607"), new OpHoja.Renumerar(200, "6607")),
+                PlanEstructura.renumerarFilas(new Renumeracion(7, "6606", "6607"), List.of(a, b, c, otroPedido),
+                        Map.of(1, 200, 2, 201, 3, 202, 9, 203), t));
+    }
+
+    @Test void sinFilasAjenasConSuNumeroNoHayChoque() {
+        VentaFila a = enHoja(1, MOVIL, 1, 1);
+        TablaHoja t = tabla(otra(150, 6605), suya(200, MOVIL, 1));
+        assertEquals(List.of(), PlanEstructura.choques(List.of(a), Map.of(1, 200), t));
+    }
+}
