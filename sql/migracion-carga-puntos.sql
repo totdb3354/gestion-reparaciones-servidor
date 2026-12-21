@@ -20,10 +20,11 @@ USE gestion_reparaciones;
 SET SESSION lock_wait_timeout = 10;
 
 -- 0) Valores v7 de referencia (solo en esta sesión) ───────────────────────────
--- CLAVE con la misma intercalación que Dificultad_puntos (la de la base, crear_bd.sql): sin COLLATE, el MariaDB de las VMs
--- la crea con la suya por defecto (utf8mb4_uca1400_ai_ci) y los JOIN con Dificultad_puntos fallan con ERROR 1267 (P1b, 21/12).
-CREATE TEMPORARY TABLE Valores_v7 (CLAVE VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL PRIMARY KEY,
-                                   V7 DECIMAL(5,3) NOT NULL);
+-- CLAVE se copia de Dificultad_puntos.CLAVE (CREATE ... AS SELECT conserva su intercalación): en las VMs esa columna es
+-- utf8mb4_uca1400_ai_ci (la del MariaDB) y la base utf8mb4_unicode_ci, y con otra intercalación los JOIN dan ERROR 1267
+-- (P1b de preprod, 21/12). Así vale sea cual sea la de cada base.
+CREATE TEMPORARY TABLE Valores_v7 AS SELECT CLAVE, PUNTOS AS V7 FROM Dificultad_puntos WHERE 1 = 0;
+ALTER TABLE Valores_v7 ADD PRIMARY KEY (CLAVE);
 INSERT INTO Valores_v7 (CLAVE, V7) VALUES
     ('bateria', 1.000), ('chasis', 3.000), ('pantalla', 1.500), ('glass', 0.625), ('marco', 0.625),
     ('puerto_carga', 1.500), ('camara', 0.700), ('face_id', 1.000), ('digitalizador', 1.000), ('tapa', 1.000),

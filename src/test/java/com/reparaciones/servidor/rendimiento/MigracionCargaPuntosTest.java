@@ -89,13 +89,16 @@ class MigracionCargaPuntosTest {
         assertEquals(new TreeMap<>(Valores.v7().mapa()), leidos);
     }
 
-    /** Sin COLLATE la tabla temporal sale con la intercalación por defecto del MariaDB de las VMs (uca1400) y los JOIN con
-     *  Dificultad_puntos (utf8mb4_unicode_ci, crear_bd.sql) dan ERROR 1267 (P1b de preprod, 21/12). */
-    @Test void laTablaTemporalTieneLaIntercalacionDeLaBase() throws Exception {
-        String crear = sentencias(leer("migracion-carga-puntos.sql")).stream()
-                .filter(x -> x.startsWith("CREATE TEMPORARY TABLE Valores_v7")).findFirst().orElseThrow();
-        assertTrue(crear.contains("CLAVE VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"), crear);
-        assertTrue(leer("crear_bd.sql").contains("COLLATE utf8mb4_unicode_ci"));
+    /** En las VMs Dificultad_puntos.CLAVE es utf8mb4_uca1400_ai_ci y la base utf8mb4_unicode_ci: una tabla temporal con
+     *  su propia columna CLAVE da ERROR 1267 en los JOIN (P1b de preprod, 21/12). La columna se copia de Dificultad_puntos. */
+    @Test void laTablaTemporalCopiaLaColumnaClaveDeDificultadPuntos() throws Exception {
+        List<String> s = sentencias(leer("migracion-carga-puntos.sql"));
+        String crear = s.stream().filter(x -> x.startsWith("CREATE TEMPORARY TABLE Valores_v7")).findFirst().orElseThrow();
+        assertEquals("CREATE TEMPORARY TABLE Valores_v7 AS SELECT CLAVE, PUNTOS AS V7 FROM Dificultad_puntos WHERE 1 = 0", crear);
+        assertFalse(crear.contains("VARCHAR"), crear);
+        int i = s.indexOf(crear);
+        assertEquals("ALTER TABLE Valores_v7 ADD PRIMARY KEY (CLAVE)", s.get(i + 1));
+        assertTrue(s.get(i + 2).startsWith("INSERT INTO Valores_v7"), s.get(i + 2));
     }
 
     @Test void noPisaNingunValorDeDificultadPuntos() throws Exception {
