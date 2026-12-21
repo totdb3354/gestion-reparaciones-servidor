@@ -48,6 +48,15 @@ public final class PlanEstructura {
         }
     }
 
+    /** Números que no se ven en la hoja pero no se pueden dar al pedido {@code idVenta} (de otro pedido del ERP, o de un pedido
+     *  viejo del Simulador en la base): lo dice quien llama, que tiene la base. */
+    @FunctionalInterface
+    public interface NumeroTomado {
+        boolean tomado(String numero, int idVenta);
+
+        NumeroTomado NINGUNO = (numero, idVenta) -> false;
+    }
+
     /** Si el Order id del pedido está ocupado en la hoja por filas sin marca del ERP: el número libre siguiente. */
     public record Renumeracion(int idVenta, String anterior, String nuevo) {}
 
@@ -107,6 +116,13 @@ public final class PlanEstructura {
      *  nuevo ni se renumera. */
     public static Plan de(List<VentaFila> pendientes, List<VentaFila> delPedido, Marcas m, TablaHoja t,
                           Map<Integer, CabeceraAlta> cabeceras) {
+        return de(pendientes, delPedido, m, t, cabeceras, NumeroTomado.NINGUNO);
+    }
+
+    /** Como {@link #de(List, List, Marcas, TablaHoja, Map)}; el número libre de un pedido que se renumera salta además los que
+     *  {@code tomado} dice que no se le pueden dar. */
+    public static Plan de(List<VentaFila> pendientes, List<VentaFila> delPedido, Marcas m, TablaHoja t,
+                          Map<Integer, CabeceraAlta> cabeceras, NumeroTomado tomado) {
         Map<Integer, Integer> marcas = m.filas();
         Ventana v = new Ventana(t, m);
         Map<Integer, Paso> decididos = new HashMap<>();
@@ -162,7 +178,7 @@ public final class PlanEstructura {
                 // Pedido nuevo (reglas 2 y 3): debajo de la última fila con datos, con el número libre si el suyo está ocupado.
                 String escrito = orderId;
                 if (v.ocupadoSinMarca(orderId) && NUMERO.matcher(orderId).matches()) {
-                    escrito = siguienteLibre(orderId, v.mayorNumeroEnA(), ocupados);
+                    escrito = siguienteLibre(orderId, v.mayorNumeroEnA(), ocupados, idVenta, tomado);
                     renumerar.add(new Renumeracion(idVenta, orderId, escrito));
                 }
                 String[] bc = v.byCDelCliente(cab.cliente());
@@ -326,6 +342,11 @@ public final class PlanEstructura {
     /** Con marcas duplicadas: un pedido con alguna marca ambigua nunca se renumera, y las filas de una marca ambigua no son
      *  ajenas. */
     public static List<Renumeracion> choques(List<VentaFila> filas, Marcas m, TablaHoja t) {
+        return choques(filas, m, t, NumeroTomado.NINGUNO);
+    }
+
+    /** Como {@link #choques(List, Marcas, TablaHoja)}; el número libre salta además los que {@code tomado} no deja dar. */
+    public static List<Renumeracion> choques(List<VentaFila> filas, Marcas m, TablaHoja t, NumeroTomado tomado) {
         Ventana v = new Ventana(t, m);
         Set<Integer> sinJuzgar = new HashSet<>();
         for (VentaFila f : filas) {
@@ -342,26 +363,32 @@ public final class PlanEstructura {
         for (Map.Entry<Integer, String> e : orderIdDe.entrySet()) {
             String orderId = e.getValue();
             if (!NUMERO.matcher(orderId).matches() || !v.ocupadoSinMarca(orderId)) continue;
-            r.add(new Renumeracion(e.getKey(), orderId, siguienteLibre(orderId, v.mayorNumeroEnA(), ocupados)));
+            r.add(new Renumeracion(e.getKey(), orderId, siguienteLibre(orderId, v.mayorNumeroEnA(), ocupados, e.getKey(), tomado)));
         }
         return r;
     }
 
     /** Un pedido nuevo cuyas filas marcadas de la ventana no tienen en la A su Order id de la base: {@code numeroHoja} es el que
      *  tienen (el primero distinto si no todas tienen el mismo) y {@code adoptable} dice si el ERP puede quedárselo (todas el mismo,
-     *  solo cifras y en ninguna fila sin marca). Que no sea de otro pedido de la base lo comprueba quien llama. */
+     *  solo cifras, en ninguna fila sin marca y ninguna fila del pedido en conflicto). Que no sea de otro pedido (del ERP o viejo
+     *  del Simulador) lo comprueba quien llama. */
     public record ADistinta(int idVenta, String numeroBase, String numeroHoja, boolean adoptable) {}
 
-    /** Los pedidos nuevos por estado (todas sus filas por crear, ninguna con la marca duplicada) con alguna fila pendiente marcada
-     *  cuya A no es su Order id. Las filas marcadas fuera de la ventana no cuentan (si no queda ninguna dentro, no se juzga). */
+    /** Los pedidos nuevos por estado (todas sus filas por crear, ninguna con la marca duplicada) con alguna fila pendiente y alguna
+     *  fila por crear marcada (pendiente o ya en conflicto) cuya A no es su Order id. Las filas marcadas fuera de la ventana no
+     *  cuentan (si no queda ninguna dentro, no se juzga). */
     public static List<ADistinta> aDistinta(List<VentaFila> pendientes, List<VentaFila> delPedido, Marcas m, TablaHoja t) {
         Ventana v = new Ventana(t, m);
         Map<Integer, VentaFila> todas = new LinkedHashMap<>();
         for (VentaFila f : delPedido) todas.put(f.idVFila(), f);
         for (VentaFila f : pendientes) todas.putIfAbsent(f.idVFila(), f);
+        Set<Integer> conPendientes = new HashSet<>();
+        for (VentaFila p : pendientes) conPendientes.add(p.idVenta());
         Set<Integer> ventas = new java.util.LinkedHashSet<>();
-        for (VentaFila p : pendientes) {
-            if (p.estado() == VentaFila.EstadoFila.CREAR && m.filas().containsKey(p.idVFila())) ventas.add(p.idVenta());
+        for (VentaFila f : todas.values()) {
+            if (conPendientes.contains(f.idVenta()) && f.estado() == VentaFila.EstadoFila.CREAR && m.filas().containsKey(f.idVFila())) {
+                ventas.add(f.idVenta());
+            }
         }
         List<ADistinta> r = new ArrayList<>();
         for (int idVenta : ventas) {
@@ -378,7 +405,7 @@ public final class PlanEstructura {
             if (enA.isEmpty() || enA.stream().allMatch(base::equals)) continue;
             String distinto = enA.stream().filter(a -> !a.equals(base)).findFirst().orElseThrow();
             boolean adoptable = enA.stream().allMatch(distinto::equals) && NUMERO.matcher(distinto).matches()
-                    && !v.ocupadoSinMarca(distinto);
+                    && !v.ocupadoSinMarca(distinto) && delMismo.stream().noneMatch(f -> f.conflictoEn() != null);
             r.add(new ADistinta(idVenta, base, distinto, adoptable));
         }
         return r;
@@ -402,10 +429,10 @@ public final class PlanEstructura {
         return ordenar(ops);
     }
 
-    /** max(mayor Order id numérico de la tabla, el propio) + 1, saltando los ocupados; lo apunta como ocupado. */
-    private static String siguienteLibre(String propio, long mayorEnA, Set<Long> ocupados) {
+    /** max(mayor Order id numérico de la tabla, el propio) + 1, saltando los ocupados y los tomados; lo apunta como ocupado. */
+    private static String siguienteLibre(String propio, long mayorEnA, Set<Long> ocupados, int idVenta, NumeroTomado tomado) {
         long n = Math.max(mayorEnA, Long.parseLong(propio)) + 1;
-        while (ocupados.contains(n)) n++;
+        while (ocupados.contains(n) || tomado.tomado(String.valueOf(n), idVenta)) n++;
         ocupados.add(n);
         return String.valueOf(n);
     }

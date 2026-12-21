@@ -454,6 +454,17 @@ class VentasDAOTest {
         assertTrue(VentasDAO.SQL_DESHACER_RENUMERAR.endsWith("WHERE ID_VENTA = ? AND ORDER_ID = ?"));
     }
 
+    @Test void pedidoSimuladorDeOtroBuscaEnPedidoFilaSinLasFilasDelPropioPedido() {
+        when(jdbc.queryForObject(eq(VentasDAO.SQL_PEDIDO_SIMULADOR_DE_OTRO), eq(Integer.class), eq("7001"), eq(4))).thenReturn(1);
+        when(jdbc.queryForObject(eq(VentasDAO.SQL_PEDIDO_SIMULADOR_DE_OTRO), eq(Integer.class), eq("7002"), eq(4))).thenReturn(0);
+        assertTrue(dao.pedidoSimuladorDeOtro("7001", 4));
+        assertFalse(dao.pedidoSimuladorDeOtro("7002", 4));
+        assertTrue(VentasDAO.SQL_PEDIDO_SIMULADOR_DE_OTRO.startsWith("SELECT COUNT(*) FROM Pedido_fila p WHERE p.CANAL = 'SIMULADOR'"
+                + " AND p.PEDIDO = ?"));
+        assertTrue(VentasDAO.SQL_PEDIDO_SIMULADOR_DE_OTRO.contains(
+                "NOT EXISTS (SELECT 1 FROM Venta_linea l WHERE l.ID_FILA = p.ID_FILA AND l.ID_VENTA = ?)"));
+    }
+
     @Test void deshacerRenumerarNoTocaLasFilasSiElPedidoYaNoTieneEseNumero() {
         dao.deshacerRenumerar(4, "7001", "7002");
         verify(jdbc, never()).update(startsWith("UPDATE Pedido_fila"), any(Object[].class));

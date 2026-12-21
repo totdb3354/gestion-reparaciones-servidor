@@ -156,6 +156,10 @@ public class VentasDAO {
     static final String SQL_DESHACER_RENUMERAR = "UPDATE Venta_pedido SET ORDER_ID = ?,"
             + " NUMERO_CAMBIADO_DE = CASE WHEN NUMERO_CAMBIADO_DE = ? THEN NULL ELSE NUMERO_CAMBIADO_DE END WHERE ID_VENTA = ? AND ORDER_ID = ?";
     static final String SQL_RENUMERAR_FILAS = "UPDATE Pedido_fila SET PEDIDO = ? WHERE ID_FILA IN (SELECT ID_FILA FROM Venta_linea WHERE ID_VENTA = ?)";
+    /** Un PEDIDO del Simulador en Pedido_fila (p. ej. un pedido viejo, que no está en Venta_pedido) con filas que no son de
+     *  este pedido del ERP: ese número no se le puede dar (sus filas móviles chocarían con uq_fila_pedido o se mezclarían). */
+    static final String SQL_PEDIDO_SIMULADOR_DE_OTRO = "SELECT COUNT(*) FROM Pedido_fila p WHERE p.CANAL = 'SIMULADOR' AND p.PEDIDO = ?"
+            + " AND NOT EXISTS (SELECT 1 FROM Venta_linea l WHERE l.ID_FILA = p.ID_FILA AND l.ID_VENTA = ?)";
     static final String SQL_CANCELAR = "UPDATE Venta_pedido SET CANCELADO_EN = ? WHERE ID_VENTA = ?";
     static final String SQL_MAYOR_ORDER_ID = "SELECT MAX(CAST(ORDER_ID AS UNSIGNED)) FROM Venta_pedido WHERE ORDER_ID REGEXP '^[0-9]{1,9}$'";
     static final String SQL_CLIENTES = "SELECT DISTINCT CLIENTE FROM Venta_pedido WHERE CLIENTE IS NOT NULL AND CLIENTE <> '' ORDER BY CLIENTE";
@@ -495,6 +499,12 @@ public class VentasDAO {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void deshacerRenumerar(int idVenta, String anterior, String nuevo) {
         if (jdbc.update(SQL_DESHACER_RENUMERAR, anterior, anterior, idVenta, nuevo) > 0) jdbc.update(SQL_RENUMERAR_FILAS, anterior, idVenta);
+    }
+
+    /** Si el número {@code pedido} ya lo tienen en Pedido_fila (canal Simulador) filas que no son del pedido {@code idVenta}. */
+    public boolean pedidoSimuladorDeOtro(String pedido, int idVenta) {
+        Integer n = jdbc.queryForObject(SQL_PEDIDO_SIMULADOR_DE_OTRO, Integer.class, pedido, idVenta);
+        return n != null && n > 0;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)

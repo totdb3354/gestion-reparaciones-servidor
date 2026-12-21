@@ -1149,6 +1149,7 @@ class VolcadorTest {
 
         verify(dao).conflictoFila(31, "A", "7000", AHORA_T);
         verify(dao, never()).renumerar(anyInt(), any(), any());
+        verify(dao, never()).enHoja(anyInt(), any(), anyInt());
     }
 
     /** Un choque sin ninguna fila propia que renumerar (su A cambiada a mano entre la escritura y la relectura) no cambia el
@@ -1185,6 +1186,172 @@ class VolcadorTest {
         volcador(true).pasada(AHORA_T);
 
         verify(dao).conflictoFila(42, "A", "6699", AHORA_T);
+        verify(dao, never()).enHoja(anyInt(), any(), anyInt());
+    }
+
+    // ---- Numeros de pedidos viejos del Simulador (solo en Pedido_fila) y fallos de la base al renumerar ----
+
+    @Test void unNumeroDeUnPedidoViejoDelSimuladorNoSeAdopta() throws Exception {
+        VentaFila c1 = crear(31, 9, "6610", SKU, 1);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(c1));
+        when(dao.filasDeVenta(9)).thenReturn(List.of(c1));
+        pedidoErp(9, "6610");
+        when(dao.pedidoSimuladorDeOtro("7000", 9)).thenReturn(true);
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", SKU2, 1, ""), filaE(3, "7000", SKU, 1, "")));
+        marcas(Map.of(31, 3));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).conflictoFila(31, "A", "7000", AHORA_T);
+        verify(dao, never()).renumerar(anyInt(), any(), any());
+        verify(dao, never()).enHoja(anyInt(), any(), anyInt());
+    }
+
+    @Test void unChoqueSaltaLosNumerosDePedidosViejosDelSimulador() throws Exception {
+        choque(tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6607", SKU, 1, ""), filaE(4, "6612", SKU, 1, ""),
+                filaE(5, "6610", SKU2, 1, "")));
+        when(dao.pedidoSimuladorDeOtro("6611", 9)).thenReturn(true);
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).renumerar(9, "6612", "6610");
+        verify(dao, never()).renumerar(9, "6611", "6610");
+        verify(estructura).aplicar(HOJA, 55, List.of(new OpHoja.Renumerar(4, "6612")));
+        verify(dao).enHoja(31, SKU, 1);
+    }
+
+    @Test void unPedidoNuevoNoSeRenumeraAUnNumeroDeOtroPedido() throws Exception {
+        VentaFila c1 = crear(31, 9, "6606", SKU, 1);
+        VentaFila renumerada = crear(31, 9, "6609", SKU, 1);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(c1));
+        when(dao.filasDeVenta(9)).thenReturn(List.of(c1), List.of(renumerada));
+        pedidoErp(9, "6606");
+        // el 6607 es de un pedido viejo del Simulador y el 6608 de otro pedido del ERP (ninguno en la ventana)
+        when(dao.pedidoSimuladorDeOtro("6607", 9)).thenReturn(true);
+        when(dao.idVentaDe("6608")).thenReturn(java.util.Optional.of(12));
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", SKU, 1, "")), tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6609", SKU, 1, "")));
+        marcas(Map.of(), Map.of(31, 3));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).renumerar(9, "6609", "6606");
+        OpHoja.Insertar ins = assertInstanceOf(OpHoja.Insertar.class, aplicadas().get(0).get(0));
+        assertEquals("6609", ins.filas().get(0).orderId());
+        verify(dao).enHoja(31, SKU, 1);
+    }
+
+    @Test void siLaBaseNoDejaAdoptarElNumeroEsConflictoYLosDemasPedidosSiguen() throws Exception {
+        VentaFila c1 = crear(31, 9, "6610", SKU, 1);
+        VentaFila otro = crear(51, 10, "6620", SKU2, 1);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(c1, otro));
+        when(dao.filasDeVenta(9)).thenReturn(List.of(c1));
+        when(dao.filasDeVenta(10)).thenReturn(List.of(otro));
+        pedidoErp(9, "6610");
+        pedidoErp(10, "6620");
+        doThrow(new org.springframework.dao.DuplicateKeyException("uq_fila_pedido")).when(dao).renumerar(9, "7000", "6610");
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        TablaHoja antes = tablaE(filaE(2, "6606", SKU2, 1, ""), filaE(3, "7000", SKU, 1, ""));
+        leer(antes, tablaE(filaE(2, "6606", SKU2, 1, ""), filaE(3, "7000", SKU, 1, ""), filaE(4, "6620", SKU2, 1, "")));
+        marcas(Map.of(31, 3), Map.of(31, 3, 51, 4));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).conflictoFila(31, "A", "7000", AHORA_T);
+        verify(dao, never()).enHoja(eq(31), any(), anyInt());
+        OpHoja.Insertar ins = assertInstanceOf(OpHoja.Insertar.class, aplicadas().get(0).get(0));
+        assertEquals(1, ins.filas().size());
+        assertEquals("6620", ins.filas().get(0).orderId());
+        verify(dao).enHoja(51, SKU2, 1);
+    }
+
+    @Test void siLaBaseNoDejaRenumerarAntesDeEscribirEsePedidoFallaYLosDemasSeEscriben() throws Exception {
+        VentaFila c1 = crear(31, 9, "6606", SKU, 1);
+        VentaFila otro = crear(51, 10, "6620", SKU2, 1);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(c1, otro));
+        when(dao.filasDeVenta(9)).thenReturn(List.of(c1));
+        when(dao.filasDeVenta(10)).thenReturn(List.of(otro));
+        pedidoErp(9, "6606");
+        pedidoErp(10, "6620");
+        doThrow(new org.springframework.dao.DuplicateKeyException("uq_fila_pedido")).when(dao).renumerar(eq(9), any(), eq("6606"));
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        // el 6606 ya lo tiene una fila de la hoja (sin marca): el pedido 9 tendria que renumerarse
+        leer(tablaE(filaE(2, "6606", SKU, 1, "")), tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6620", SKU2, 1, "")));
+        marcas(Map.of(), Map.of(51, 3));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).falloFila(31, Volcador.MSG_NUMERO_NO_GUARDADO, AHORA_T);
+        verify(dao, never()).enHoja(eq(31), any(), anyInt());
+        List<List<OpHoja>> ops = aplicadas();
+        assertEquals(1, ops.size());
+        OpHoja.Insertar ins = assertInstanceOf(OpHoja.Insertar.class, ops.get(0).get(0));
+        assertEquals(1, ins.filas().size());
+        assertEquals("6620", ins.filas().get(0).orderId());
+        verify(dao).enHoja(51, SKU2, 1);
+    }
+
+    @Test void siLaBaseNoDejaRenumerarUnChoqueSusFilasNoSeConfirman() throws Exception {
+        choque(null);
+        doThrow(new org.springframework.dao.DuplicateKeyException("uq_fila_pedido")).when(dao).renumerar(9, "6611", "6610");
+        Volcador v = volcador(true);
+
+        v.pasada(AHORA_T);
+
+        verify(dao).falloFila(31, Volcador.MSG_NUMERO_NO_GUARDADO, AHORA_T);
+        verify(dao, never()).enHoja(anyInt(), any(), anyInt());
+        verify(estructura, times(1)).aplicar(any(), anyInt(), anyList());
+        verify(dao, never()).deshacerRenumerar(anyInt(), any(), any());
+        assertNull(v.estado().ultimoError());
+    }
+
+    @Test void siNoSePuedeDeshacerLaRenumeracionLaFilaNoSeConfirmaYLaPasadaAcaba() throws Exception {
+        choque(null);
+        doNothing().doThrow(new IOException("Google Sheets respondió 400")).when(estructura).aplicar(any(), anyInt(), anyList());
+        doThrow(new org.springframework.dao.QueryTimeoutException("bloqueo")).when(dao).deshacerRenumerar(9, "6610", "6611");
+        Volcador v = volcador(true);
+
+        v.pasada(AHORA_T);
+
+        verify(dao).falloFila(31, Volcador.MSG_NO_CONFIRMA, AHORA_T);
+        verify(dao, never()).enHoja(anyInt(), any(), anyInt());
+        assertNull(v.estado().ultimoError());
+    }
+
+    @Test void unaFilaYaMarcadaDeUnPedidoNuevoFueraDeLaVentanaEspera() throws Exception {
+        VentaFila c1 = crear(31, 9, "6610", SKU, 1);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(c1));
+        when(dao.filasDeVenta(9)).thenReturn(List.of(c1));
+        pedidoErp(9, "6610");
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(10, "6606", SKU2, 1, ""), filaE(11, "6607", SKU, 1, "")));
+        marcas(Map.of(31, 5));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).falloFila(31, Volcador.MSG_FUERA_DE_VENTANA, AHORA_T);
+        verify(dao, never()).enHoja(anyInt(), any(), anyInt());
+    }
+
+    @Test void lasFilasSinMarcaDeUnPedidoConLaAEnConflictoFallanConOrderIdDistinto() throws Exception {
+        // la 31 quedo en conflicto en la A (fuera de la cola); la 32 se anadio despues al mismo pedido
+        VentaFila enConflicto = new VentaFila(31, 9, "6610", 931, SKU, 1, 1, VentaFila.EstadoFila.CREAR, null, null,
+                AHORA_T.minusMinutes(5), 0, AHORA_T.minusMinutes(2));
+        VentaFila c2 = crear(32, 9, "6610", SKU2, 2);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(c2));
+        when(dao.filasDeVenta(9)).thenReturn(List.of(enConflicto, c2));
+        pedidoErp(9, "6610");
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        // el 7000 estaria libre, pero con una fila en conflicto no se adopta
+        leer(tablaE(filaE(2, "6606", SKU2, 1, ""), filaE(3, "7000", SKU, 1, "")));
+        marcas(Map.of(31, 3));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).falloFila(32, Volcador.MSG_ORDER_ID_DISTINTO, AHORA_T);
+        verify(dao, never()).renumerar(anyInt(), any(), any());
+        verify(estructura, never()).aplicar(any(), anyInt(), anyList());
         verify(dao, never()).enHoja(anyInt(), any(), anyInt());
     }
 

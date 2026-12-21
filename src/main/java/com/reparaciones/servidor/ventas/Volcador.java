@@ -63,6 +63,7 @@ public class Volcador {
             + " F = Cliente, G = SKU, H = Cantidad)";
     static final String MSG_SIN_PEDIDO = "No se encuentra el pedido de esta fila en el ERP";
     static final String MSG_ORDER_ID_DISTINTO = "El Order id de este pedido en el Simulador no es el del ERP: revisar la columna A";
+    static final String MSG_NUMERO_NO_GUARDADO = "No se pudo cambiar el Order id del pedido en el ERP: se reintenta";
     static final String MSG_MARCA_REAPARECE = "La fila borrada ha vuelto a aparecer en el Simulador (¿copiada?)";
     /** Cabecera que tiene que estar en cada columna que escribe {@link HojaEstructura} (letra de {@code COLUMNAS_FILA_NUEVA}). */
     static final Map<String, String> CABECERA_DE_COLUMNA = Map.of("A", PlanEstructura.COL_A, "B", PlanEstructura.COL_B,
