@@ -205,6 +205,55 @@ class PlanVolcadoTest {
         assertEquals(PlanVolcado.Motivo.NADA, p.motivo());
     }
 
+    // ---- Entrega 2: las filas del ERP se buscan por su marca ----
+
+    private static PlanVolcado.Paso conMarca(EstadoLinea e, TablaHoja t, Map<Integer, Integer> filaDeIdFila) {
+        List<PlanVolcado.Paso> p = PlanVolcado.de(List.of(e), t, AHORA, filaDeIdFila);
+        assertEquals(1, p.size());
+        return p.get(0);
+    }
+
+    @Test void conMarcaUsaLaFilaDeLaMarca() {
+        // por huella (orden 1) seria la fila 2; la marca dice la 3
+        TablaHoja t = tabla(fila(2, "6606", SKU, "", "", ""), fila(3, "6606", SKU, "", "", ""));
+        PlanVolcado.Paso p = conMarca(linea(7, "6606", 1, "", false, IMEI, null), t, Map.of(7, 3));
+        assertEquals(PlanVolcado.Motivo.ESCRIBIR, p.motivo());
+        assertEquals(List.of(new PlanVolcado.Celda(3, "L", IMEI, null)), p.celdas());
+    }
+
+    @Test void conMarcaPeroOtroPedidoEnEsaFilaEsNoEncontrada() {
+        TablaHoja t = tabla(fila(2, "6606", SKU, "", "", ""), fila(3, "6607", SKU, "", "", ""));
+        assertEquals(PlanVolcado.Motivo.NO_ENCONTRADA, conMarca(linea(7, "6606", 1, "", false, IMEI, null), t, Map.of(7, 3)).motivo());
+        // ni la huella la salva: la marca manda
+        assertEquals(PlanVolcado.Motivo.NO_ENCONTRADA, conMarca(linea(7, "6606", 1, "", false, IMEI, null),
+                tabla(fila(2, "6606", SKU, "", "", ""), fila(3, "6606", "i13128NegroB", "", "", "")), Map.of(7, 3)).motivo());
+    }
+
+    @Test void conMarcaFueraDeLaVentanaEsNoEncontrada() {
+        TablaHoja t = tabla(fila(500, "6606", SKU, "", "", ""), fila(501, "6607", SKU, "", "", ""));
+        assertEquals(PlanVolcado.Motivo.NO_ENCONTRADA, conMarca(linea(7, "6606", 1, "", false, IMEI, null), t, Map.of(7, 3)).motivo());
+    }
+
+    @Test void conMarcaNoImportaQueElPedidoEsteCortadoPorLaVentana() {
+        // la ventana empieza en la 500 con el 6606: por huella no se tocaria, pero la marca dice la fila exacta
+        TablaHoja t = tabla(fila(500, "6606", SKU, "", "", ""), fila(501, "6606", SKU, "", "", ""));
+        PlanVolcado.Paso p = conMarca(linea(7, "6606", 2, "", false, IMEI, null), t, Map.of(7, 501));
+        assertEquals(List.of(new PlanVolcado.Celda(501, "L", IMEI, null)), p.celdas());
+    }
+
+    @Test void dosLineasConLaMismaFilaDeMarcaSonAmbiguas() {
+        TablaHoja t = tabla(fila(2, "6606", SKU, "", "", ""), fila(3, "6606", SKU, "", "", ""));
+        List<PlanVolcado.Paso> p = PlanVolcado.de(List.of(linea(7, "6606", 1, "", false, IMEI, null),
+                linea(8, "6606", 2, "", false, IMEI2, null)), t, AHORA, Map.of(7, 3, 8, 3));
+        assertEquals(List.of(PlanVolcado.Motivo.AMBIGUA, PlanVolcado.Motivo.AMBIGUA), p.stream().map(PlanVolcado.Paso::motivo).toList());
+    }
+
+    @Test void conMarcaElImeiRepetidoTambienSeComprueba() {
+        TablaHoja t = tabla(fila(2, "6606", SKU, IMEI, "", ""), fila(3, "6606", SKU, "", "", ""));
+        assertEquals(PlanVolcado.Motivo.IMEI_EN_OTRA_FILA,
+                conMarca(linea(8, "6606", 2, "", false, IMEI, null), t, Map.of(8, 3)).motivo());
+    }
+
     @Test void conLasColumnasMovidasNoSeEscribeNada() {
         Map<String, Integer> movidas = new HashMap<>(COLUMNAS);
         movidas.put("IMEI", 10); // alguien metio o quito una columna: la L ya no es el IMEI

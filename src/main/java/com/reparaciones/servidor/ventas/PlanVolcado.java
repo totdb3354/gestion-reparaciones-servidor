@@ -15,7 +15,8 @@ import java.util.Map;
 import java.util.Set;
 
 /** Sin Spring ni red: decide que celdas escribir en «Registro actividad» para cada linea pendiente de volcar. La fila se busca por
- *  huella (Order id + SKU sin mayusculas + orden entre las del mismo pedido y SKU, como {@link SincroVentas}) y, antes de escribir,
+ *  huella (Order id + SKU sin mayusculas + orden entre las del mismo pedido y SKU, como {@link SincroVentas}), o por la marca oculta
+ *  si es una fila del ERP (ver {@link #de(List, TablaHoja, String, Map)}), y, antes de escribir,
  *  la L y la M deben seguir con lo ultimo que vio el ERP (L_HOJA/OK_HOJA) o ya tener lo que quiere el ERP; si no, es conflicto y
  *  no se escribe nada en esa fila. Solo se escriben la L, la M y la R. Un IMEI nunca se escribe si ya esta en otra fila del
  *  mismo pedido o de un pedido sin facturar (o si otra pendiente quiere el mismo): {@link Motivo#IMEI_EN_OTRA_FILA}. */
@@ -64,6 +65,13 @@ public final class PlanVolcado {
     /** Para cada pendiente, busca su fila en {@code t} por huella y comprueba que la L y la M siguen con lo ultimo visto
      *  (L_HOJA/OK_HOJA). {@code ahoraTexto} = «dd/MM/yyyy HH:mm:ss». */
     public static List<Paso> de(List<EstadoLinea> pendientes, TablaHoja t, String ahoraTexto) {
+        return de(pendientes, t, ahoraTexto, Map.of());
+    }
+
+    /** Como {@link #de(List, TablaHoja, String)}, pero las lineas de {@code filaDeIdFila} (ID_FILA → fila de la marca del ERP) se
+     *  buscan por su marca y no por huella: la fila tiene que estar en la ventana y seguir con el Order id y el SKU de la linea (si
+     *  no, {@link Motivo#NO_ENCONTRADA}); dos pendientes con la misma fila de marca son {@link Motivo#AMBIGUA}. */
+    public static List<Paso> de(List<EstadoLinea> pendientes, TablaHoja t, String ahoraTexto, Map<Integer, Integer> filaDeIdFila) {
         List<Paso> r = new ArrayList<>();
         if (!columnasEnSuSitio(t)) {
             for (EstadoLinea e : pendientes) r.add(sin(e, Motivo.NO_ENCONTRADA));
@@ -92,7 +100,22 @@ public final class PlanVolcado {
         for (EstadoLinea e : pendientes)
             if (SincroSimulador.esImei(e.lErp())) imeisQueridos.merge(e.lErp().strip(), 1, Integer::sum);
 
+        // fila de marca → cuantas pendientes la quieren
+        Map<Integer, TablaHoja.Fila> porNumero = new HashMap<>();
+        for (TablaHoja.Fila f : filas) porNumero.put(f.numero(), f);
+        Map<Integer, Integer> marcadas = new HashMap<>();
         for (EstadoLinea e : pendientes) {
+            Integer fila = filaDeIdFila.get(e.idFila());
+            if (fila != null) marcadas.merge(fila, 1, Integer::sum);
+        }
+
+        for (EstadoLinea e : pendientes) {
+            Integer filaMarca = filaDeIdFila.get(e.idFila());
+            if (filaMarca != null) {
+                r.add(porMarca(e, filaMarca, marcadas.get(filaMarca) > 1, porNumero.get(filaMarca), t, filas, ahoraTexto,
+                        imeisQueridos));
+                continue;
+            }
             if (!conTexto(e.orderId()) || !conTexto(e.sku()) || cortados.contains(e.orderId().strip())) {
                 r.add(sin(e, Motivo.NO_ENCONTRADA));
                 continue;
@@ -108,6 +131,21 @@ public final class PlanVolcado {
             }
         }
         return r;
+    }
+
+    /** Una linea de una fila del ERP, en la fila de su marca: solo si esa fila esta en la ventana y sigue siendo de su pedido y su
+     *  SKU (la marca la lleva la fila, pero alguien puede haber reescrito la A o la G a mano). Sin cortados: la fila es exacta. */
+    private static Paso porMarca(EstadoLinea e, int fila, boolean compartida, TablaHoja.Fila f, TablaHoja t, List<TablaHoja.Fila> filas,
+                                 String ahoraTexto, Map<String, Integer> imeisQueridos) {
+        if (compartida) return sin(e, Motivo.AMBIGUA);
+        if (f == null || !conTexto(e.orderId()) || !conTexto(e.sku())) return sin(e, Motivo.NO_ENCONTRADA);
+        String orderId = TablaHoja.texto(t.celda(f, "Order id"));
+        String sku = TablaHoja.texto(t.celda(f, "SKU"));
+        if (orderId == null || !orderId.strip().equals(e.orderId().strip())
+                || sku == null || !sku.strip().equalsIgnoreCase(e.sku().strip())) return sin(e, Motivo.NO_ENCONTRADA);
+        Paso p = paso(e, t, f, ahoraTexto);
+        if (p.motivo() == Motivo.ESCRIBIR && escribeImeiRepetido(p, e, t, filas, imeisQueridos)) p = sin(e, Motivo.IMEI_EN_OTRA_FILA);
+        return p;
     }
 
     /** El paso escribe en la L un IMEI que otra pendiente tambien quiere o que ya esta en otra fila del mismo pedido, o de otro pedido
