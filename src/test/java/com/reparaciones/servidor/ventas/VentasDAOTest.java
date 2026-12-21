@@ -497,6 +497,19 @@ class VentasDAOTest {
         assertTrue(dao.mayorOrderIdNumerico().isEmpty());
     }
 
+    @Test void mayorPedidoSimuladorNumericoSoloDeLasFilasDelSimuladorConCifras() {
+        when(jdbc.queryForObject(and(contains("FROM Pedido_fila WHERE CANAL = 'SIMULADOR'"), contains("PEDIDO REGEXP '^[0-9]{1,9}$'")),
+                eq(Integer.class))).thenReturn(6610);
+        assertEquals(6610, dao.mayorPedidoSimuladorNumerico().getAsInt());
+        when(jdbc.queryForObject(contains("FROM Pedido_fila"), eq(Integer.class))).thenReturn(null);
+        assertTrue(dao.mayorPedidoSimuladorNumerico().isEmpty());
+    }
+
+    @Test void bloquearPedidoEsUnSelectForUpdateDeSuCabecera() {
+        dao.bloquearPedido(9);
+        verify(jdbc).queryForList("SELECT ID_VENTA FROM Venta_pedido WHERE ID_VENTA = ? FOR UPDATE", Integer.class, 9);
+    }
+
     @Test void idVentaDePorOrderId() {
         when(jdbc.queryForList(startsWith("SELECT ID_VENTA FROM Venta_pedido WHERE ORDER_ID = ?"), eq(Integer.class), eq("7001"))).thenReturn(List.of(4));
         assertEquals(java.util.Optional.of(4), dao.idVentaDe("7001"));

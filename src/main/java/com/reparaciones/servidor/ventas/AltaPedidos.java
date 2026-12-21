@@ -1,0 +1,382 @@
+package com.reparaciones.servidor.ventas;
+
+import com.reparaciones.servidor.nsys.ImportadorNsys;
+import com.reparaciones.servidor.nsys.NsysDAO;
+import com.reparaciones.servidor.pedidos.AceptaSku;
+import com.reparaciones.servidor.pedidos.Canal;
+import com.reparaciones.servidor.pedidos.FilaPedido;
+import com.reparaciones.servidor.pedidos.FilasDAO;
+import com.reparaciones.servidor.pedidos.SincroSimulador;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.Set;
+
+/** Ventas · Simulador fase 2, entrega 2: el ERP crea y edita pedidos del «Registro actividad». Cada fila de la hoja que crea el ERP
+ *  es una Venta_fila (CREAR: la escribe el volcador); cada móvil es además una Pedido_fila del Simulador (canal y origen SIMULADOR,
+ *  PLATAFORMA = cliente), que reserva un móvil desde que existe, y su Venta_linea. Solo se tocan pedidos creados en el ERP, sin
+ *  facturar ni cancelar; una línea con el OK (del ERP o de la hoja) no se quita. */
+@Service
+public class AltaPedidos {
+
+    private static final Logger log = LoggerFactory.getLogger(AltaPedidos.class);
+
+    static final String MSG_CLIENTE = "Falta el cliente";
+    static final String MSG_CLIENTE_EXCLUIDO = "Los pedidos de ese cliente llegan solos de su hoja";
+    static final String MSG_SIN_LINEAS = "Añade al menos una línea";
+    static final String MSG_CANTIDAD = "La cantidad va de 1 a 50";
+    static final String MSG_SIN_SKU = "Falta el SKU de una línea";
+    static final String MSG_SKU_DESCONOCIDO = "El SKU %s no es un móvil ni un complemento";
+    static final String MSG_SKU_MAESTRO = "El maestro no conoce el SKU %s";
+    static final String MSG_NO_EXISTE = "No existe ese pedido";
+    static final String MSG_CANCELADO = "Ese pedido está cancelado";
+    static final String MSG_NO_ERP = "Solo se editan los pedidos creados en el ERP";
+    static final String MSG_CON_OK = "Esa línea ya tiene el OK: no se quita";
+    static final String MSG_MOVIL_FIJO = "Para cambiar el SKU de un móvil, quítalo y añade otro";
+    static final String MSG_COMPLEMENTO_A_MOVIL = "Para cambiar un complemento por un móvil, quítalo y añade el móvil";
+    static final String MSG_LINEA_NO_ESTA = "Esa línea ya no está en el pedido: vuelve a cargarlo";
+    static final String MSG_LINEA_REPETIDA = "Una línea viene dos veces";
+    static final String MSG_SIN_LECTURA = "Aún no se ha leído el Simulador: prueba en un minuto";
+    static final String MSG_NUMERO_OCUPADO = "No se pudo dar un número al pedido: prueba otra vez";
+
+    static final int MAX_CANTIDAD = 50;
+    /** Intentos de crear un pedido si otro se queda a la vez con el mismo número (choque de clave única). */
+    static final int INTENTOS_NUMERO = 3;
+    /** Números ocupados que se saltan como mucho al buscar uno libre. */
+    static final int SALTOS_MAX = 1000;
+    static final String ORIGEN_ERP = "ERP";
+
+    private final VentasDAO dao;
+    private final FilasDAO filasDao;
+    private final NsysDAO nsysDao;
+    private final SincroVentas sincro;
+    private final AjustesVentas ajustes;
+    private final TransactionTemplate transaccion;
+    private final Clock clock;
+
+    @Autowired
+    public AltaPedidos(VentasDAO dao, FilasDAO filasDao, NsysDAO nsysDao, SincroVentas sincro, AjustesVentas ajustes,
+                       PlatformTransactionManager transacciones) {
+        this(dao, filasDao, nsysDao, sincro, ajustes, transacciones, Clock.system(ImportadorNsys.MADRID));
+    }
+
+    AltaPedidos(VentasDAO dao, FilasDAO filasDao, NsysDAO nsysDao, SincroVentas sincro, AjustesVentas ajustes,
+                PlatformTransactionManager transacciones, Clock clock) {
+        this.dao = dao;
+        this.filasDao = filasDao;
+        this.nsysDao = nsysDao;
+        this.sincro = sincro;
+        this.ajustes = ajustes;
+        this.transaccion = new TransactionTemplate(transacciones);
+        this.transaccion.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        this.clock = clock;
+    }
+
+    /** Una línea validada: SKU sin espacios alrededor, cantidad 1..50 y si es un móvil (si no, un complemento). */
+    private record Pedida(String sku, int cantidad, boolean movil) {}
+
+    /** Un pedido del ERP que se puede tocar, ya bloqueado: sus Venta_fila y el estado de sus Venta_linea (por ID_FILA). */
+    private record Editable(int idVenta, String orderId, String cliente, List<VentaFila> filas, Map<Integer, EstadoLinea> lineas) {
+        Map<Integer, VentaFila> vivas() {
+            Map<Integer, VentaFila> r = new LinkedHashMap<>();
+            for (VentaFila f : filas) if (viva(f)) r.put(f.idVFila(), f);
+            return r;
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------ crear
+
+    /** Crea el pedido (ORIGEN ERP, fecha de hoy en Madrid), sus Pedido_fila (móviles, POSICION 1..n), sus Venta_linea y sus
+     *  Venta_fila en CREAR (móviles primero en el orden del formulario, complementos al final). Order id = el mayor numérico de la
+     *  hoja, de Venta_pedido o de los PEDIDO del Simulador en Pedido_fila, más uno, saltando los que ya tenga otro pedido. Cada
+     *  intento va en su transacción (READ_COMMITTED): si otro se queda a la vez con el número, se deshace entero y se prueba con
+     *  el siguiente (hasta {@link #INTENTOS_NUMERO} veces). Devuelve el orderId. */
+    public String crear(String cliente, List<LineaPedidoVenta> lineas, Integer idUsu) {
+        String c = cliente(cliente);
+        List<Pedida> pedidas = validar(lineas);
+        LocalDateTime ahora = LocalDateTime.now(clock);
+        int[] ultimoProbado = {0};
+        for (int intento = 1; ; intento++) {
+            try {
+                return transaccion.execute(st -> crearCon(c, pedidas, idUsu, ahora, ultimoProbado));
+            } catch (DuplicateKeyException e) {
+                if (intento >= INTENTOS_NUMERO) {
+                    log.warn("Ventas: {} choques seguidos al numerar un pedido del ERP", intento);
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_NUMERO_OCUPADO);
+                }
+                log.info("Ventas: otro pedido se quedó a la vez con el número; se prueba con el siguiente (intento {})", intento + 1);
+            }
+        }
+    }
+
+    private String crearCon(String cliente, List<Pedida> pedidas, Integer idUsu, LocalDateTime ahora, int[] ultimoProbado) {
+        int numero = siguienteNumero(ultimoProbado[0] + 1);
+        ultimoProbado[0] = numero;
+        String orderId = String.valueOf(numero);
+        LocalDate hoy = ahora.toLocalDate();
+        int idVenta = dao.crearPedidoErp(orderId, cliente, hoy, idUsu, ahora);
+        int moviles = anadir(idVenta, orderId, cliente, pedidas, 1, 1, Map.of(), idUsu, ahora);
+        log.info("Ventas: pedido del ERP creado (ID_VENTA {}, {} móvil(es), {} fila(s) de complemento)", idVenta, moviles,
+                pedidas.stream().filter(p -> !p.movil()).count());
+        return orderId;
+    }
+
+    /** El primer número libre desde max(hoja, Venta_pedido, Pedido_fila del Simulador) + 1 (y nunca por debajo de {@code minimo}). */
+    private int siguienteNumero(int minimo) {
+        OptionalInt hoja = sincro.ultimoMayorOrderId();
+        if (hoja.isEmpty()) throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_SIN_LECTURA);
+        int base = Math.max(hoja.getAsInt(), Math.max(dao.mayorOrderIdNumerico().orElse(0), dao.mayorPedidoSimuladorNumerico().orElse(0)));
+        int n = Math.max(base + 1, minimo);
+        for (int i = 0; i < SALTOS_MAX; i++, n++) {
+            String s = String.valueOf(n);
+            // ID_VENTA 0 no existe: cualquier Pedido_fila del Simulador con ese PEDIDO lo ocupa
+            if (dao.idVentaDe(s).isEmpty() && !dao.pedidoSimuladorDeOtro(s, 0)) return n;
+        }
+        throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_NUMERO_OCUPADO);
+    }
+
+    // ------------------------------------------------------------------------------------------------------------ editar
+
+    /** Aplica la lista deseada a un pedido del ERP sin facturar: las que no vienen se quitan (solo sin OK), las nuevas se crean
+     *  detrás de las que hay (ORDEN y POSICION siguientes, nunca reutilizadas), los complementos con SKU o cantidad distintos se
+     *  cambian. Un móvil existente con SKU o cantidad distintos → 400. Todo se comprueba antes de escribir nada. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void editar(String orderId, List<LineaPedidoVenta> lineas, Integer idUsu) {
+        if (lineas == null || lineas.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, MSG_SIN_LINEAS);
+        LocalDateTime ahora = LocalDateTime.now(clock);
+        Editable p = editable(orderId);
+        Map<Integer, VentaFila> vivas = p.vivas();
+        Set<Integer> vienen = new HashSet<>();
+        List<LineaPedidoVenta> nuevas = new ArrayList<>();
+        Map<Integer, Pedida> cambios = new LinkedHashMap<>();
+        for (LineaPedidoVenta l : lineas) {
+            if (l == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, MSG_SIN_SKU);
+            if (l.idVFila() == null) {
+                nuevas.add(l);
+                continue;
+            }
+            VentaFila f = vivas.get(l.idVFila());
+            if (f == null) throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_LINEA_NO_ESTA);
+            if (!vienen.add(f.idVFila())) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, MSG_LINEA_REPETIDA);
+            String sku = l.sku() == null ? null : l.sku().strip();
+            if (f.esMovil()) {
+                if (sku == null || !sku.equalsIgnoreCase(f.sku().strip()) || !Objects.equals(l.cantidad(), f.cantidad()))
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, MSG_MOVIL_FIJO);
+                continue;
+            }
+            Pedida d = validar(l);
+            if (d.sku().equals(f.sku()) && d.cantidad() == f.cantidad()) continue;
+            if (d.movil()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, MSG_COMPLEMENTO_A_MOVIL);
+            cambios.put(f.idVFila(), d);
+        }
+        List<Pedida> anadidas = nuevas.isEmpty() ? List.of() : validar(nuevas);
+        List<VentaFila> quitar = new ArrayList<>();
+        for (VentaFila f : vivas.values()) {
+            if (vienen.contains(f.idVFila())) continue;
+            exigirSinOk(f, p.lineas());
+            quitar.add(f);
+        }
+
+        for (VentaFila f : quitar) quitarFila(f, ahora);
+        for (var c : cambios.entrySet()) dao.quererCambiar(c.getKey(), c.getValue().sku(), c.getValue().cantidad(), ahora);
+        int moviles = 0;
+        if (!anadidas.isEmpty()) {
+            int orden = p.filas().stream().mapToInt(VentaFila::orden).max().orElse(0) + 1;
+            int posicion = mayorPosicion(p.orderId()) + 1;
+            Map<String, Integer> ordenSku = new HashMap<>();
+            for (EstadoLinea e : p.lineas().values()) if (e.sku() != null) ordenSku.merge(clave(e.sku()), e.ordenSku(), Math::max);
+            moviles = anadir(p.idVenta(), p.orderId(), p.cliente(), anadidas, orden, posicion, ordenSku, idUsu, ahora);
+        }
+        log.info("Ventas: pedido del ERP editado (ID_VENTA {}: {} quitada(s), {} cambiada(s), {} móvil(es) y {} complemento(s) nuevos)",
+                p.idVenta(), quitar.size(), cambios.size(), moviles, anadidas.size() - moviles);
+    }
+
+    // ------------------------------------------------------------------------------------------------------------ quitar y cancelar
+
+    /** Quita una línea sin OK: CREAR → borrarFila (sin tocar la hoja); EN_HOJA → quererBorrar (la borra el volcador). Si es un
+     *  móvil, su Pedido_fila se cierra sin IMEI (cerrarSimulador con IMEI nulo) y la pasada de reservas suelta su reserva
+     *  (Reservas: una fila del Simulador cerrada sin IMEI se suelta como CANCELADA). Una ya quitada no hace nada. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void quitar(String orderId, int idVFila, Integer idUsu) {
+        LocalDateTime ahora = LocalDateTime.now(clock);
+        Editable p = editable(orderId);
+        VentaFila f = p.filas().stream().filter(x -> x.idVFila() == idVFila).findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, MSG_LINEA_NO_ESTA));
+        if (!viva(f)) return;
+        exigirSinOk(f, p.lineas());
+        quitarFila(f, ahora);
+        log.info("Ventas: línea {} quitada del pedido del ERP (ID_VENTA {})", idVFila, p.idVenta());
+    }
+
+    /** Quita todas las líneas sin OK; si no queda ninguna, el pedido se cancela (dao.cancelar). Con alguna con el OK, el pedido
+     *  sigue con ellas. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void cancelar(String orderId, Integer idUsu) {
+        LocalDateTime ahora = LocalDateTime.now(clock);
+        Editable p = editable(orderId);
+        int quitadas = 0, quedan = 0;
+        for (VentaFila f : p.vivas().values()) {
+            if (conOk(f, p.lineas())) {
+                quedan++;
+                continue;
+            }
+            quitarFila(f, ahora);
+            quitadas++;
+        }
+        if (quedan == 0) dao.cancelar(p.idVenta(), ahora);
+        log.info("Ventas: cancelar el pedido del ERP (ID_VENTA {}): {} línea(s) quitada(s), {} con el OK{}", p.idVenta(), quitadas,
+                quedan, quedan == 0 ? "; cancelado" : "; no se cancela");
+    }
+
+    // ------------------------------------------------------------------------------------------------------------ comun
+
+    /** El pedido, bloqueado (FOR UPDATE) y comprobado: existe (404), no esta cancelado (409), es del ERP (409) y sin facturar (409). */
+    private Editable editable(String orderId) {
+        if (orderId == null || orderId.isBlank()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, MSG_NO_EXISTE);
+        Optional<Integer> id = dao.idVentaDe(orderId);
+        if (id.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, MSG_NO_EXISTE);
+        dao.bloquearPedido(id.get());
+        VentasDAO.Abiertos a = dao.pedido(orderId);
+        if (a.pedidos().isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, MSG_NO_EXISTE);
+        VentasDAO.PedidoAbierto p = a.pedidos().get(0);
+        if (p.cancelado()) throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_CANCELADO);
+        if (!ORIGEN_ERP.equals(p.origen())) throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_NO_ERP);
+        if (p.facturadoEn() != null) throw new ResponseStatusException(HttpStatus.CONFLICT, VentasSimuladorController.MSG_FACTURADO);
+        Map<Integer, EstadoLinea> lineas = new HashMap<>();
+        for (VentasDAO.LineaAbierta l : a.lineas().getOrDefault(p.idVenta(), List.of())) lineas.put(l.estado().idFila(), l.estado());
+        return new Editable(p.idVenta(), p.orderId(), p.cliente(), dao.filasDeVenta(p.idVenta()), lineas);
+    }
+
+    /** Escrita o por escribir en la hoja (no quitada). */
+    private static boolean viva(VentaFila f) {
+        return f.estado() == VentaFila.EstadoFila.CREAR || f.estado() == VentaFila.EstadoFila.EN_HOJA;
+    }
+
+    /** Un móvil con el OK pedido en el ERP o puesto en la hoja; un complemento nunca lo tiene. */
+    private static boolean conOk(VentaFila f, Map<Integer, EstadoLinea> lineas) {
+        if (!f.esMovil()) return false;
+        EstadoLinea e = lineas.get(f.idFila());
+        return e != null && (Boolean.TRUE.equals(e.okErp()) || e.okHoja());
+    }
+
+    private static void exigirSinOk(VentaFila f, Map<Integer, EstadoLinea> lineas) {
+        if (conOk(f, lineas)) throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_CON_OK);
+    }
+
+    private void quitarFila(VentaFila f, LocalDateTime ahora) {
+        if (f.estado() == VentaFila.EstadoFila.CREAR) dao.borrarFila(f.idVFila());
+        else dao.quererBorrar(f.idVFila(), ahora);
+        if (f.esMovil()) filasDao.cerrarSimulador(f.idFila(), null, ahora);
+    }
+
+    /** Crea las filas de {@code pedidas}: primero los móviles (en su orden; uno por unidad: Pedido_fila desde {@code posicion},
+     *  Venta_fila con cantidad 1 y Venta_linea con el orden por SKU siguiente a {@code ordenSku}), después los complementos (una
+     *  Venta_fila con su cantidad); ORDEN desde {@code orden}. Devuelve cuántos móviles creó. */
+    private int anadir(int idVenta, String orderId, String cliente, List<Pedida> pedidas, int orden, int posicion,
+                       Map<String, Integer> ordenSku, Integer idUsu, LocalDateTime ahora) {
+        LocalDate hoy = ahora.toLocalDate();
+        List<String> moviles = new ArrayList<>();
+        for (Pedida p : pedidas) if (p.movil()) for (int i = 0; i < p.cantidad(); i++) moviles.add(p.sku());
+        if (!moviles.isEmpty()) {
+            List<FilaPedido> nuevas = new ArrayList<>();
+            for (int i = 0; i < moviles.size(); i++) nuevas.add(filaSimulador(orderId, cliente, moviles.get(i), posicion + i, hoy));
+            filasDao.insertar(nuevas);
+            Map<Integer, Integer> idPorPosicion = new HashMap<>();
+            for (FilaPedido f : filasDao.deSimulador(List.of(orderId)))
+                if (f.canal() == Canal.SIMULADOR && orderId.equals(f.pedido()) && f.posicion() != null) idPorPosicion.put(f.posicion(), f.id());
+            Map<String, Integer> cuenta = new HashMap<>(ordenSku);
+            for (int i = 0; i < moviles.size(); i++) {
+                Integer idFila = idPorPosicion.get(posicion + i);
+                if (idFila == null) throw new IllegalStateException("No se releyó una fila nueva del pedido " + idVenta);
+                String sku = moviles.get(i);
+                dao.crearFila(idVenta, idFila, sku, 1, orden++, idUsu, ahora);
+                dao.guardarLinea(idVenta, new VentasDAO.LineaLeida(idFila, sku, cuenta.merge(clave(sku), 1, Integer::sum), null, null),
+                        null, false);
+            }
+        }
+        for (Pedida p : pedidas) if (!p.movil()) dao.crearFila(idVenta, null, p.sku(), p.cantidad(), orden++, idUsu, ahora);
+        return moviles.size();
+    }
+
+    /** Una Pedido_fila nueva del Simulador como las que da de alta la lectura (SincroSimulador.nueva): sin IMEI ni marca. */
+    private static FilaPedido filaSimulador(String orderId, String cliente, String sku, int posicion, LocalDate hoy) {
+        return new FilaPedido(0, hoy, cliente, sku, null, orderId, hoy, SincroSimulador.ORIGEN, Canal.SIMULADOR, posicion,
+                null, null, null, null, null, null, null, null, null, null, null, null, null);
+    }
+
+    /** La mayor POSICION de las Pedido_fila del Simulador del pedido, vivas o cerradas (0 si no tiene). */
+    private int mayorPosicion(String orderId) {
+        int r = 0;
+        for (FilaPedido f : filasDao.deSimulador(List.of(orderId)))
+            if (f.canal() == Canal.SIMULADOR && orderId.equals(f.pedido()) && f.posicion() != null) r = Math.max(r, f.posicion());
+        return r;
+    }
+
+    /** Clave del orden por SKU, como la huella de la lectura (SincroVentas): sin espacios alrededor y en mayúsculas. */
+    private static String clave(String sku) {
+        return sku.strip().toUpperCase(Locale.ROOT);
+    }
+
+    private String cliente(String cliente) {
+        String c = cliente == null ? "" : cliente.strip();
+        if (c.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, MSG_CLIENTE);
+        if (!SincroSimulador.FiltroClientes.todosMenos(ajustes.excluidos()).incluye(c))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, MSG_CLIENTE_EXCLUIDO);
+        return c;
+    }
+
+    /** Las líneas nuevas: al menos una; cada una con SKU, cantidad 1..50 y móvil (que conozca el maestro) o complemento. */
+    private List<Pedida> validar(List<LineaPedidoVenta> lineas) {
+        if (lineas == null || lineas.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, MSG_SIN_LINEAS);
+        List<Pedida> r = new ArrayList<>();
+        Set<String> moviles = new LinkedHashSet<>();
+        for (LineaPedidoVenta l : lineas) {
+            if (l == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, MSG_SIN_SKU);
+            Pedida p = validar(l);
+            r.add(p);
+            if (p.movil()) moviles.add(p.sku());
+        }
+        if (!moviles.isEmpty()) {
+            AceptaSku acepta = new AceptaSku(nsysDao.productosPorSkuDeCanal(AceptaSku.conVariantes(moviles)));
+            for (String sku : moviles)
+                if (acepta.para(Canal.SIMULADOR, sku) == null)
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, String.format(MSG_SKU_MAESTRO, sku));
+        }
+        return r;
+    }
+
+    /** Una línea sin mirar el maestro. */
+    private static Pedida validar(LineaPedidoVenta l) {
+        String sku = l.sku() == null ? "" : l.sku().strip();
+        if (sku.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, MSG_SIN_SKU);
+        if (l.cantidad() == null || l.cantidad() < 1 || l.cantidad() > MAX_CANTIDAD)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, MSG_CANTIDAD);
+        if (SincroSimulador.esMovil(sku)) return new Pedida(sku, l.cantidad(), true);
+        if (SincroVentas.esComplemento(sku)) return new Pedida(sku, l.cantidad(), false);
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, String.format(MSG_SKU_DESCONOCIDO, sku));
+    }
+}

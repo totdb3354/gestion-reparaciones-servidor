@@ -162,6 +162,11 @@ public class VentasDAO {
             + " AND NOT EXISTS (SELECT 1 FROM Venta_linea l WHERE l.ID_FILA = p.ID_FILA AND l.ID_VENTA = ?)";
     static final String SQL_CANCELAR = "UPDATE Venta_pedido SET CANCELADO_EN = ? WHERE ID_VENTA = ?";
     static final String SQL_MAYOR_ORDER_ID = "SELECT MAX(CAST(ORDER_ID AS UNSIGNED)) FROM Venta_pedido WHERE ORDER_ID REGEXP '^[0-9]{1,9}$'";
+    /** El mayor PEDIDO del Simulador en Pedido_fila formado solo por cifras (tambien de pedidos viejos que no estan en Venta_pedido). */
+    static final String SQL_MAYOR_PEDIDO_SIMULADOR = "SELECT MAX(CAST(PEDIDO AS UNSIGNED)) FROM Pedido_fila WHERE CANAL = 'SIMULADOR'"
+            + " AND PEDIDO REGEXP '^[0-9]{1,9}$'";
+    /** Bloquea la cabecera hasta el final de la transaccion: dos ediciones del mismo pedido van una detras de otra. */
+    static final String SQL_BLOQUEAR_PEDIDO = "SELECT ID_VENTA FROM Venta_pedido WHERE ID_VENTA = ? FOR UPDATE";
     static final String SQL_CLIENTES = "SELECT DISTINCT CLIENTE FROM Venta_pedido WHERE CLIENTE IS NOT NULL AND CLIENTE <> '' ORDER BY CLIENTE";
     static final String SQL_SKUS_RECIENTES = "SELECT DISTINCT SKU FROM Pedido_fila WHERE CANAL = 'SIMULADOR' AND SKU IS NOT NULL AND FECHA >= ? ORDER BY SKU";
 
@@ -516,6 +521,17 @@ public class VentasDAO {
     public OptionalInt mayorOrderIdNumerico() {
         Integer n = jdbc.queryForObject(SQL_MAYOR_ORDER_ID, Integer.class);
         return n == null ? OptionalInt.empty() : OptionalInt.of(n);
+    }
+
+    /** El mayor PEDIDO del Simulador (Pedido_fila) formado solo por cifras, de 1 a 9 (los demas no cuentan). */
+    public OptionalInt mayorPedidoSimuladorNumerico() {
+        Integer n = jdbc.queryForObject(SQL_MAYOR_PEDIDO_SIMULADOR, Integer.class);
+        return n == null ? OptionalInt.empty() : OptionalInt.of(n);
+    }
+
+    /** SELECT ... FOR UPDATE de la cabecera: solo vale dentro de una transaccion (la de quien llama). */
+    public void bloquearPedido(int idVenta) {
+        jdbc.queryForList(SQL_BLOQUEAR_PEDIDO, Integer.class, idVenta);
     }
 
     public Optional<Integer> idVentaDe(String orderId) {

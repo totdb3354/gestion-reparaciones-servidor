@@ -1,0 +1,466 @@
+package com.reparaciones.servidor.ventas;
+
+import com.reparaciones.servidor.nsys.ImportadorNsys;
+import com.reparaciones.servidor.nsys.NsysDAO;
+import com.reparaciones.servidor.nsys.ProductoMaestro;
+import com.reparaciones.servidor.pedidos.Canal;
+import com.reparaciones.servidor.pedidos.FilaPedido;
+import com.reparaciones.servidor.pedidos.FilasDAO;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalInt;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+@SuppressWarnings("unchecked")
+class AltaPedidosTest {
+
+    private static final LocalDateTime AHORA = LocalDateTime.of(2026, 12, 21, 10, 30);
+    private static final LocalDate HOY = AHORA.toLocalDate();
+    private static final String CLIENTE = "Cliente Uno SL";
+    private static final String MOVIL = "i15Pro256NegroA";
+    private static final String MOVIL_2 = "i14128AzulB";
+    private static final String PEDIDO = "7001";
+    private static final int ID_VENTA = 9;
+
+    private final VentasDAO dao = mock(VentasDAO.class);
+    private final FilasDAO filasDao = mock(FilasDAO.class);
+    private final NsysDAO nsysDao = mock(NsysDAO.class);
+    private final SincroVentas sincro = mock(SincroVentas.class);
+    private final PlatformTransactionManager tm = mock(PlatformTransactionManager.class);
+    private final AjustesVentas ajustes = new AjustesVentas(true, " Excluido SA ", "", "hoja", "Registro actividad");
+    private final AltaPedidos alta = new AltaPedidos(dao, filasDao, nsysDao, sincro, ajustes, tm,
+            Clock.fixed(AHORA.atZone(ImportadorNsys.MADRID).toInstant(), ImportadorNsys.MADRID));
+
+    /** Las Pedido_fila «de la base»: las que ya hay y las que inserta la prueba (con ids desde 500). */
+    private final List<FilaPedido> pedidoFila = new ArrayList<>();
+    private int siguienteId = 500;
+
+    @BeforeEach void base() {
+        when(sincro.ultimoMayorOrderId()).thenReturn(OptionalInt.of(6605));
+        when(dao.mayorOrderIdNumerico()).thenReturn(OptionalInt.of(6603));
+        when(dao.mayorPedidoSimuladorNumerico()).thenReturn(OptionalInt.empty());
+        when(dao.idVentaDe(anyString())).thenReturn(Optional.empty());
+        when(dao.crearPedidoErp(anyString(), anyString(), any(), any(), any())).thenReturn(40);
+        when(nsysDao.productosPorSkuDeCanal(any())).thenReturn(List.of(producto(MOVIL), producto(MOVIL_2)));
+        doAnswer(inv -> {
+            for (FilaPedido f : (List<FilaPedido>) inv.getArgument(0)) pedidoFila.add(conId(f, siguienteId++));
+            return null;
+        }).when(filasDao).insertar(anyList());
+        when(filasDao.deSimulador(anyCollection())).thenAnswer(inv -> new ArrayList<>(pedidoFila));
+    }
+
+    private static ProductoMaestro producto(String sku) {
+        return new ProductoMaestro("clave-" + sku, "15", "15", "256GB", "Negro", "A", sku, null, null, false);
+    }
+
+    private static FilaPedido conId(FilaPedido f, int id) {
+        return new FilaPedido(id, f.fecha(), f.plataforma(), f.sku(), f.imei(), f.pedido(), f.fechaCompra(), f.origen(), f.canal(),
+                f.posicion(), f.cerradaEn());
+    }
+
+    private static FilaPedido filaSimulador(int id, String pedido, String sku, int posicion, LocalDateTime cerradaEn) {
+        return new FilaPedido(id, HOY, CLIENTE, sku, null, pedido, HOY, "SIMULADOR", Canal.SIMULADOR, posicion, cerradaEn);
+    }
+
+    private static LineaPedidoVenta nueva(String sku, Integer cantidad) {
+        return new LineaPedidoVenta(null, sku, cantidad);
+    }
+
+    private static void esError(int status, String mensaje, Executable e) {
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class, e);
+        assertEquals(status, ex.getStatusCode().value());
+        assertEquals(mensaje, ex.getReason());
+    }
+
+    private List<FilaPedido> insertadas() {
+        ArgumentCaptor<List<FilaPedido>> c = ArgumentCaptor.forClass(List.class);
+        verify(filasDao, atLeastOnce()).insertar(c.capture());
+        List<FilaPedido> r = new ArrayList<>();
+        c.getAllValues().forEach(r::addAll);
+        return r;
+    }
+
+    // ---------------------------------------------------------------- crear
+
+    @Test void crearUnMovilPorDosYUnaGlsHaceDosPedidoFilaYTresVentaFila() {
+        String orderId = alta.crear("  " + CLIENTE + " ", List.of(nueva(" " + MOVIL + " ", 2), nueva("GLS24", 1)), 3);
+
+        assertEquals("6606", orderId);
+        verify(dao).crearPedidoErp("6606", CLIENTE, HOY, 3, AHORA);
+        List<FilaPedido> filas = insertadas();
+        assertEquals(2, filas.size());
+        for (int i = 0; i < 2; i++) {
+            FilaPedido f = filas.get(i);
+            assertEquals(i + 1, f.posicion());
+            assertEquals("6606", f.pedido());
+            assertEquals(MOVIL, f.sku());
+            assertEquals(CLIENTE, f.plataforma());
+            assertEquals("SIMULADOR", f.origen());
+            assertEquals(Canal.SIMULADOR, f.canal());
+            assertEquals(HOY, f.fecha());
+            assertEquals(HOY, f.fechaCompra());
+            assertNull(f.imei());
+            assertNull(f.cerradaEn());
+        }
+        verify(filasDao).deSimulador(List.of("6606"));
+        verify(dao).crearFila(40, 500, MOVIL, 1, 1, 3, AHORA);
+        verify(dao).crearFila(40, 501, MOVIL, 1, 2, 3, AHORA);
+        verify(dao).crearFila(40, null, "GLS24", 1, 3, 3, AHORA);
+        verify(dao).guardarLinea(40, new VentasDAO.LineaLeida(500, MOVIL, 1, null, null), null, false);
+        verify(dao).guardarLinea(40, new VentasDAO.LineaLeida(501, MOVIL, 2, null, null), null, false);
+        verify(dao, times(3)).crearFila(anyInt(), any(), anyString(), anyInt(), anyInt(), any(), any());
+        verify(tm).commit(any());
+    }
+
+    @Test void crearUnComplementoPorTresEsUnaFilaConCantidadTres() {
+        assertEquals("6606", alta.crear(CLIENTE, List.of(nueva("GLS24", 3)), 3));
+
+        verify(dao).crearFila(40, null, "GLS24", 3, 1, 3, AHORA);
+        verify(filasDao, never()).insertar(anyList());
+        verify(dao, never()).guardarLinea(anyInt(), any(), any(), anyBoolean());
+    }
+
+    @Test void losMovilesVanPrimeroEnElOrdenDelFormularioYLosComplementosAlFinal() {
+        alta.crear(CLIENTE, List.of(nueva("GLS24", 1), nueva(MOVIL_2, 1), nueva("12M10", 2), nueva(MOVIL, 1), nueva(MOVIL_2, 1)), 3);
+
+        InOrder orden = inOrder(dao);
+        orden.verify(dao).crearFila(40, 500, MOVIL_2, 1, 1, 3, AHORA);
+        orden.verify(dao).crearFila(40, 501, MOVIL, 1, 2, 3, AHORA);
+        orden.verify(dao).crearFila(40, 502, MOVIL_2, 1, 3, 3, AHORA);
+        orden.verify(dao).crearFila(40, null, "GLS24", 1, 4, 3, AHORA);
+        orden.verify(dao).crearFila(40, null, "12M10", 2, 5, 3, AHORA);
+        // el orden por SKU, como la huella de la entrega 1: cada SKU cuenta desde 1
+        verify(dao).guardarLinea(40, new VentasDAO.LineaLeida(500, MOVIL_2, 1, null, null), null, false);
+        verify(dao).guardarLinea(40, new VentasDAO.LineaLeida(501, MOVIL, 1, null, null), null, false);
+        verify(dao).guardarLinea(40, new VentasDAO.LineaLeida(502, MOVIL_2, 2, null, null), null, false);
+        assertEquals(List.of(1, 2, 3), insertadas().stream().map(FilaPedido::posicion).toList());
+    }
+
+    @Test void elOrderIdEsElMayorDeLaHojaODeLaBaseMasUno() {
+        assertEquals("6606", alta.crear(CLIENTE, List.of(nueva("GLS24", 1)), 3));
+
+        when(sincro.ultimoMayorOrderId()).thenReturn(OptionalInt.of(6600));
+        assertEquals("6604", alta.crear(CLIENTE, List.of(nueva("GLS24", 1)), 3));
+    }
+
+    @Test void elOrderIdTieneEnCuentaElMayorPedidoDelSimuladorEnPedidoFila() {
+        when(dao.mayorPedidoSimuladorNumerico()).thenReturn(OptionalInt.of(6610));
+        assertEquals("6611", alta.crear(CLIENTE, List.of(nueva("GLS24", 1)), 3));
+    }
+
+    @Test void elOrderIdSaltaLosNumerosYaTomados() {
+        when(dao.idVentaDe("6606")).thenReturn(Optional.of(77));
+        when(dao.pedidoSimuladorDeOtro("6607", 0)).thenReturn(true);
+        assertEquals("6608", alta.crear(CLIENTE, List.of(nueva("GLS24", 1)), 3));
+        verify(dao).crearPedidoErp("6608", CLIENTE, HOY, 3, AHORA);
+    }
+
+    @Test void sinLecturaDelSimuladorEs409YNoEscribeNada() {
+        when(sincro.ultimoMayorOrderId()).thenReturn(OptionalInt.empty());
+        esError(409, AltaPedidos.MSG_SIN_LECTURA, () -> alta.crear(CLIENTE, List.of(nueva("GLS24", 1)), 3));
+        verify(dao, never()).crearPedidoErp(any(), any(), any(), any(), any());
+    }
+
+    @Test void unChoqueDeNumeroDeshaceElIntentoYPruebaConElSiguiente() {
+        when(dao.crearPedidoErp(eq("6606"), anyString(), any(), any(), any())).thenThrow(new DuplicateKeyException("uk_venta_pedido_order"));
+        when(dao.crearPedidoErp(eq("6607"), anyString(), any(), any(), any())).thenReturn(41);
+
+        assertEquals("6607", alta.crear(CLIENTE, List.of(nueva(MOVIL, 1)), 3));
+        verify(tm).rollback(any());
+        verify(tm).commit(any());
+        verify(dao).crearFila(41, 500, MOVIL, 1, 1, 3, AHORA);
+    }
+
+    @Test void unChoqueAlInsertarLasPedidoFilaTambienReintenta() {
+        doThrow(new DuplicateKeyException("uq_fila_pedido")).doAnswer(inv -> {
+            for (FilaPedido f : (List<FilaPedido>) inv.getArgument(0)) pedidoFila.add(conId(f, siguienteId++));
+            return null;
+        }).when(filasDao).insertar(anyList());
+
+        assertEquals("6607", alta.crear(CLIENTE, List.of(nueva(MOVIL, 1)), 3));
+        verify(dao).crearPedidoErp("6606", CLIENTE, HOY, 3, AHORA);
+        verify(dao).crearPedidoErp("6607", CLIENTE, HOY, 3, AHORA);
+        verify(tm).rollback(any());
+        verify(dao).crearFila(40, 500, MOVIL, 1, 1, 3, AHORA);
+    }
+
+    @Test void tresChoquesSeguidosEs409() {
+        when(dao.crearPedidoErp(anyString(), anyString(), any(), any(), any())).thenThrow(new DuplicateKeyException("uk"));
+        esError(409, AltaPedidos.MSG_NUMERO_OCUPADO, () -> alta.crear(CLIENTE, List.of(nueva("GLS24", 1)), 3));
+        verify(dao, times(AltaPedidos.INTENTOS_NUMERO)).crearPedidoErp(anyString(), anyString(), any(), any(), any());
+        verify(tm, times(AltaPedidos.INTENTOS_NUMERO)).rollback(any());
+        verify(tm, never()).commit(any());
+    }
+
+    @Test void unSkuQueElMaestroNoConoceSeRechaza() {
+        esError(400, String.format(AltaPedidos.MSG_SKU_MAESTRO, "i13128RojoA"),
+                () -> alta.crear(CLIENTE, List.of(nueva("i13128RojoA", 1)), 3));
+        verify(dao, never()).crearPedidoErp(any(), any(), any(), any(), any());
+    }
+
+    @Test void unSkuQueNoEsMovilNiComplementoSeRechaza() {
+        esError(400, String.format(AltaPedidos.MSG_SKU_DESCONOCIDO, "FUNDA1"), () -> alta.crear(CLIENTE, List.of(nueva("FUNDA1", 1)), 3));
+        esError(400, AltaPedidos.MSG_SIN_SKU, () -> alta.crear(CLIENTE, List.of(nueva("  ", 1)), 3));
+        verifyNoInteractions(tm);
+    }
+
+    @Test void unClienteExcluidoSeRechaza() {
+        esError(400, AltaPedidos.MSG_CLIENTE_EXCLUIDO, () -> alta.crear("excluido sa", List.of(nueva("GLS24", 1)), 3));
+        esError(400, AltaPedidos.MSG_CLIENTE, () -> alta.crear("   ", List.of(nueva("GLS24", 1)), 3));
+        esError(400, AltaPedidos.MSG_CLIENTE, () -> alta.crear(null, List.of(nueva("GLS24", 1)), 3));
+        verifyNoInteractions(tm);
+    }
+
+    @Test void cantidadFueraDeRangoSeRechaza() {
+        for (Integer c : Arrays.asList(0, 51, -1, null))
+            esError(400, AltaPedidos.MSG_CANTIDAD, () -> alta.crear(CLIENTE, List.of(nueva(MOVIL, c)), 3));
+        assertEquals("6606", alta.crear(CLIENTE, List.of(nueva("GLS24", 50)), 3));
+    }
+
+    @Test void sinLineasSeRechaza() {
+        esError(400, AltaPedidos.MSG_SIN_LINEAS, () -> alta.crear(CLIENTE, List.of(), 3));
+        esError(400, AltaPedidos.MSG_SIN_LINEAS, () -> alta.crear(CLIENTE, null, 3));
+        verifyNoInteractions(tm);
+    }
+
+    // ---------------------------------------------------------------- un pedido del ERP que ya existe
+
+    /** Pedido 7001 (ID_VENTA 9): móvil EN_HOJA (21 → fila 101), móvil CREAR (22 → 102), GLS24 EN_HOJA (23) y un móvil ya quitado
+     *  (24 → 103, BORRADA, Pedido_fila cerrada en la posición 3). */
+    private void pedidoDelErp(String origen, LocalDate facturado, boolean cancelado, boolean okHoja101, Boolean okErp102) {
+        when(dao.idVentaDe(PEDIDO)).thenReturn(Optional.of(ID_VENTA));
+        VentasDAO.PedidoAbierto p = new VentasDAO.PedidoAbierto(ID_VENTA, PEDIDO, CLIENTE, HOY.minusDays(1), origen, null, null, null,
+                facturado, null, null, null, cancelado);
+        List<VentasDAO.LineaAbierta> lineas = List.of(
+                linea(101, MOVIL, 1, okHoja101, null),
+                linea(102, MOVIL, 2, false, okErp102),
+                linea(103, MOVIL, 3, false, null));
+        when(dao.pedido(PEDIDO)).thenReturn(new VentasDAO.Abiertos(List.of(p), Map.of(ID_VENTA, lineas), Map.of()));
+        when(dao.filasDeVenta(ID_VENTA)).thenReturn(List.of(
+                vfila(21, 101, MOVIL, 1, 1, VentaFila.EstadoFila.EN_HOJA),
+                vfila(22, 102, MOVIL, 1, 2, VentaFila.EstadoFila.CREAR),
+                vfila(23, null, "GLS24", 1, 3, VentaFila.EstadoFila.EN_HOJA),
+                vfila(24, 103, MOVIL, 1, 4, VentaFila.EstadoFila.BORRADA)));
+        pedidoFila.add(filaSimulador(101, PEDIDO, MOVIL, 1, null));
+        pedidoFila.add(filaSimulador(102, PEDIDO, MOVIL, 2, null));
+        pedidoFila.add(filaSimulador(103, PEDIDO, MOVIL, 3, AHORA.minusDays(1)));
+        pedidoFila.add(filaSimulador(300, "7002", MOVIL, 9, null)); // otro pedido vivo: no cuenta para las posiciones
+    }
+
+    private void pedidoDelErp() {
+        pedidoDelErp("ERP", null, false, false, null);
+    }
+
+    private static VentasDAO.LineaAbierta linea(int idFila, String sku, int ordenSku, boolean okHoja, Boolean okErp) {
+        return new VentasDAO.LineaAbierta(new EstadoLinea(idFila, ID_VENTA, PEDIDO, sku, ordenSku, null, okHoja, null, okErp, null, null,
+                0, null, null, null), null, null, null);
+    }
+
+    private static VentaFila vfila(int idVFila, Integer idFila, String sku, int cantidad, int orden, VentaFila.EstadoFila estado) {
+        return new VentaFila(idVFila, ID_VENTA, PEDIDO, idFila, sku, cantidad, orden, estado, null, null, null, 0, null);
+    }
+
+    private static List<LineaPedidoVenta> lasQueHay() {
+        return List.of(new LineaPedidoVenta(21, MOVIL, 1), new LineaPedidoVenta(22, MOVIL, 1), new LineaPedidoVenta(23, "GLS24", 1));
+    }
+
+    // ---------------------------------------------------------------- editar
+
+    @Test void editarQuitaLaQueNoVieneAñadeLaNuevaYCambiaElComplemento() {
+        pedidoDelErp();
+
+        alta.editar(PEDIDO, List.of(new LineaPedidoVenta(21, MOVIL, 1), new LineaPedidoVenta(23, " GLS72 ", 2), nueva(MOVIL_2, 1)), 3);
+
+        verify(dao).bloquearPedido(ID_VENTA);
+        // la 22 (CREAR) se borra sin tocar la hoja y su Pedido_fila se cierra sin IMEI
+        verify(dao).borrarFila(22);
+        verify(filasDao).cerrarSimulador(102, null, AHORA);
+        verify(dao, never()).quererBorrar(anyInt(), any());
+        // el complemento cambia
+        verify(dao).quererCambiar(23, "GLS72", 2, AHORA);
+        // el móvil nuevo: detrás de la mayor POSICION del pedido (aunque sea de una fila cerrada) y de la mayor ORDEN
+        List<FilaPedido> filas = insertadas();
+        assertEquals(1, filas.size());
+        assertEquals(4, filas.get(0).posicion());
+        assertEquals(PEDIDO, filas.get(0).pedido());
+        assertEquals(CLIENTE, filas.get(0).plataforma());
+        assertEquals(MOVIL_2, filas.get(0).sku());
+        verify(dao).crearFila(ID_VENTA, 500, MOVIL_2, 1, 5, 3, AHORA);
+        verify(dao).guardarLinea(ID_VENTA, new VentasDAO.LineaLeida(500, MOVIL_2, 1, null, null), null, false);
+        // la 21 sigue igual
+        verify(dao, never()).quererCambiar(eq(21), any(), anyInt(), any());
+        verify(filasDao, never()).cerrarSimulador(eq(101), any(), any());
+        verify(dao, never()).cancelar(anyInt(), any());
+    }
+
+    @Test void editarAñadeDetrasYNuncaRepiteElOrdenPorSku() {
+        pedidoDelErp();
+
+        alta.editar(PEDIDO, List.of(new LineaPedidoVenta(21, MOVIL, 1), new LineaPedidoVenta(22, MOVIL, 1),
+                new LineaPedidoVenta(23, "GLS24", 1), nueva(MOVIL, 2), nueva("GLS72", 1)), 3);
+
+        assertEquals(List.of(4, 5), insertadas().stream().map(FilaPedido::posicion).toList());
+        verify(dao).crearFila(ID_VENTA, 500, MOVIL, 1, 5, 3, AHORA);
+        verify(dao).crearFila(ID_VENTA, 501, MOVIL, 1, 6, 3, AHORA);
+        verify(dao).crearFila(ID_VENTA, null, "GLS72", 1, 7, 3, AHORA);
+        // las lineas 101-103 ya tienen el orden 1, 2 y 3 de ese SKU (tambien la quitada)
+        verify(dao).guardarLinea(ID_VENTA, new VentasDAO.LineaLeida(500, MOVIL, 4, null, null), null, false);
+        verify(dao).guardarLinea(ID_VENTA, new VentasDAO.LineaLeida(501, MOVIL, 5, null, null), null, false);
+        verify(dao, never()).borrarFila(anyInt());
+        verify(dao, never()).quererBorrar(anyInt(), any());
+        verify(dao, never()).quererCambiar(anyInt(), any(), anyInt(), any());
+    }
+
+    @Test void editarSinCambiosNoEscribeNada() {
+        pedidoDelErp();
+        alta.editar(PEDIDO, lasQueHay(), 3);
+        verify(filasDao, never()).insertar(anyList());
+        verify(dao, never()).crearFila(anyInt(), any(), any(), anyInt(), anyInt(), any(), any());
+        verify(dao, never()).borrarFila(anyInt());
+        verify(dao, never()).quererBorrar(anyInt(), any());
+        verify(dao, never()).quererCambiar(anyInt(), any(), anyInt(), any());
+        verify(filasDao, never()).cerrarSimulador(anyInt(), any(), any());
+    }
+
+    @Test void editarUnPedidoQueNoEsDelErpEs409() {
+        pedidoDelErp("HOJA", null, false, false, null);
+        esError(409, AltaPedidos.MSG_NO_ERP, () -> alta.editar(PEDIDO, lasQueHay(), 3));
+        esError(409, AltaPedidos.MSG_NO_ERP, () -> alta.quitar(PEDIDO, 22, 3));
+        esError(409, AltaPedidos.MSG_NO_ERP, () -> alta.cancelar(PEDIDO, 3));
+        verify(dao, never()).borrarFila(anyInt());
+    }
+
+    @Test void editarUnPedidoFacturadoEs409() {
+        pedidoDelErp("ERP", HOY, false, false, null);
+        esError(409, VentasSimuladorController.MSG_FACTURADO, () -> alta.editar(PEDIDO, lasQueHay(), 3));
+        esError(409, VentasSimuladorController.MSG_FACTURADO, () -> alta.quitar(PEDIDO, 22, 3));
+        esError(409, VentasSimuladorController.MSG_FACTURADO, () -> alta.cancelar(PEDIDO, 3));
+        verify(dao, never()).borrarFila(anyInt());
+    }
+
+    @Test void editarUnPedidoCanceladoEs409YUnoQueNoExisteEs404() {
+        pedidoDelErp("ERP", null, true, false, null);
+        esError(409, AltaPedidos.MSG_CANCELADO, () -> alta.editar(PEDIDO, lasQueHay(), 3));
+        esError(409, AltaPedidos.MSG_CANCELADO, () -> alta.cancelar(PEDIDO, 3));
+        esError(404, AltaPedidos.MSG_NO_EXISTE, () -> alta.editar("7999", lasQueHay(), 3));
+        esError(404, AltaPedidos.MSG_NO_EXISTE, () -> alta.quitar("7999", 22, 3));
+    }
+
+    @Test void editarSinLineasOConUnaQueYaNoEstaSeRechaza() {
+        pedidoDelErp();
+        esError(400, AltaPedidos.MSG_SIN_LINEAS, () -> alta.editar(PEDIDO, List.of(), 3));
+        esError(409, AltaPedidos.MSG_LINEA_NO_ESTA, () -> alta.editar(PEDIDO, List.of(new LineaPedidoVenta(24, MOVIL, 1)), 3));
+        esError(409, AltaPedidos.MSG_LINEA_NO_ESTA, () -> alta.editar(PEDIDO, List.of(new LineaPedidoVenta(99, "GLS24", 1)), 3));
+        esError(400, AltaPedidos.MSG_LINEA_REPETIDA, () -> alta.editar(PEDIDO,
+                List.of(new LineaPedidoVenta(21, MOVIL, 1), new LineaPedidoVenta(21, MOVIL, 1)), 3));
+        verify(dao, never()).borrarFila(anyInt());
+        verify(dao, never()).quererBorrar(anyInt(), any());
+    }
+
+    @Test void cambiarElSkuDeUnMovilEs400() {
+        pedidoDelErp();
+        esError(400, AltaPedidos.MSG_MOVIL_FIJO, () -> alta.editar(PEDIDO,
+                List.of(new LineaPedidoVenta(21, MOVIL_2, 1), new LineaPedidoVenta(22, MOVIL, 1), new LineaPedidoVenta(23, "GLS24", 1)), 3));
+        esError(400, AltaPedidos.MSG_MOVIL_FIJO, () -> alta.editar(PEDIDO,
+                List.of(new LineaPedidoVenta(21, MOVIL, 2), new LineaPedidoVenta(22, MOVIL, 1), new LineaPedidoVenta(23, "GLS24", 1)), 3));
+        esError(400, AltaPedidos.MSG_COMPLEMENTO_A_MOVIL, () -> alta.editar(PEDIDO,
+                List.of(new LineaPedidoVenta(21, MOVIL, 1), new LineaPedidoVenta(22, MOVIL, 1), new LineaPedidoVenta(23, MOVIL, 1)), 3));
+        verify(dao, never()).quererCambiar(anyInt(), any(), anyInt(), any());
+        verify(dao, never()).borrarFila(anyInt());
+    }
+
+    @Test void editarQuitandoUnaLineaConOkEs409SinEscribirNada() {
+        pedidoDelErp("ERP", null, false, true, null);
+        esError(409, AltaPedidos.MSG_CON_OK, () -> alta.editar(PEDIDO,
+                List.of(new LineaPedidoVenta(23, "GLS72", 1), nueva(MOVIL, 1)), 3));
+        verify(dao, never()).borrarFila(anyInt());
+        verify(dao, never()).quererCambiar(anyInt(), any(), anyInt(), any());
+        verify(filasDao, never()).insertar(anyList());
+    }
+
+    // ---------------------------------------------------------------- quitar
+
+    @Test void quitarUnaLineaConOkEs409() {
+        pedidoDelErp("ERP", null, false, true, true);
+        esError(409, AltaPedidos.MSG_CON_OK, () -> alta.quitar(PEDIDO, 21, 3)); // OK en la hoja
+        esError(409, AltaPedidos.MSG_CON_OK, () -> alta.quitar(PEDIDO, 22, 3)); // OK pedido en el ERP
+        verify(dao, never()).borrarFila(anyInt());
+        verify(dao, never()).quererBorrar(anyInt(), any());
+        verify(filasDao, never()).cerrarSimulador(anyInt(), any(), any());
+    }
+
+    @Test void quitarUnaPorCrearLaBorraSinTocarLaHoja() {
+        pedidoDelErp();
+        alta.quitar(PEDIDO, 22, 3);
+        verify(dao).bloquearPedido(ID_VENTA);
+        verify(dao).borrarFila(22);
+        verify(dao, never()).quererBorrar(anyInt(), any());
+        verify(filasDao).cerrarSimulador(102, null, AHORA);
+    }
+
+    @Test void quitarUnaEnHojaLaDejaEnBorrar() {
+        pedidoDelErp();
+        alta.quitar(PEDIDO, 21, 3);
+        verify(dao).quererBorrar(21, AHORA);
+        verify(dao, never()).borrarFila(anyInt());
+        verify(filasDao).cerrarSimulador(101, null, AHORA);
+    }
+
+    @Test void quitarUnComplementoNoTocaPedidoFila() {
+        pedidoDelErp();
+        alta.quitar(PEDIDO, 23, 3);
+        verify(dao).quererBorrar(23, AHORA);
+        verifyNoInteractions(filasDao);
+    }
+
+    @Test void quitarUnaYaQuitadaNoHaceNadaYUnaDeOtroPedidoEs404() {
+        pedidoDelErp();
+        alta.quitar(PEDIDO, 24, 3);
+        verify(dao, never()).quererBorrar(anyInt(), any());
+        verify(dao, never()).borrarFila(anyInt());
+        esError(404, AltaPedidos.MSG_LINEA_NO_ESTA, () -> alta.quitar(PEDIDO, 99, 3));
+    }
+
+    // ---------------------------------------------------------------- cancelar
+
+    @Test void cancelarQuitaLasSinOkYSiNoQuedaNingunaCancelaElPedido() {
+        pedidoDelErp();
+        alta.cancelar(PEDIDO, 3);
+        verify(dao).quererBorrar(21, AHORA);
+        verify(dao).borrarFila(22);
+        verify(dao).quererBorrar(23, AHORA);
+        verify(dao, never()).quererBorrar(eq(24), any());
+        verify(filasDao).cerrarSimulador(101, null, AHORA);
+        verify(filasDao).cerrarSimulador(102, null, AHORA);
+        verify(filasDao, never()).cerrarSimulador(eq(103), any(), any());
+        verify(dao).cancelar(ID_VENTA, AHORA);
+    }
+
+    @Test void cancelarConUnaConOkNoCancelaElPedido() {
+        pedidoDelErp("ERP", null, false, true, null);
+        alta.cancelar(PEDIDO, 3);
+        verify(dao, never()).quererBorrar(eq(21), any());
+        verify(filasDao, never()).cerrarSimulador(eq(101), any(), any());
+        verify(dao).borrarFila(22);
+        verify(dao).quererBorrar(23, AHORA);
+        verify(dao, never()).cancelar(anyInt(), any());
+    }
+}
