@@ -34,9 +34,16 @@ class DdlVentasTest {
         return j.substring(desde, fin.end());
     }
 
+    /** crear_bd.sql ya lleva las 3 columnas de la entrega 2 (las anade migracion-ventas-simulador-e2.sql): se quitan para comparar con la migracion de la entrega 1. */
+    private static String sinColumnasDeLaEntrega2(String tabla) {
+        return tabla.replace(" CREADO_USU INT NULL,", "")
+                .replace(" NUMERO_CAMBIADO_DE VARCHAR(30) NULL,", "")
+                .replace(" CANCELADO_EN DATETIME NULL,", "");
+    }
+
     @Test void lasTresTablasSonIgualesEnLaMigracionYEnCrearBd() throws Exception {
         for (String t : new String[]{"Venta_pedido", "Venta_linea", "Venta_complemento"})
-            assertEquals(crear(fichero(MIGRACION), t), crear(fichero("crear_bd.sql"), t), t);
+            assertEquals(crear(fichero(MIGRACION), t), sinColumnasDeLaEntrega2(crear(fichero("crear_bd.sql"), t)), t);
     }
 
     @Test void laMigracionSoloAnadeYSePuedeRepetir() throws Exception {
