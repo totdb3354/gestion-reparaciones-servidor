@@ -416,7 +416,8 @@ Hasta que las estadísticas de la 1.15.0 pasen a un solo equipo, el grupo del re
   `objetivoDia` y `usaMediana` solo llegan con RENDIMIENTO y nunca para quien está `ausente` (`ausente: true` lleva los
   porcentajes a 0). Si no hay nivel ni mediana, vuelven los porcentajes de antes.
 - Registro sin petición (tarea de cada hora): `CALIBRACION_PUNTOS` (una vez al mes) e `IGUALACION_GLASS` (R, G, factor y
-  días).
+  días). Si cambian la tabla de puntos, como el `PUT /puntos-fila`, avisan a la foto de las estadísticas (1.15.0), que lee
+  la misma tabla.
 - `PUT /api/valores-dificultad` (ADMIN): las claves que se miden por tiempo quedan «a mano» (la calibración mensual no las pisa)
   y, si algo cambia, se avisa a la foto de las estadísticas y se rehace el mes en curso después del commit y fuera de toda
   transacción (el guardado, con su registro `EDITAR_PUNTOS`, va en su propia transacción READ COMMITTED,

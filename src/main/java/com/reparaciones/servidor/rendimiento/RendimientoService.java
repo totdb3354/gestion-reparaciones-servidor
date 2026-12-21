@@ -51,6 +51,8 @@ public class RendimientoService {
     private final TecnicoDAO tecnicoDao;
     private final LogDAO logDao;
     private final AusenciaDAO ausenciaDao;
+    /** La foto de las estadísticas de la 1.15.0 lee la misma tabla de puntos: cada cambio de la tabla desde aquí la avisa. */
+    private final EstadisticasService estadisticas;
     private final Clock clock;
 
     private record Cache(LocalDate dia, long gen, VistaTecnicos vista) {}
@@ -62,12 +64,14 @@ public class RendimientoService {
 
     @Autowired
     public RendimientoService(RendimientoDAO dao, DificultadPuntosDAO puntosDao, HorarioDAO horarioDao,
-                              CalendarioLaboral calendario, TecnicoDAO tecnicoDao, LogDAO logDao, AusenciaDAO ausenciaDao) {
-        this(dao, puntosDao, horarioDao, calendario, tecnicoDao, logDao, ausenciaDao, Clock.system(Jornada.MADRID));
+                              CalendarioLaboral calendario, TecnicoDAO tecnicoDao, LogDAO logDao, AusenciaDAO ausenciaDao,
+                              EstadisticasService estadisticas) {
+        this(dao, puntosDao, horarioDao, calendario, tecnicoDao, logDao, ausenciaDao, estadisticas, Clock.system(Jornada.MADRID));
     }
 
     RendimientoService(RendimientoDAO dao, DificultadPuntosDAO puntosDao, HorarioDAO horarioDao, CalendarioLaboral calendario,
-                       TecnicoDAO tecnicoDao, LogDAO logDao, AusenciaDAO ausenciaDao, Clock clock) {
+                       TecnicoDAO tecnicoDao, LogDAO logDao, AusenciaDAO ausenciaDao, EstadisticasService estadisticas,
+                       Clock clock) {
         this.dao = dao;
         this.puntosDao = puntosDao;
         this.horarioDao = horarioDao;
@@ -75,6 +79,7 @@ public class RendimientoService {
         this.tecnicoDao = tecnicoDao;
         this.logDao = logDao;
         this.ausenciaDao = ausenciaDao;
+        this.estadisticas = estadisticas;
         this.clock = clock;
     }
 
@@ -302,6 +307,7 @@ public class RendimientoService {
         } catch (RuntimeException e) {
             log.warn("Rendimiento: la igualación de glass falló; se reintenta en una hora", e);
         }
+        if (cambioTabla) estadisticas.invalidar();   // ya escrito: la foto nueva verá los valores nuevos
         boolean pendiente = rehacerPendiente.getAndSet(false);
         if (!hayNiveles || cambioTabla || pendiente) {
             try {
@@ -598,6 +604,7 @@ public class RendimientoService {
             }
         }
         if (det.length() == 0) return;
+        estadisticas.invalidar();   // ya escrito (cada UPDATE se confirma solo): la foto nueva verá los valores nuevos
         logDao.insertar(idUsu, "PUNTOS_FILA", det.toString());
         rehacerMes(YearMonth.from(hoy()));   // si falla, los valores quedan guardados y el mes queda por rehacer (tarea de cada hora)
     }

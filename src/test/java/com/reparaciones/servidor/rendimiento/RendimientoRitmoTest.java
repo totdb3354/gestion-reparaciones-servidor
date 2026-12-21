@@ -35,7 +35,7 @@ class RendimientoRitmoTest {
     RendimientoService s;
 
     @BeforeEach void montar() {
-        s = new RendimientoService(dao, puntosDao, horarioDao, calendario, tecnicoDao, logDao, ausenciaDao, reloj);
+        s = new RendimientoService(dao, puntosDao, horarioDao, calendario, tecnicoDao, logDao, ausenciaDao, mock(com.reparaciones.servidor.estadisticas.EstadisticasService.class), reloj);
         when(horarioDao.todos()).thenReturn(Map.of());
         when(horarioDao.vigentes(any())).thenReturn(Map.of());
         when(calendario.festivos()).thenReturn(Set.of());

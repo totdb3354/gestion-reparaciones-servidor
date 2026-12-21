@@ -136,7 +136,7 @@ class DificultadControllerTest {
         when(rDao.hayIgualacion(any())).thenReturn(true);
         doThrow(new RuntimeException("sin base")).doNothing().when(rDao).guardarNiveles(any(), any(), any());
         RendimientoService real = new RendimientoService(rDao, dao, mock(HorarioDAO.class), mock(CalendarioLaboral.class),
-                mock(TecnicoDAO.class), logDao, mock(AusenciaDAO.class));
+                mock(TecnicoDAO.class), logDao, mock(AusenciaDAO.class), est);
         DificultadController c = new DificultadController(dao, valores, real, est);
         when(dao.getValores()).thenReturn(com.reparaciones.servidor.estadisticas.Valores.v7().mapa());   // bateria 1,0
         assertDoesNotThrow(() -> c.actualizarValores(List.of(new ValorDificultad("bateria", 2.0)), admin));

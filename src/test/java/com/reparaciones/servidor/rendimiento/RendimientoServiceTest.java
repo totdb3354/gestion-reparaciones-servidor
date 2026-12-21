@@ -35,11 +35,13 @@ class RendimientoServiceTest {
     final TecnicoDAO tecnicoDao = mock(TecnicoDAO.class);
     final LogDAO logDao = mock(LogDAO.class);
     final AusenciaDAO ausenciaDao = mock(AusenciaDAO.class);
+    final com.reparaciones.servidor.estadisticas.EstadisticasService estadisticas =
+            mock(com.reparaciones.servidor.estadisticas.EstadisticasService.class);
     final Clock reloj = Clock.fixed(HOY.atTime(10, 0).atZone(Jornada.MADRID).toInstant(), Jornada.MADRID);
     RendimientoService s;
 
     @BeforeEach void montar() {
-        s = new RendimientoService(dao, puntosDao, horarioDao, calendario, tecnicoDao, logDao, ausenciaDao, reloj);
+        s = new RendimientoService(dao, puntosDao, horarioDao, calendario, tecnicoDao, logDao, ausenciaDao, estadisticas, reloj);
         when(puntosDao.getValores()).thenReturn(Valores.v7().mapa());
         when(horarioDao.todos()).thenReturn(Map.of());
         when(horarioDao.vigentes(any())).thenReturn(Map.of());
@@ -301,6 +303,7 @@ class RendimientoServiceTest {
         verify(logDao).insertarIntento(eq("ERP"), eq("IGUALACION_GLASS"), contains("pocos días"));
         verify(puntosDao, never()).guardarIgualado(any(), anyDouble());     // sin datos: se quedan los valores
         verify(dao).guardarNiveles(eq(DIC), any(), anyMap());              // aunque ya hubiera niveles
+        verify(estadisticas).invalidar();   // la igualación toca la tabla que lee la foto de la 1.15.0
     }
 
     @Test void conNivelesCalibracionEIgualacionDelMesNoRehaceNada() {
@@ -311,6 +314,7 @@ class RendimientoServiceTest {
         s.tareaHoraria();
         verify(logDao, never()).insertarIntento(any(), eq("CALIBRACION_PUNTOS"), any());
         verify(dao, never()).guardarNiveles(any(), any(), any());
+        verifyNoInteractions(estadisticas);   // la tabla no cambia: la foto de las estadísticas sigue valiendo
     }
 
     // ── Mes por rehacer (un rehacerMes que falla se reintenta en la tarea de cada hora) ──

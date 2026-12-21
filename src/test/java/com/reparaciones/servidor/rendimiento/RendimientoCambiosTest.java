@@ -33,6 +33,8 @@ class RendimientoCambiosTest {
     final TecnicoDAO tecnicoDao = mock(TecnicoDAO.class);
     final LogDAO logDao = mock(LogDAO.class);
     final AusenciaDAO ausenciaDao = mock(AusenciaDAO.class);
+    final com.reparaciones.servidor.estadisticas.EstadisticasService estadisticas =
+            mock(com.reparaciones.servidor.estadisticas.EstadisticasService.class);
     RendimientoService s;
 
     static DificultadPuntosDAO.FilaPuntos fila(String clave, double puntos, Double erp, boolean aMano) {
@@ -40,7 +42,7 @@ class RendimientoCambiosTest {
     }
 
     @BeforeEach void montar() {
-        s = new RendimientoService(dao, puntosDao, horarioDao, calendario, tecnicoDao, logDao, ausenciaDao,
+        s = new RendimientoService(dao, puntosDao, horarioDao, calendario, tecnicoDao, logDao, ausenciaDao, estadisticas,
                 Clock.fixed(HOY.atTime(10, 0).atZone(Jornada.MADRID).toInstant(), Jornada.MADRID));
         when(puntosDao.getValores()).thenReturn(Valores.v7().mapa());
         when(puntosDao.getFilas()).thenReturn(List.of(fila("pantalla", 1.47, 1.47, false), fila("otro", 0.75, 1.2, true),
@@ -61,6 +63,9 @@ class RendimientoCambiosTest {
         verify(puntosDao).quitarAMano("otro");
         verify(logDao).insertar(7, "PUNTOS_FILA", "pantalla: 1,47 -> 1,6 (a mano), otro: 0,75 (a mano) -> 1,2 (ERP)");
         verify(dao).guardarNiveles(eq(DIC), anyList(), anyMap());
+        var orden = inOrder(puntosDao, estadisticas);   // la foto de la 1.15.0 lee la misma tabla: se avisa ya escrita
+        orden.verify(puntosDao).quitarAMano("otro");
+        orden.verify(estadisticas).invalidar();
     }
 
     @Test void loQueNoSeMideSeCambiaSinMarcaYNoSePuedeDevolverAlErp() {
@@ -95,7 +100,7 @@ class RendimientoCambiosTest {
 
     @Test void sinCambiosNoEscribeNiRehace() {
         s.cambiarPuntos(List.of(new VistasRendimiento.CambioValor("comb_segunda", 0.5)), 7);
-        verifyNoInteractions(logDao);
+        verifyNoInteractions(logDao, estadisticas);
         verify(dao, never()).guardarNiveles(any(), any(), any());
     }
 
