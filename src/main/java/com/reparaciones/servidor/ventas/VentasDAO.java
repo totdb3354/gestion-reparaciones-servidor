@@ -144,6 +144,7 @@ public class VentasDAO {
     static final String SQL_BORRADA = "UPDATE Venta_fila SET ESTADO = 'BORRADA', PENDIENTE_DESDE = NULL WHERE ID_VFILA = ?";
     /** Cierra sin IMEI la Pedido_fila de un movil quitado (como FilasDAO.cerrarSimulador con IMEI nulo: solo una viva del Simulador). */
     static final String SQL_CERRAR_MOVIL_BORRADO = "UPDATE Pedido_fila SET CERRADA_EN = ? WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' AND CERRADA_EN IS NULL";
+    static final String SQL_IDFILAS_QUITADAS = "SELECT ID_FILA FROM Venta_fila WHERE ESTADO IN ('BORRAR', 'BORRADA') AND ID_FILA IN (%s)";
     static final String SQL_VFILAS_BORRADAS = "SELECT ID_VFILA FROM Venta_fila WHERE ESTADO = 'BORRADA' AND ID_VFILA IN (%s)";
     static final String SQL_QUERER_BORRAR = "UPDATE Venta_fila SET ESTADO = 'BORRAR', PENDIENTE_DESDE = COALESCE(PENDIENTE_DESDE, ?),"
             + " INTENTOS = 0, ULTIMO_INTENTO = NULL WHERE ID_VFILA = ?";
@@ -463,6 +464,16 @@ public class VentasDAO {
     public void borrada(int idVFila, Integer idFila, LocalDateTime ahora) {
         jdbc.update(SQL_BORRADA, idVFila);
         if (idFila != null) jdbc.update(SQL_CERRAR_MOVIL_BORRADO, ts(ahora), idFila);
+    }
+
+    /** De esos ID_FILA, los de moviles quitados (Venta_fila en BORRAR o BORRADA): la hoja ya no los cuenta (o dejara de contarlos)
+     *  y la lectura no los empareja por huella. Sin ids, sin consulta. */
+    public Set<Integer> idFilasQuitadas(Collection<Integer> idFilas) {
+        Set<Integer> r = new LinkedHashSet<>();
+        if (idFilas == null || idFilas.isEmpty()) return r;
+        for (List<Integer> tanda : FilasDAO.trozos(new ArrayList<>(new LinkedHashSet<>(idFilas))))
+            r.addAll(jdbc.queryForList(String.format(SQL_IDFILAS_QUITADAS, FilasDAO.marcas(tanda.size())), Integer.class, tanda.toArray()));
+        return r;
     }
 
     /** De esos ID_VFILA, los de filas ya BORRADA (sus marcas en la hoja son de copias: la lectura las salta). Sin ids, sin consulta. */

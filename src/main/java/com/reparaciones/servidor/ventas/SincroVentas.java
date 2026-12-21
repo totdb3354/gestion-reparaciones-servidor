@@ -290,9 +290,13 @@ public class SincroVentas implements ParticipanteSimulador {
         Map<String, EstadoLinea> porHuella = new HashMap<>();
         Map<Integer, EstadoLinea> porId = new HashMap<>();
         Set<String> repetidas = new HashSet<>();
-        for (EstadoLinea e : dao.estadosDePedidos(pedidos)) {
+        List<EstadoLinea> estados = dao.estadosDePedidos(pedidos);
+        // Las lineas quitadas (BORRAR o BORRADA) no van a las huellas: la hoja ya no las cuenta (o dejara de contarlas) y un movil
+        // anadido despues lleva su mismo orden por SKU. Por la marca si (una BORRAR sigue en la hoja y se empareja por ella).
+        Set<Integer> quitadas = estados.isEmpty() ? Set.of() : dao.idFilasQuitadas(estados.stream().map(EstadoLinea::idFila).toList());
+        for (EstadoLinea e : estados) {
             porId.put(e.idFila(), e);
-            if (e.orderId() == null || e.sku() == null) continue;
+            if (e.orderId() == null || e.sku() == null || quitadas.contains(e.idFila())) continue;
             String h = clave(e.orderId(), e.sku(), e.ordenSku());
             if (porHuella.putIfAbsent(h, e) != null) repetidas.add(h);
         }

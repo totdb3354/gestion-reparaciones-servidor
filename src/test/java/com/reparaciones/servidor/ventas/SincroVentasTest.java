@@ -536,6 +536,28 @@ class SincroVentasTest {
         verify(dao).vfilasBorradas(Set.of(11, 12));
     }
 
+    /** Revision de la Task 7: una linea quitada (Venta_fila en BORRAR o BORRADA) no entra en las huellas. La hoja cuenta sin ella,
+     *  asi que el movil anadido despues tiene su mismo orden por SKU (2) y no deben chocar como huella repetida. */
+    @Test void unaLineaQuitadaNoEntraEnLasHuellas() throws Exception {
+        SincroVentas s = conHojas(true);
+        TablaHoja t = tabla(
+                fila(20, "6606", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""),
+                fila(21, "6606", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""));
+        when(dao.estadosDePedidos(any())).thenReturn(List.of(
+                estado(101, "6606", "i14esim128RojoA100", 1, "", false, null, null, false),
+                estado(102, "6606", "i14esim128RojoA100", 2, "", false, "359000000000002", null, true),
+                estado(500, "6606", "i14esim128RojoA100", 2, "", false, "359000000000005", null, true)));
+        when(hojaEscritura.idPestana(any(), any())).thenReturn(0);
+        when(hojaEstructura.marcas(any(), anyInt())).thenReturn(Marcas.unicas(Map.of()));
+        when(dao.idFilasQuitadas(any())).thenReturn(Set.of(102));
+
+        List<SincroSimulador.Linea> r = s.antesDePlanificar(lineas(t), t, AHORA);
+
+        // la segunda fila del SKU es la del movil nuevo (500), no una huella repetida que se ignora
+        assertEquals("359000000000005", r.get(1).imeiOTexto());
+        verify(dao).idFilasQuitadas(List.of(101, 102, 500));
+    }
+
     /** Revision (decision del controlador): si falla la busqueda de marcas, la lectura para (lanza); el fallo vale para toda la
      *  pasada (no se vuelve a pedir) y la siguiente pasada vuelve a buscar. */
     @Test void siFallaLaBusquedaDeMarcasLaPasadaPara() throws Exception {

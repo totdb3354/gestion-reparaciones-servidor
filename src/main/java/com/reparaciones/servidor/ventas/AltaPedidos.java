@@ -62,6 +62,7 @@ public class AltaPedidos {
     static final String MSG_LINEA_REPETIDA = "Una línea viene dos veces";
     static final String MSG_SIN_LECTURA = "Aún no se ha leído el Simulador: prueba en un minuto";
     static final String MSG_NUMERO_OCUPADO = "No se pudo dar un número al pedido: prueba otra vez";
+    static final String MSG_PEDIDO_CAMBIADO = "El pedido ha cambiado mientras tanto: vuelve a cargarlo";
 
     static final int MAX_CANTIDAD = 50;
     /** Intentos de crear un pedido si otro se queda a la vez con el mismo número (choque de clave única). */
@@ -93,6 +94,9 @@ public class AltaPedidos {
         this.ajustes = ajustes;
         this.transaccion = new TransactionTemplate(transacciones);
         this.transaccion.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        // siempre una transaccion propia: si quien llama tuviera la suya, el choque la dejaria marcada para deshacer y el reintento
+        // no valdria
+        this.transaccion.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.clock = clock;
     }
 
@@ -189,7 +193,8 @@ public class AltaPedidos {
                 continue;
             }
             Pedida d = validar(l);
-            if (d.sku().equals(f.sku()) && d.cantidad() == f.cantidad()) continue;
+            // como se guarda (recortado), sin distinguir mayusculas: no se pide a la hoja un cambio que no cambia nada
+            if (VentasDAO.corta(d.sku(), VentasDAO.ANCHO_SKU).equalsIgnoreCase(f.sku()) && d.cantidad() == f.cantidad()) continue;
             if (d.movil()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, MSG_COMPLEMENTO_A_MOVIL);
             cambios.put(f.idVFila(), d);
         }
@@ -207,8 +212,13 @@ public class AltaPedidos {
         if (!anadidas.isEmpty()) {
             int orden = p.filas().stream().mapToInt(VentaFila::orden).max().orElse(0) + 1;
             int posicion = mayorPosicion(p.orderId()) + 1;
+            // el orden por SKU que contara la hoja: los moviles de ese SKU que siguen en el pedido (sin los quitados) y despues los
+            // nuevos; las huellas de la lectura no cuentan las lineas quitadas (SincroVentas)
+            Set<Integer> quitadas = new HashSet<>();
+            for (VentaFila f : quitar) quitadas.add(f.idVFila());
             Map<String, Integer> ordenSku = new HashMap<>();
-            for (EstadoLinea e : p.lineas().values()) if (e.sku() != null) ordenSku.merge(clave(e.sku()), e.ordenSku(), Math::max);
+            for (VentaFila f : vivas.values())
+                if (f.esMovil() && !quitadas.contains(f.idVFila())) ordenSku.merge(clave(f.sku()), 1, Integer::sum);
             moviles = anadir(p.idVenta(), p.orderId(), p.cliente(), anadidas, orden, posicion, ordenSku, idUsu, ahora);
         }
         log.info("Ventas: pedido del ERP editado (ID_VENTA {}: {} quitada(s), {} cambiada(s), {} móvil(es) y {} complemento(s) nuevos)",
@@ -233,9 +243,9 @@ public class AltaPedidos {
     }
 
     /** Quita todas las líneas sin OK; si no queda ninguna, el pedido se cancela (dao.cancelar). Con alguna con el OK, el pedido
-     *  sigue con ellas. */
+     *  sigue con ellas. Devuelve cuántas se quedan por tener el OK: 0 = pedido cancelado. */
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public void cancelar(String orderId, Integer idUsu) {
+    public int cancelar(String orderId, Integer idUsu) {
         LocalDateTime ahora = LocalDateTime.now(clock);
         Editable p = editable(orderId);
         int quitadas = 0, quedan = 0;
@@ -250,18 +260,21 @@ public class AltaPedidos {
         if (quedan == 0) dao.cancelar(p.idVenta(), ahora);
         log.info("Ventas: cancelar el pedido del ERP (ID_VENTA {}): {} línea(s) quitada(s), {} con el OK{}", p.idVenta(), quitadas,
                 quedan, quedan == 0 ? "; cancelado" : "; no se cancela");
+        return quedan;
     }
 
     // ------------------------------------------------------------------------------------------------------------ comun
 
-    /** El pedido, bloqueado (FOR UPDATE) y comprobado: existe (404), no esta cancelado (409), es del ERP (409) y sin facturar (409). */
+    /** El pedido, bloqueado (FOR UPDATE) y comprobado: existe (404), no esta cancelado (409), es del ERP (409) y sin facturar (409).
+     *  Se bloquea el ID_VENTA del numero pedido y se comprueba que el pedido leido sea ese mismo (si se renumero entre medias, 409). */
     private Editable editable(String orderId) {
         if (orderId == null || orderId.isBlank()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, MSG_NO_EXISTE);
         Optional<Integer> id = dao.idVentaDe(orderId);
         if (id.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, MSG_NO_EXISTE);
         dao.bloquearPedido(id.get());
         VentasDAO.Abiertos a = dao.pedido(orderId);
-        if (a.pedidos().isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, MSG_NO_EXISTE);
+        if (a.pedidos().isEmpty() || a.pedidos().get(0).idVenta() != id.get())
+            throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_PEDIDO_CAMBIADO);
         VentasDAO.PedidoAbierto p = a.pedidos().get(0);
         if (p.cancelado()) throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_CANCELADO);
         if (!ORIGEN_ERP.equals(p.origen())) throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_NO_ERP);

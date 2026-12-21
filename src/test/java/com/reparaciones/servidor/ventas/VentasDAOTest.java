@@ -412,6 +412,21 @@ class VentasDAOTest {
                 eq(Timestamp.valueOf(ahora)), eq(903));
     }
 
+    @Test void idFilasQuitadasSonLasDeFilasEnBorrarOBorrada() {
+        when(jdbc.queryForList(and(contains("FROM Venta_fila WHERE ESTADO IN ('BORRAR', 'BORRADA')"), contains("ID_FILA IN (?, ?)")),
+                eq(Integer.class), eq(101), eq(102))).thenReturn(List.of(102));
+        assertEquals(java.util.Set.of(102), dao.idFilasQuitadas(List.of(101, 102)));
+        assertTrue(dao.idFilasQuitadas(List.of()).isEmpty());
+    }
+
+    /** Revision de la Task 7: un pedido cancelado deja sus filas en BORRAR; el volcador las sigue llevando a la hoja (la cola de
+     *  la estructura no mira CANCELADO_EN). */
+    @Test void laColaDeLaEstructuraTambienLlevaLasFilasDeUnPedidoCancelado() {
+        String donde = VentasDAO.SQL_ESTRUCTURA_PENDIENTE.substring(VentasDAO.SQL_ESTRUCTURA_PENDIENTE.indexOf(" WHERE "));
+        assertFalse(donde.contains("CANCELADO"), donde);
+        assertFalse(donde.contains("ESTADO"), "todas las filas pendientes, tambien las BORRAR: " + donde);
+    }
+
     @Test void vfilasBorradasSoloLasBorradas() {
         when(jdbc.queryForList(and(contains("FROM Venta_fila WHERE ESTADO = 'BORRADA'"), contains("ID_VFILA IN (?, ?)")), eq(Integer.class),
                 eq(1), eq(2))).thenReturn(List.of(2));

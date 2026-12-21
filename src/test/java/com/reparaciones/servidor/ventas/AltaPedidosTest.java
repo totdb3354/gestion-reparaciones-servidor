@@ -13,6 +13,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Clock;
@@ -128,6 +129,15 @@ class AltaPedidosTest {
         verify(dao).guardarLinea(40, new VentasDAO.LineaLeida(501, MOVIL, 2, null, null), null, false);
         verify(dao, times(3)).crearFila(anyInt(), any(), anyString(), anyInt(), anyInt(), any(), any());
         verify(tm).commit(any());
+    }
+
+    /** Revision: cada intento en una transaccion nueva (aunque quien llame tenga la suya), para que el reintento valga. */
+    @Test void crearVaEnUnaTransaccionNuevaReadCommitted() {
+        alta.crear(CLIENTE, List.of(nueva("GLS24", 1)), 3);
+        ArgumentCaptor<TransactionDefinition> def = ArgumentCaptor.forClass(TransactionDefinition.class);
+        verify(tm).getTransaction(def.capture());
+        assertEquals(TransactionDefinition.PROPAGATION_REQUIRES_NEW, def.getValue().getPropagationBehavior());
+        assertEquals(TransactionDefinition.ISOLATION_READ_COMMITTED, def.getValue().getIsolationLevel());
     }
 
     @Test void crearUnComplementoPorTresEsUnaFilaConCantidadTres() {
@@ -321,12 +331,49 @@ class AltaPedidosTest {
         verify(dao).crearFila(ID_VENTA, 500, MOVIL, 1, 5, 3, AHORA);
         verify(dao).crearFila(ID_VENTA, 501, MOVIL, 1, 6, 3, AHORA);
         verify(dao).crearFila(ID_VENTA, null, "GLS72", 1, 7, 3, AHORA);
-        // las lineas 101-103 ya tienen el orden 1, 2 y 3 de ese SKU (tambien la quitada)
-        verify(dao).guardarLinea(ID_VENTA, new VentasDAO.LineaLeida(500, MOVIL, 4, null, null), null, false);
-        verify(dao).guardarLinea(ID_VENTA, new VentasDAO.LineaLeida(501, MOVIL, 5, null, null), null, false);
+        // el orden por SKU es el que contara la hoja: las dos que siguen (101 y 102; la 103 esta quitada) y despues las nuevas
+        verify(dao).guardarLinea(ID_VENTA, new VentasDAO.LineaLeida(500, MOVIL, 3, null, null), null, false);
+        verify(dao).guardarLinea(ID_VENTA, new VentasDAO.LineaLeida(501, MOVIL, 4, null, null), null, false);
         verify(dao, never()).borrarFila(anyInt());
         verify(dao, never()).quererBorrar(anyInt(), any());
         verify(dao, never()).quererCambiar(anyInt(), any(), anyInt(), any());
+    }
+
+    /** Revision: 101 (orden 1) sigue, 102 (orden 2) se quita en la misma edicion, el movil nuevo es el segundo de su SKU en la
+     *  hoja → orden 2 (las huellas de la lectura no cuentan las quitadas). */
+    @Test void elOrdenPorSkuDeUnMovilNuevoNoCuentaLasQuitadas() {
+        pedidoDelErp();
+        alta.editar(PEDIDO, List.of(new LineaPedidoVenta(21, MOVIL, 1), new LineaPedidoVenta(23, "GLS24", 1), nueva(MOVIL, 1)), 3);
+        verify(dao).quererBorrar(22, AHORA);
+        verify(dao).guardarLinea(ID_VENTA, new VentasDAO.LineaLeida(500, MOVIL, 2, null, null), null, false);
+    }
+
+    @Test void unComplementoConOtrasMayusculasNoSeCambia() {
+        pedidoDelErp();
+        alta.editar(PEDIDO, List.of(new LineaPedidoVenta(21, MOVIL, 1), new LineaPedidoVenta(22, MOVIL, 1),
+                new LineaPedidoVenta(23, " gls24 ", 1)), 3);
+        verify(dao, never()).quererCambiar(anyInt(), any(), anyInt(), any());
+    }
+
+    @Test void editarConUnMovilNuevoQueElMaestroNoConoceEs400SinEscribir() {
+        pedidoDelErp();
+        esError(400, String.format(AltaPedidos.MSG_SKU_MAESTRO, "i13128RojoA"), () -> alta.editar(PEDIDO,
+                List.of(new LineaPedidoVenta(21, MOVIL, 1), new LineaPedidoVenta(23, "GLS72", 1), nueva("i13128RojoA", 1)), 3));
+        verify(dao, never()).quererBorrar(anyInt(), any());
+        verify(dao, never()).quererCambiar(anyInt(), any(), anyInt(), any());
+        verify(dao, never()).crearFila(anyInt(), any(), any(), anyInt(), anyInt(), any(), any());
+        verify(filasDao, never()).insertar(anyList());
+    }
+
+    /** Revision: se bloquea el ID_VENTA del numero pedido; si entre medias el numero paso a otro pedido (renumerado), 409. */
+    @Test void siElNumeroCambiaDePedidoEntreMediasEs409() {
+        pedidoDelErp();
+        when(dao.idVentaDe(PEDIDO)).thenReturn(Optional.of(ID_VENTA + 1));
+        esError(409, AltaPedidos.MSG_PEDIDO_CAMBIADO, () -> alta.editar(PEDIDO, lasQueHay(), 3));
+        esError(409, AltaPedidos.MSG_PEDIDO_CAMBIADO, () -> alta.quitar(PEDIDO, 22, 3));
+        esError(409, AltaPedidos.MSG_PEDIDO_CAMBIADO, () -> alta.cancelar(PEDIDO, 3));
+        verify(dao, never()).quererBorrar(anyInt(), any());
+        verify(dao, never()).filasDeVenta(anyInt());
     }
 
     @Test void editarSinCambiosNoEscribeNada() {
@@ -445,7 +492,7 @@ class AltaPedidosTest {
 
     @Test void cancelarQuitaLasSinOkYSiNoQuedaNingunaCancelaElPedido() {
         pedidoDelErp();
-        alta.cancelar(PEDIDO, 3);
+        assertEquals(0, alta.cancelar(PEDIDO, 3));
         verify(dao).quererBorrar(21, AHORA);
         verify(dao).quererBorrar(22, AHORA);
         verify(dao).quererBorrar(23, AHORA);
@@ -457,7 +504,7 @@ class AltaPedidosTest {
 
     @Test void cancelarConUnaConOkNoCancelaElPedido() {
         pedidoDelErp("ERP", null, false, true, null);
-        alta.cancelar(PEDIDO, 3);
+        assertEquals(1, alta.cancelar(PEDIDO, 3));
         verify(dao, never()).quererBorrar(eq(21), any());
         verify(dao).quererBorrar(22, AHORA);
         verify(dao).quererBorrar(23, AHORA);
