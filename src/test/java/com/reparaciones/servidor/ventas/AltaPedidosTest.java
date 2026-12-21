@@ -81,6 +81,15 @@ class AltaPedidosTest {
         return new FilaPedido(id, HOY, CLIENTE, sku, null, pedido, HOY, "SIMULADOR", Canal.SIMULADOR, posicion, cerradaEn);
     }
 
+    /** La Pedido_fila {@code id} del pedido con un IMEI picado (sintetico). */
+    private void conImeiPicado(int id, String imei) {
+        for (int i = 0; i < pedidoFila.size(); i++) {
+            FilaPedido f = pedidoFila.get(i);
+            if (f.id() == id) pedidoFila.set(i, new FilaPedido(id, f.fecha(), f.plataforma(), f.sku(), imei, f.pedido(), f.fechaCompra(),
+                    f.origen(), f.canal(), f.posicion(), f.cerradaEn()));
+        }
+    }
+
     private static LineaPedidoVenta nueva(String sku, Integer cantidad) {
         return new LineaPedidoVenta(null, sku, cantidad);
     }
@@ -462,7 +471,8 @@ class AltaPedidosTest {
         verify(dao).bloquearPedido(ID_VENTA);
         verify(dao).quererBorrar(22, AHORA);
         verify(dao, never()).borrarFila(anyInt());
-        verifyNoInteractions(filasDao);
+        verify(filasDao, never()).cerrarSimulador(anyInt(), any(), any());
+        verify(filasDao, never()).insertar(anyList());
     }
 
     @Test void quitarUnaEnHojaLaDejaEnBorrarSinCerrarSuPedidoFila() {
@@ -470,7 +480,8 @@ class AltaPedidosTest {
         alta.quitar(PEDIDO, 21, 3);
         verify(dao).quererBorrar(21, AHORA);
         verify(dao, never()).borrarFila(anyInt());
-        verifyNoInteractions(filasDao);
+        verify(filasDao, never()).cerrarSimulador(anyInt(), any(), any());
+        verify(filasDao, never()).insertar(anyList());
     }
 
     @Test void quitarUnComplementoNoTocaPedidoFila() {
@@ -509,6 +520,55 @@ class AltaPedidosTest {
         verify(dao).quererBorrar(22, AHORA);
         verify(dao).quererBorrar(23, AHORA);
         verify(filasDao, never()).cerrarSimulador(anyInt(), any(), any());
+        verify(dao, never()).cancelar(anyInt(), any());
+    }
+
+    // ---------------------------------------------------------------- IMEI picado (se trata como el OK)
+
+    @Test void quitarUnMovilConImeiPicadoEs409SinEscribirNada() {
+        pedidoDelErp();
+        conImeiPicado(102, "359000000000001");
+        esError(409, AltaPedidos.MSG_CON_IMEI, () -> alta.quitar(PEDIDO, 22, 3));
+        assertEquals("Quita antes el IMEI de la línea", AltaPedidos.MSG_CON_IMEI);
+        verify(dao, never()).quererBorrar(anyInt(), any());
+        verify(dao, never()).borrarFila(anyInt());
+        verify(filasDao, never()).cerrarSimulador(anyInt(), any(), any());
+    }
+
+    @Test void quitarUnMovilConImeiEnLaLineaDelErpOLaHojaEs409() {
+        pedidoDelErp();
+        when(dao.pedido(PEDIDO)).thenReturn(new VentasDAO.Abiertos(
+                List.of(new VentasDAO.PedidoAbierto(ID_VENTA, PEDIDO, CLIENTE, HOY.minusDays(1), "ERP", null, null, null, null, null, null,
+                        null, false)),
+                Map.of(ID_VENTA, List.of(
+                        new VentasDAO.LineaAbierta(new EstadoLinea(101, ID_VENTA, PEDIDO, MOVIL, 1, "359000000000002", false, null, null, null,
+                                null, 0, null, null, null), null, null, null),
+                        new VentasDAO.LineaAbierta(new EstadoLinea(102, ID_VENTA, PEDIDO, MOVIL, 2, null, false, "359000000000003", null, null,
+                                null, 0, null, null, null), null, null, null))),
+                Map.of()));
+        esError(409, AltaPedidos.MSG_CON_IMEI, () -> alta.quitar(PEDIDO, 21, 3));
+        esError(409, AltaPedidos.MSG_CON_IMEI, () -> alta.quitar(PEDIDO, 22, 3));
+        verify(dao, never()).quererBorrar(anyInt(), any());
+    }
+
+    @Test void editarQuitandoUnMovilConImeiPicadoEs409SinEscribirNada() {
+        pedidoDelErp();
+        conImeiPicado(102, "359000000000001");
+        esError(409, AltaPedidos.MSG_CON_IMEI, () -> alta.editar(PEDIDO,
+                List.of(new LineaPedidoVenta(21, MOVIL, 1), new LineaPedidoVenta(23, "GLS72", 1), nueva(MOVIL_2, 1)), 3));
+        verify(dao, never()).quererBorrar(anyInt(), any());
+        verify(dao, never()).quererCambiar(anyInt(), any(), anyInt(), any());
+        verify(dao, never()).crearFila(anyInt(), any(), any(), anyInt(), anyInt(), any(), any());
+        verify(filasDao, never()).insertar(anyList());
+    }
+
+    @Test void cancelarDejaLaLineaConImeiPicadoYNoCancelaElPedido() {
+        pedidoDelErp();
+        conImeiPicado(101, "359000000000001");
+        assertEquals(1, alta.cancelar(PEDIDO, 3));
+        verify(dao, never()).quererBorrar(eq(21), any());
+        verify(dao).quererBorrar(22, AHORA);
+        verify(dao).quererBorrar(23, AHORA);
         verify(dao, never()).cancelar(anyInt(), any());
     }
 }

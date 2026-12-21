@@ -142,7 +142,7 @@ public class VentasDAO {
             + " INTENTOS = 0, ULTIMO_ERROR = NULL, ULTIMO_INTENTO = NULL WHERE ID_VFILA = ? AND ESTADO IN ('CREAR','EN_HOJA')"
             + " AND SKU <=> ? AND CANTIDAD <=> ?";
     static final String SQL_BORRADA = "UPDATE Venta_fila SET ESTADO = 'BORRADA', PENDIENTE_DESDE = NULL WHERE ID_VFILA = ?";
-    /** Cierra sin IMEI la Pedido_fila de un movil quitado (como FilasDAO.cerrarSimulador con IMEI nulo: solo una viva del Simulador). */
+    /** Cierra la Pedido_fila de un movil quitado, sin tocar su IMEI (solo CERRADA_EN; solo una viva del Simulador). */
     static final String SQL_CERRAR_MOVIL_BORRADO = "UPDATE Pedido_fila SET CERRADA_EN = ? WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' AND CERRADA_EN IS NULL";
     static final String SQL_IDFILAS_QUITADAS = "SELECT ID_FILA FROM Venta_fila WHERE ESTADO IN ('BORRAR', 'BORRADA') AND ID_FILA IN (%s)";
     static final String SQL_VFILAS_BORRADAS = "SELECT ID_VFILA FROM Venta_fila WHERE ESTADO = 'BORRADA' AND ID_VFILA IN (%s)";
@@ -459,7 +459,7 @@ public class VentasDAO {
     }
 
     /** La fila ya no esta en la hoja: BORRADA, sin pendiente. Si es un movil ({@code idFila} no nulo), en la misma transaccion su
-     *  Pedido_fila se cierra sin IMEI (si sigue viva) y la pasada de reservas suelta su reserva (CANCELADA). */
+     *  Pedido_fila se cierra (si sigue viva) conservando el IMEI que tenga: solo CERRADA_EN (AltaPedidos no deja quitar un movil con IMEI); la pasada de reservas suelta su reserva (CANCELADA). */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void borrada(int idVFila, Integer idFila, LocalDateTime ahora) {
         jdbc.update(SQL_BORRADA, idVFila);

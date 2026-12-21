@@ -56,6 +56,7 @@ public class AltaPedidos {
     static final String MSG_CANCELADO = "Ese pedido está cancelado";
     static final String MSG_NO_ERP = "Solo se editan los pedidos creados en el ERP";
     static final String MSG_CON_OK = "Esa línea ya tiene el OK: no se quita";
+    static final String MSG_CON_IMEI = "Quita antes el IMEI de la línea";
     static final String MSG_MOVIL_FIJO = "Para cambiar el SKU de un móvil, quítalo y añade otro";
     static final String MSG_COMPLEMENTO_A_MOVIL = "Para cambiar un complemento por un móvil, quítalo y añade el móvil";
     static final String MSG_LINEA_NO_ESTA = "Esa línea ya no está en el pedido: vuelve a cargarlo";
@@ -200,9 +201,11 @@ public class AltaPedidos {
         }
         List<Pedida> anadidas = nuevas.isEmpty() ? List.of() : validar(nuevas);
         List<VentaFila> quitar = new ArrayList<>();
+        Set<Integer> picados = null;
         for (VentaFila f : vivas.values()) {
             if (vienen.contains(f.idVFila())) continue;
-            exigirSinOk(f, p.lineas());
+            if (picados == null && f.esMovil()) picados = conImeiPicado(p.orderId());
+            exigirSinOk(f, p.lineas(), picados);
             quitar.add(f);
         }
 
@@ -227,9 +230,10 @@ public class AltaPedidos {
 
     // ------------------------------------------------------------------------------------------------------------ quitar y cancelar
 
-    /** Quita una línea sin OK: la deja en BORRAR (CREAR o EN_HOJA). Cuando el volcador la da por borrada, la Pedido_fila del móvil
-     *  se cierra sin IMEI y la pasada de reservas suelta su reserva (Reservas: una fila del Simulador cerrada sin IMEI se suelta
-     *  como CANCELADA). Una ya quitada no hace nada. */
+    /** Quita una línea sin OK ni IMEI picado (409 si lo tiene: «Quita antes el IMEI de la línea»): la deja en BORRAR (CREAR o
+     *  EN_HOJA). Cuando el volcador la da por borrada, la Pedido_fila del móvil se cierra conservando el IMEI que tenga (solo
+     *  CERRADA_EN; con el control de arriba, normalmente ninguno) y la pasada de reservas suelta su reserva (Reservas: una fila
+     *  del Simulador cerrada sin IMEI se suelta como CANCELADA). Una ya quitada no hace nada. */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void quitar(String orderId, int idVFila, Integer idUsu) {
         LocalDateTime ahora = LocalDateTime.now(clock);
@@ -237,20 +241,21 @@ public class AltaPedidos {
         VentaFila f = p.filas().stream().filter(x -> x.idVFila() == idVFila).findFirst()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, MSG_LINEA_NO_ESTA));
         if (!viva(f)) return;
-        exigirSinOk(f, p.lineas());
+        exigirSinOk(f, p.lineas(), f.esMovil() ? conImeiPicado(p.orderId()) : Set.of());
         quitarFila(f, ahora);
         log.info("Ventas: línea {} quitada del pedido del ERP (ID_VENTA {})", idVFila, p.idVenta());
     }
 
-    /** Quita todas las líneas sin OK; si no queda ninguna, el pedido se cancela (dao.cancelar). Con alguna con el OK, el pedido
-     *  sigue con ellas. Devuelve cuántas se quedan por tener el OK: 0 = pedido cancelado. */
+    /** Quita todas las líneas sin OK ni IMEI picado; si no queda ninguna, el pedido se cancela (dao.cancelar). Con alguna con el OK
+     *  o el IMEI, el pedido sigue con ellas. Devuelve cuántas se quedan por eso: 0 = pedido cancelado. */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public int cancelar(String orderId, Integer idUsu) {
         LocalDateTime ahora = LocalDateTime.now(clock);
         Editable p = editable(orderId);
         int quitadas = 0, quedan = 0;
+        Set<Integer> picados = conImeiPicado(p.orderId());
         for (VentaFila f : p.vivas().values()) {
-            if (conOk(f, p.lineas())) {
+            if (conOk(f, p.lineas()) || conImei(f, p.lineas(), picados)) {
                 quedan++;
                 continue;
             }
@@ -296,8 +301,25 @@ public class AltaPedidos {
         return e != null && (Boolean.TRUE.equals(e.okErp()) || e.okHoja());
     }
 
-    private static void exigirSinOk(VentaFila f, Map<Integer, EstadoLinea> lineas) {
+    /** Un móvil con IMEI: picado en su Pedido_fila ({@code picados}, por ID_FILA) o puesto en su Venta_linea (L del ERP o de la hoja). */
+    private static boolean conImei(VentaFila f, Map<Integer, EstadoLinea> lineas, Set<Integer> picados) {
+        if (!f.esMovil()) return false;
+        if (picados != null && picados.contains(f.idFila())) return true;
+        EstadoLinea e = lineas.get(f.idFila());
+        return e != null && ((e.lErp() != null && !e.lErp().isBlank()) || (e.lHoja() != null && !e.lHoja().isBlank()));
+    }
+
+    private static void exigirSinOk(VentaFila f, Map<Integer, EstadoLinea> lineas, Set<Integer> picados) {
         if (conOk(f, lineas)) throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_CON_OK);
+        if (conImei(f, lineas, picados)) throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_CON_IMEI);
+    }
+
+    /** Los ID_FILA de las Pedido_fila del Simulador del pedido (vivas o cerradas) con un IMEI picado. */
+    private Set<Integer> conImeiPicado(String orderId) {
+        Set<Integer> r = new HashSet<>();
+        for (FilaPedido f : filasDao.deSimulador(List.of(orderId)))
+            if (f.canal() == Canal.SIMULADOR && orderId.equals(f.pedido()) && f.imei() != null && !f.imei().isBlank()) r.add(f.id());
+        return r;
     }
 
     /** Siempre BORRAR, tambien una por crear (el volcador la puede estar escribiendo en ese momento): el volcador la quita de la hoja
