@@ -495,4 +495,117 @@ class LecturaSimuladorTest {
         assertNull(lectura(p).pasada(AHORA));
         verify(p).despuesDeAplicar(anyList(), eq(Map.of(2, 77)), any(), eq(AHORA));
     }
+
+    // ---- Entrega 2: filas del ERP (marcadas y por crear) ----
+
+    private static FilaPedido vivaDe(int id, String pedido, int pos) {
+        return new FilaPedido(id, AHORA.toLocalDate(), "Marketplace B2B SL", "i13128AzulA", null, pedido, AHORA.toLocalDate(),
+                SincroSimulador.ORIGEN, Canal.SIMULADOR, pos, null, null, null, null);
+    }
+
+    private static ParticipanteSimulador conFase2() {
+        ParticipanteSimulador p = participante();
+        when(p.fase2()).thenReturn(true);
+        when(p.excluidos()).thenReturn(List.of());
+        when(p.antesDePlanificar(anyList(), any(), any())).thenAnswer(i -> i.getArgument(0));
+        return p;
+    }
+
+    @Test void sinFase2NoPideLasFilasDelErp() throws Exception {
+        ParticipanteSimulador p = mock(ParticipanteSimulador.class);
+        when(p.fase2()).thenReturn(false);
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(filaF2(2, "6605", "Cli", "i13128AzulA", "")));
+        when(dao.deSimulador(any())).thenReturn(List.of(viva(7, "6605", 1)));
+        new LecturaSimulador(sheets, dao, true, "h", "Registro actividad", "Cli", 14, 5000, p).pasada(AHORA);
+        verify(p, never()).filasMarcadas(any());
+        verify(p, never()).filasAmbiguas(any());
+        verify(p, never()).protegidas();
+    }
+
+    /** Las marcas y las protegidas se piden una vez por pasada, dentro de la exclusiva y con la misma tabla leida. */
+    @Test void lasFilasDelErpSePidenDentroDeLaExclusivaConLaTablaLeida() throws Exception {
+        boolean[] dentro = {false};
+        List<String> pasos = new java.util.ArrayList<>();
+        ParticipanteSimulador p = conFase2();
+        doAnswer(i -> {
+            dentro[0] = true;
+            try {
+                return ((java.util.function.Supplier<?>) i.getArgument(0)).get();
+            } finally {
+                dentro[0] = false;
+            }
+        }).when(p).enExclusiva(any());
+        TablaHoja t = hoja(filaF2(2, "6605", "Marketplace B2B SL", "i13128AzulA", ""));
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(t);
+        when(p.filasMarcadas(any())).thenAnswer(i -> {
+            pasos.add("marcadas:" + dentro[0] + ":" + (i.getArgument(0) == t));
+            return Map.of();
+        });
+        when(p.filasAmbiguas(any())).thenAnswer(i -> {
+            pasos.add("ambiguas:" + dentro[0] + ":" + (i.getArgument(0) == t));
+            return Set.of();
+        });
+        when(p.protegidas()).thenAnswer(i -> {
+            pasos.add("protegidas:" + dentro[0]);
+            return Set.of();
+        });
+        lectura(p).pasada(AHORA);
+        assertEquals(List.of("marcadas:true:true", "ambiguas:true:true", "protegidas:true"), pasos);
+    }
+
+    /** La marca manda sobre el orden y una fila del ERP por crear (sin linea en la hoja) no se cierra en dos lecturas seguidas. */
+    @Test void conFase2EmparejaPorLaMarcaYNoCierraLasProtegidas() throws Exception {
+        ParticipanteSimulador p = conFase2();
+        TablaHoja t = hoja(filaF2(2, "6605", "Marketplace B2B SL", "i13128AzulA", ""),
+                filaF2(3, "6605", "Marketplace B2B SL", "i13128AzulA", ""));
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(t);
+        when(p.filasMarcadas(t)).thenReturn(Map.of(2, 8, 3, 7));
+        when(p.protegidas()).thenReturn(Set.of(9));
+        when(dao.deSimulador(any())).thenReturn(List.of(vivaDe(7, "6605", 1), vivaDe(8, "6605", 2), vivaDe(9, "6606", 1)));
+        LecturaSimulador l = lectura(p);
+        assertNull(l.pasada(AHORA));
+        assertNull(l.pasada(AHORA));
+        verify(dao, never()).cerrarSimulador(anyInt(), any(), any());
+        verify(dao, never()).insertar(anyList());
+        verify(p, times(2)).despuesDeAplicar(anyList(), eq(Map.of(2, 8, 3, 7)), any(), eq(AHORA));
+    }
+
+    /** Sin protegerla, la misma fila se cerraria en la segunda lectura (el test de arriba no pasa por casualidad). */
+    @Test void sinProtegerlaLaFilaQueFaltaSeCierraEnLaSegundaLectura() throws Exception {
+        ParticipanteSimulador p = conFase2();
+        TablaHoja t = hoja(filaF2(2, "6605", "Marketplace B2B SL", "i13128AzulA", ""));
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(t);
+        when(dao.deSimulador(any())).thenReturn(List.of(vivaDe(7, "6605", 1), vivaDe(9, "6606", 1)));
+        LecturaSimulador l = lectura(p);
+        l.pasada(AHORA);
+        l.pasada(AHORA);
+        verify(dao).cerrarSimulador(9, null, AHORA);
+    }
+
+    /** Las filas de la hoja con una marca ambigua (copiadas a mano) no entran como nuevas. */
+    @Test void unaFilaConMarcaAmbiguaNoSeDaDeAlta() throws Exception {
+        ParticipanteSimulador p = conFase2();
+        TablaHoja t = hoja(filaF2(2, "6605", "Marketplace B2B SL", "i13128AzulA", ""),
+                filaF2(3, "6605", "Marketplace B2B SL", "i13128AzulA", ""));
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(t);
+        when(p.filasAmbiguas(t)).thenReturn(Set.of(2, 3));
+        when(p.protegidas()).thenReturn(Set.of(7));
+        when(dao.deSimulador(any())).thenReturn(List.of(vivaDe(7, "6605", 1)));
+        LecturaSimulador l = lectura(p);
+        assertNull(l.pasada(AHORA));
+        assertNull(l.pasada(AHORA));
+        verify(dao, never()).insertar(anyList());
+        verify(dao, never()).cerrarSimulador(anyInt(), any(), any());
+    }
+
+    /** Si no se pueden saber las filas por crear, no se planifica: podria cerrar una linea del ERP que aun no esta en la hoja. */
+    @Test void siFallanLasProtegidasNoSePlanificaYAvisa() throws Exception {
+        ParticipanteSimulador p = conFase2();
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
+                filaF2(2, "6605", "Marketplace B2B SL", "i13128AzulA", "")));
+        when(p.protegidas()).thenThrow(new IllegalStateException("x"));
+        assertEquals(LecturaSimulador.AVISO, lectura(p).pasada(AHORA));
+        verify(dao, never()).deSimulador(any());
+        verify(p, never()).despuesDeAplicar(anyList(), anyMap(), any(), any());
+    }
 }

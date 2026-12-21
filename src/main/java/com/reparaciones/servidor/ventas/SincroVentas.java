@@ -24,6 +24,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.OptionalInt;
 import java.util.Set;
 
 /** Ventas en la lectura del Simulador (fase 2): antes de planificar, el plan ve en la L y la M lo que quiere el ERP y se apuntan
@@ -46,18 +47,37 @@ public class SincroVentas implements ParticipanteSimulador {
 
     private final ClienteSheets sheets;
     private final CerrojoSimulador cerrojo;
+    /** Para buscar las marcas del ERP en la lectura (null en pruebas sin hoja: sin marcas). */
+    private final HojaEscritura hojaEscritura;
+    private final HojaEstructura hojaEstructura;
+
+    /** Las marcas del ERP de una pasada de lectura (la de {@code tabla}): se buscan una vez y valen para toda la pasada. */
+    private record MarcasDePasada(TablaHoja tabla, Map<Integer, Integer> marcadas, Set<Integer> filasAmbiguas,
+                                  Set<Integer> idFilaAmbiguas) {}
+
+    private volatile MarcasDePasada pasada;
+    /** La mayor A numerica (1 a 9 cifras) de la ultima tabla leida; vacio si no tenia ninguna o aun no se leyo. */
+    private volatile OptionalInt ultimoMayorOrderId = OptionalInt.empty();
 
     /** Con su propio cerrojo (pruebas). */
     public SincroVentas(AjustesVentas ajustes, VentasDAO dao, ClienteSheets sheets) {
         this(ajustes, dao, sheets, new CerrojoSimulador());
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
+    /** Sin hoja para las marcas (pruebas): {@link #filasMarcadas} y {@link #filasAmbiguas} vacias. */
     public SincroVentas(AjustesVentas ajustes, VentasDAO dao, ClienteSheets sheets, CerrojoSimulador cerrojo) {
+        this(ajustes, dao, sheets, cerrojo, null, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public SincroVentas(AjustesVentas ajustes, VentasDAO dao, ClienteSheets sheets, CerrojoSimulador cerrojo,
+                        HojaEscritura hojaEscritura, HojaEstructura hojaEstructura) {
         this.ajustes = ajustes;
         this.dao = dao;
         this.sheets = sheets;
         this.cerrojo = cerrojo;
+        this.hojaEscritura = hojaEscritura;
+        this.hojaEstructura = hojaEstructura;
     }
 
     @Override public boolean fase2() { return ajustes.escribir(); }
@@ -71,6 +91,101 @@ public class SincroVentas implements ParticipanteSimulador {
 
     /** Las filas con linea en un pedido sin facturar; sin fase 2, ninguna. */
     @Override public Set<Integer> seguidas(Collection<Integer> idsFila) { return fase2() ? dao.seguidas(idsFila) : Set.of(); }
+
+    /** Fila de la hoja → ID_FILA de las marcas unicas de filas de movil. Una fila con dos marcas no esta (es ambigua). */
+    @Override public Map<Integer, Integer> filasMarcadas(TablaHoja tabla) {
+        if (!fase2()) return Map.of();
+        return marcasDe(tabla).marcadas();
+    }
+
+    @Override public Set<Integer> filasAmbiguas(TablaHoja tabla) {
+        if (!fase2()) return Set.of();
+        return marcasDe(tabla).filasAmbiguas();
+    }
+
+    /** Las por crear y las de una marca repetida (de las marcas de la pasada en curso: se pide despues de {@link #filasMarcadas}).
+     *  Si falla la base, falla: sin ellas la lectura no planifica. */
+    @Override public Set<Integer> protegidas() {
+        if (!fase2()) return Set.of();
+        Set<Integer> r = new LinkedHashSet<>(dao.filasPorCrear());
+        MarcasDePasada m = pasada;
+        if (m != null) r.addAll(m.idFilaAmbiguas());
+        return r;
+    }
+
+    /** La mayor A numerica leida en la ultima pasada (para numerar pedidos nuevos sin chocar con la hoja). */
+    public OptionalInt ultimoMayorOrderId() {
+        return ultimoMayorOrderId;
+    }
+
+    /** Las marcas de la pasada de {@code tabla}: la primera vez se buscan (idPestana y marcas, una peticion cada una) y se cruzan
+     *  con las filas de movil; despues se reutilizan. Si falla, la pasada sigue sin marcas (como antes de la entrega 2). */
+    private MarcasDePasada marcasDe(TablaHoja tabla) {
+        MarcasDePasada m = pasada;
+        if (m != null && m.tabla() == tabla) return m;
+        MarcasDePasada nueva;
+        try {
+            nueva = buscarMarcas(tabla);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            log.warn("Ventas: no se pudieron buscar las marcas del ERP en el Simulador: {}", e.getClass().getSimpleName());
+            nueva = new MarcasDePasada(tabla, Map.of(), Set.of(), Set.of());
+        } catch (IOException | RuntimeException e) {
+            log.warn("Ventas: no se pudieron buscar las marcas del ERP en el Simulador: {}", e.getClass().getSimpleName());
+            nueva = new MarcasDePasada(tabla, Map.of(), Set.of(), Set.of());
+        }
+        pasada = nueva;
+        return nueva;
+    }
+
+    private MarcasDePasada buscarMarcas(TablaHoja tabla) throws IOException, InterruptedException {
+        if (hojaEscritura == null || hojaEstructura == null) return new MarcasDePasada(tabla, Map.of(), Set.of(), Set.of());
+        int idPestana = hojaEscritura.idPestana(ajustes.hoja(), ajustes.pestana());
+        Marcas marcas = hojaEstructura.marcas(ajustes.hoja(), idPestana);
+        if (marcas.vacia()) return new MarcasDePasada(tabla, Map.of(), Set.of(), Set.of());
+        Set<Integer> ids = new LinkedHashSet<>(marcas.filas().keySet());
+        ids.addAll(marcas.ambiguas().keySet());
+        Map<Integer, Integer> idFila = dao.idFilaDeVFila(ids);
+        // Una fila con mas de una marca (de dos ID_VFILA) tampoco se sabe de quien es: ambigua, y sus filas del ERP protegidas.
+        Map<Integer, List<Integer>> vfilasPorFila = new HashMap<>();
+        for (var e : marcas.filas().entrySet()) vfilasPorFila.computeIfAbsent(e.getValue(), k -> new ArrayList<>()).add(e.getKey());
+        Map<Integer, Integer> marcadas = new HashMap<>();
+        Set<Integer> filasAmbiguas = new HashSet<>();
+        Set<Integer> idFilaAmbiguas = new HashSet<>();
+        for (var e : vfilasPorFila.entrySet()) {
+            if (e.getValue().size() > 1) {
+                filasAmbiguas.add(e.getKey());
+                for (Integer v : e.getValue()) if (idFila.get(v) != null) idFilaAmbiguas.add(idFila.get(v));
+                continue;
+            }
+            Integer id = idFila.get(e.getValue().get(0));
+            if (id != null) marcadas.put(e.getKey(), id);
+        }
+        for (var e : marcas.ambiguas().entrySet()) {
+            filasAmbiguas.addAll(e.getValue());
+            Integer id = idFila.get(e.getKey());
+            if (id != null) idFilaAmbiguas.add(id);
+        }
+        // una fila ambigua por una marca repetida no cuenta como marcada aunque lleve tambien una marca unica
+        marcadas.keySet().removeAll(filasAmbiguas);
+        if (!filasAmbiguas.isEmpty())
+            log.warn("Ventas: {} fila(s) del Simulador con una marca del ERP repetida; no se tocan", filasAmbiguas.size());
+        return new MarcasDePasada(tabla, Map.copyOf(marcadas), Set.copyOf(filasAmbiguas), Set.copyOf(idFilaAmbiguas));
+    }
+
+    /** La mayor A de la tabla con solo cifras (1 a 9; sin contar los espacios alrededor). */
+    private static OptionalInt mayorOrderId(TablaHoja tabla) {
+        OptionalInt r = OptionalInt.empty();
+        for (TablaHoja.Fila f : tabla.filas()) {
+            String a = TablaHoja.texto(tabla.celda(f, "Order id"));
+            if (a == null) continue;
+            a = a.strip();
+            if (!a.matches("[0-9]{1,9}")) continue;
+            int n = Integer.parseInt(a);
+            if (r.isEmpty() || n > r.getAsInt()) r = OptionalInt.of(n);
+        }
+        return r;
+    }
 
     private SincroSimulador.FiltroClientes filtro() {
         return SincroSimulador.FiltroClientes.todosMenos(ajustes.excluidos());
@@ -135,8 +250,10 @@ public class SincroVentas implements ParticipanteSimulador {
         pedidos.removeAll(cortados);
         if (pedidos.isEmpty()) return lineas;
         Map<String, EstadoLinea> porHuella = new HashMap<>();
+        Map<Integer, EstadoLinea> porId = new HashMap<>();
         Set<String> repetidas = new HashSet<>();
         for (EstadoLinea e : dao.estadosDePedidos(pedidos)) {
+            porId.put(e.idFila(), e);
             if (e.orderId() == null || e.sku() == null) continue;
             String h = clave(e.orderId(), e.sku(), e.ordenSku());
             if (porHuella.putIfAbsent(h, e) != null) repetidas.add(h);
@@ -146,9 +263,28 @@ public class SincroVentas implements ParticipanteSimulador {
             log.warn("Ventas: {} huella(s) repetida(s) en el Simulador; se ignoran", repetidas.size());
         }
         Map<Integer, String> huellas = huellas(lineas);
+        // Como el plan: una linea con marca del ERP es la de su ID_FILA (si es de su pedido); una con marca ambigua no se compara;
+        // las demas, por huella, sin las filas que ya tienen su linea por la marca. Misma busqueda de marcas que el resto de la pasada.
+        MarcasDePasada marcas = marcasDe(tabla);
+        Map<Integer, EstadoLinea> porMarca = new HashMap<>();
+        for (SincroSimulador.Linea l : lineas) {
+            Integer id = marcas.marcadas().get(l.fila());
+            EstadoLinea e = id == null ? null : porId.get(id);
+            if (e != null && trabajable(l, filtro) && e.orderId() != null && e.orderId().strip().equals(l.orderId().strip()))
+                porMarca.put(l.fila(), e);
+        }
+        Set<Integer> conLineaPorMarca = new HashSet<>();
+        for (EstadoLinea e : porMarca.values()) conLineaPorMarca.add(e.idFila());
         List<SincroSimulador.Linea> r = new ArrayList<>(lineas.size());
         for (SincroSimulador.Linea l : lineas) {
-            EstadoLinea e = trabajable(l, filtro) && !cortados.contains(l.orderId().strip()) ? porHuella.get(huellas.get(l.fila())) : null;
+            EstadoLinea e = null;
+            if (trabajable(l, filtro) && !cortados.contains(l.orderId().strip()) && !marcas.filasAmbiguas().contains(l.fila())) {
+                e = porMarca.get(l.fila());
+                if (e == null) {
+                    e = porHuella.get(huellas.get(l.fila()));
+                    if (e != null && conLineaPorMarca.contains(e.idFila())) e = null;
+                }
+            }
             if (e == null) {
                 r.add(l);
                 continue;
@@ -168,6 +304,7 @@ public class SincroVentas implements ParticipanteSimulador {
     public void despuesDeAplicar(List<SincroSimulador.Linea> lineas, Map<Integer, Integer> filaAId, TablaHoja tabla,
                                  LocalDateTime ahora) {
         if (!fase2()) return;
+        ultimoMayorOrderId = mayorOrderId(tabla);
         SincroSimulador.FiltroClientes filtro = filtro();
         List<TablaHoja.Fila> filas = new ArrayList<>(tabla.filas());
         filas.sort(Comparator.comparingInt(TablaHoja.Fila::numero));

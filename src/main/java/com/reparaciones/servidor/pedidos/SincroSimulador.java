@@ -4,12 +4,16 @@ import java.text.Normalizer;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /** Plan puro (sin Spring ni base de datos) de la sincronizacion con la pestana «Registro actividad» del Simulador.
  *  Compara las lineas leidas del Sheet con las filas que el ERP ya tiene y dice que insertar, cerrar, marcar, corregir y a que
@@ -27,6 +31,8 @@ import java.util.Set;
  *  primera fila leida esta cortado y no se toca, y uno que ya no sale solo se da por desaparecido si es posterior a lo mas
  *  antiguo leido. */
 public final class SincroSimulador {
+
+    private static final Logger log = LoggerFactory.getLogger(SincroSimulador.class);
 
     public static final String ORIGEN = "SIMULADOR";
     public static final String PREFIJO_NOTA = "Simulador: ";
@@ -57,6 +63,21 @@ public final class SincroSimulador {
      *  el Sheet; el ERP les quita el IMEI y siguen cerradas. */
     public record Plan(List<FilaPedido> insertar, List<Cierre> cerrar, List<Nota> notas, List<Correccion> corregir,
                        List<Integer> quitarImei, Map<Integer, Integer> emparejadas, Map<String, Integer> filaDeNueva) {}
+
+    /** Las filas que crea el ERP (fase 2, entrega 2). {@code marcadas}: fila de la hoja → ID_FILA, por la marca oculta del ERP
+     *  (solo marcas unicas de filas de movil). {@code filasAmbiguas}: filas de la hoja con una marca repetida (una fila copiada a
+     *  mano la arrastra): no se emparejan ni entran como nuevas; las arregla una persona. {@code protegidas}: ID_FILA de las lineas
+     *  del ERP que aun no estan en la hoja (por crear) o de una marca repetida: nunca se cierran ni se les quita el IMEI. */
+    public record DelErp(Map<Integer, Integer> marcadas, Set<Integer> filasAmbiguas, Set<Integer> protegidas) {
+        /** Sin filas del ERP: el plan de siempre. */
+        public static final DelErp NADA = new DelErp(Map.of(), Set.of(), Set.of());
+
+        public DelErp {
+            marcadas = marcadas == null ? Map.of() : marcadas;
+            filasAmbiguas = filasAmbiguas == null ? Set.of() : filasAmbiguas;
+            protegidas = protegidas == null ? Set.of() : protegidas;
+        }
+    }
 
     /** Qué clientes del Registro entran. Sin mayusculas ni espacios alrededor. */
     public interface FiltroClientes {
@@ -137,6 +158,25 @@ public final class SincroSimulador {
     /** Igual que la anterior pero con un filtro de clientes (uno solo, o todos menos los excluidos). */
     public static Plan de(List<Linea> lineas, List<FilaPedido> existentes, FiltroClientes filtro, LocalDate hoy, int diasEntrada,
                           int primeraFila, LocalDate fechaMasAntigua) {
+        return de(lineas, existentes, filtro, hoy, diasEntrada, primeraFila, fechaMasAntigua, DelErp.NADA);
+    }
+
+    /** Con las filas marcadas por el ERP y las protegidas (sin marcas ambiguas). */
+    public static Plan de(List<Linea> lineas, List<FilaPedido> existentes, FiltroClientes filtro, LocalDate hoy, int diasEntrada,
+                          int primeraFila, LocalDate fechaMasAntigua, Map<Integer, Integer> marcadas, Set<Integer> protegidas) {
+        return de(lineas, existentes, filtro, hoy, diasEntrada, primeraFila, fechaMasAntigua, new DelErp(marcadas, Set.of(), protegidas));
+    }
+
+    /** Con las filas del ERP ({@link DelErp}): paso 0, antes del A, cada linea de una fila marcada se empareja con su ID_FILA si es
+     *  una fila del mismo pedido (viva o cerrada con IMEI); esa linea y esa fila ya no pasan por A, B ni C. Las lineas de filas
+     *  ambiguas no se miran (su pedido sigue presente). Las protegidas sin pareja no van a C ni al paso 4 y hacen esperar a las
+     *  lineas sobrantes de su mismo SKU (sin marca no se sabe si una de ellas es la protegida ya escrita). */
+    public static Plan de(List<Linea> lineas, List<FilaPedido> existentes, FiltroClientes filtro, LocalDate hoy, int diasEntrada,
+                          int primeraFila, LocalDate fechaMasAntigua, DelErp delErp) {
+        if (delErp == null) delErp = DelErp.NADA;
+        Map<Integer, Integer> marcadas = delErp.marcadas();
+        Set<Integer> filasAmbiguas = delErp.filasAmbiguas();
+        Set<Integer> protegidas = delErp.protegidas();
         List<FilaPedido> insertar = new ArrayList<>();
         List<Cierre> cerrar = new ArrayList<>();
         List<Nota> notas = new ArrayList<>();
@@ -155,6 +195,8 @@ public final class SincroSimulador {
             // Anulada en la M (1.3.0): como si no estuviera, pero su pedido sigue presente (sus filas se miran en el paso 3,
             // no en el 4, que no las tocaria fuera de la ventana de fechas).
             if (l.anuladaEnM()) continue;
+            // Con una marca repetida (fila copiada a mano): tampoco se mira; su pedido sigue presente.
+            if (filasAmbiguas.contains(l.fila())) continue;
             porSku.computeIfAbsent(claveSku(l.sku()), k -> new ArrayList<>()).add(l);
         }
 
@@ -196,10 +238,40 @@ public final class SincroSimulador {
 
             // 3. Pedido que ya existe. Las lineas anadidas entran detras de la mayor POSICION del pedido entero.
             int maxPos = erp.stream().map(FilaPedido::posicion).filter(p -> p != null).mapToInt(Integer::intValue).max().orElse(0);
-            // Las cerradas sin IMEI no se emparejan: solo vienen de una linea que ya desaparecio.
+            // 0. Por la marca del ERP: la linea de una fila marcada se queda con su ID_FILA si es de este pedido.
+            Set<Integer> yaEmparejadas = new HashSet<>();
+            if (!marcadas.isEmpty()) {
+                Map<Integer, FilaPedido> erpPorId = new LinkedHashMap<>();
+                for (FilaPedido f : erp) erpPorId.put(f.id(), f);
+                for (List<Linea> deUnSku : porSku.values()) {
+                    for (var it = deUnSku.iterator(); it.hasNext(); ) {
+                        Linea l = it.next();
+                        Integer id = marcadas.get(l.fila());
+                        if (id == null) continue;
+                        FilaPedido f = erpPorId.get(id);
+                        // Las cerradas sin IMEI no se emparejan (como en los pasos de siempre).
+                        if (f == null || yaEmparejadas.contains(id) || (!f.viva() && f.imei() == null)) {
+                            if (f == null) log.debug("Pedidos: la marca del ERP de una linea apunta a la fila {} de otro pedido", id);
+                            continue;
+                        }
+                        emparejadas.put(l.fila(), id);
+                        emparejar(l, f, cerrar, notas, corregir);
+                        yaEmparejadas.add(id);
+                        it.remove();
+                    }
+                }
+            }
+            // Las cerradas sin IMEI no se emparejan: solo vienen de una linea que ya desaparecio. Las protegidas tampoco (aun no
+            // estan en la hoja, o su marca esta repetida): no se emparejan por huella ni se cierran.
             Map<String, List<FilaPedido>> erpPorSku = new LinkedHashMap<>();
+            Set<String> skusEnEspera = new HashSet<>();
             for (FilaPedido f : erp) {
+                if (yaEmparejadas.contains(f.id())) continue;
                 if (!f.viva() && f.imei() == null) continue;
+                if (protegidas.contains(f.id())) {
+                    skusEnEspera.add(claveSku(f.sku()));
+                    continue;
+                }
                 erpPorSku.computeIfAbsent(claveSku(f.sku()), k -> new ArrayList<>()).add(f);
             }
             for (List<FilaPedido> g : erpPorSku.values()) {
@@ -246,6 +318,12 @@ public final class SincroSimulador {
                 for (FilaPedido f : sobrantes) sinLinea(f, cerrar, quitarImei);
                 List<Linea> nuevas = new ArrayList<>(conImei);
                 nuevas.addAll(sinImei);
+                // Con una protegida sin pareja de este SKU, una sobrante podria ser ella (escrita, con la marca sin encontrar):
+                // no se da de alta otra fila (reservaria otro movil); entra en una lectura posterior si sigue sobrando.
+                if (skusEnEspera.contains(sku)) {
+                    if (!nuevas.isEmpty()) log.debug("Pedidos: {} linea(s) del Simulador esperan a una fila del ERP por crear", nuevas.size());
+                    continue;
+                }
                 nuevas.sort(Comparator.comparingInt(Linea::fila));
                 for (Linea l : nuevas) {
                     insertar.add(nueva(l, pedido, ++maxPos, hoy));
@@ -259,7 +337,7 @@ public final class SincroSimulador {
         for (var e : erpPorPedido.entrySet()) {
             if (porPedido.containsKey(e.getKey()) || cortados.contains(e.getKey())) continue;
             for (FilaPedido f : e.getValue())
-                if (dentroDeLaVentana(f, fechaMasAntigua)) sinLinea(f, cerrar, quitarImei);
+                if (!protegidas.contains(f.id()) && dentroDeLaVentana(f, fechaMasAntigua)) sinLinea(f, cerrar, quitarImei);
         }
         return new Plan(insertar, cerrar, notas, corregir, quitarImei, emparejadas, filaDeNueva);
     }

@@ -7,6 +7,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class SincroSimuladorTest {
@@ -399,5 +400,133 @@ class SincroSimuladorTest {
                 new SincroSimulador.Linea(11, "6606", hoy, "Cliente Uno SL", "i15esim512VerdeA", ""));
         assertEquals(List.of("6605"), SincroSimulador.de(lineas, List.of(), "Marketplace B2B SL", hoy, 14)
                 .insertar().stream().map(FilaPedido::pedido).toList());
+    }
+
+    // ---- Entrega 2: filas del ERP (marca oculta en la hoja y lineas por crear) ----
+
+    static final String SKU = "i13-128-A";
+
+    /** Plan con la hoja entera y las filas del ERP dadas. */
+    static SincroSimulador.Plan conErp(List<SincroSimulador.Linea> lineas, List<FilaPedido> existentes, Map<Integer, Integer> marcadas,
+                                       Set<Integer> ambiguas, Set<Integer> protegidas) {
+        return SincroSimulador.de(lineas, existentes, SincroSimulador.FiltroClientes.uno("Cli"), HOY, 14, 0, LocalDate.MIN,
+                new SincroSimulador.DelErp(marcadas, ambiguas, protegidas));
+    }
+
+    /** Dos lineas del mismo SKU: la huella las emparejaria en orden (100-1, 101-2); la marca dice lo contrario y manda ella. */
+    @Test void unaFilaConMarcaSeEmparejaConSuIdAunqueLaHuellaDigaOtra() {
+        List<SincroSimulador.Linea> lineas = List.of(linea(100, "7001", SKU, "cancelado"), linea(101, "7001", SKU, ""));
+        List<FilaPedido> erp = List.of(viva(1, "7001", SKU, 1), viva(2, "7001", SKU, 2));
+        var porHuella = SincroSimulador.de(lineas, erp, "Cli", HOY, 14);
+        assertEquals(Map.of(100, 1, 101, 2), porHuella.emparejadas());
+
+        var porMarca = SincroSimulador.de(lineas, erp, SincroSimulador.FiltroClientes.uno("Cli"), HOY, 14, 0, LocalDate.MIN,
+                Map.of(100, 2, 101, 1), Set.of());
+        assertEquals(Map.of(100, 2, 101, 1), porMarca.emparejadas());
+        assertEquals(List.of(new SincroSimulador.Nota(2, "CANCELADO", "Simulador: cancelado")), porMarca.notas());
+        assertTrue(porMarca.cerrar().isEmpty() && porMarca.insertar().isEmpty() && porMarca.quitarImei().isEmpty(), porMarca.toString());
+    }
+
+    /** Con marca se empareja tambien con una cerrada con IMEI (y manda la L), aunque el SKU de la hoja ya no sea el mismo. */
+    @Test void conMarcaSeEmparejaConUnaCerradaAunqueCambieElSku() {
+        String x = "359000000000031";
+        var p = conErp(List.of(linea(100, "7001", "i14-128-B", "")), List.of(cerrada(1, "7001", SKU, 1, x)),
+                Map.of(100, 1), Set.of(), Set.of());
+        assertEquals(Map.of(100, 1), p.emparejadas());
+        assertEquals(List.of(new SincroSimulador.Correccion(1, null)), p.corregir());
+        assertTrue(p.insertar().isEmpty() && p.quitarImei().isEmpty(), p.toString());
+    }
+
+    /** Una linea del ERP que aun no esta en la hoja (por crear) no se cierra: ni en su pedido (paso C) ni en un pedido que no sale
+     *  (paso 4), por muchas lecturas seguidas que falte. */
+    @Test void unaFilaProtegidaNoSeCierraAunqueNoEsteEnLaHoja() {
+        List<SincroSimulador.Linea> lineas = List.of(linea(100, "7002", SKU, ""));
+        List<FilaPedido> erp = List.of(viva(1, "7002", SKU, 1), viva(2, "7002", SKU, 2), viva(3, "7003", SKU, 1),
+                cerrada(4, "7003", SKU, 2, "359000000000041"));
+        for (int lectura = 0; lectura < 2; lectura++) {
+            var p = conErp(lineas, erp, Map.of(), Set.of(), Set.of(2, 3, 4));
+            assertEquals(Map.of(100, 1), p.emparejadas());
+            assertTrue(p.cerrar().isEmpty(), p.toString());
+            assertTrue(p.quitarImei().isEmpty(), p.toString());
+            assertTrue(p.insertar().isEmpty(), p.toString());
+        }
+        // sin protegerlas, las mismas se cerrarian
+        var sin = conErp(lineas, erp, Map.of(), Set.of(), Set.of());
+        assertEquals(List.of(new SincroSimulador.Cierre(2, null), new SincroSimulador.Cierre(3, null)), sin.cerrar());
+        assertEquals(List.of(4), sin.quitarImei());
+    }
+
+    /** Una protegida sin pareja hace esperar a las lineas sobrantes de su mismo SKU (podria ser ella, ya escrita y con la marca
+     *  sin encontrar): no se da de alta otra fila que reservaria otro movil. Las de otro SKU entran. */
+    @Test void unaProtegidaSinParejaHaceEsperarALasLineasSobrantesDeSuSku() {
+        var p = conErp(List.of(linea(100, "7004", SKU, ""), linea(101, "7004", "i15-256-A", "")),
+                List.of(viva(1, "7004", SKU, 1)), Map.of(), Set.of(), Set.of(1));
+        assertTrue(p.cerrar().isEmpty(), p.toString());
+        assertEquals(List.of("i15-256-A"), p.insertar().stream().map(FilaPedido::sku).toList());
+        assertEquals(Map.of("7004#2", 101), p.filaDeNueva());
+        assertTrue(p.emparejadas().isEmpty(), p.toString());
+    }
+
+    /** Una protegida con su fila ya marcada en la hoja se empareja por la marca. */
+    @Test void unaProtegidaConMarcaSeEmparejaPorLaMarca() {
+        String x = "359000000000051";
+        var p = conErp(List.of(linea(100, "7004", SKU, x)), List.of(viva(1, "7004", SKU, 1)), Map.of(100, 1), Set.of(), Set.of(1));
+        assertEquals(Map.of(100, 1), p.emparejadas());
+        assertEquals(List.of(new SincroSimulador.Cierre(1, x)), p.cerrar());
+        assertTrue(p.insertar().isEmpty(), p.toString());
+    }
+
+    /** Sin marcas ni protegidas el plan es el mismo que el de la sobrecarga de antes. */
+    @Test void sinMarcasNiProtegidasTodoIgualQueAntes() {
+        List<SincroSimulador.Linea> lineas = List.of(linea(100, "7001", SKU, "cancelado"), linea(101, "7001", SKU, ""),
+                linea(102, "7001", SKU, "359000000000061"), linea(103, "7009", SKU, ""), anulada(104, "7001", SKU, ""));
+        List<FilaPedido> erp = List.of(viva(1, "7001", SKU, 1), cerrada(2, "7001", SKU, 2, "359000000000062"),
+                viva(3, "7008", SKU, 1), cerrada(4, "7008", SKU, 2, "359000000000063"));
+        var antes = SincroSimulador.de(lineas, erp, SincroSimulador.FiltroClientes.uno("Cli"), HOY, 14, 0, LocalDate.MIN);
+        assertEquals(antes, SincroSimulador.de(lineas, erp, SincroSimulador.FiltroClientes.uno("Cli"), HOY, 14, 0, LocalDate.MIN,
+                Map.of(), Set.of()));
+        assertEquals(antes, conErp(lineas, erp, Map.of(), Set.of(), Set.of()));
+        assertEquals(antes, SincroSimulador.de(lineas, erp, SincroSimulador.FiltroClientes.uno("Cli"), HOY, 14, 0, LocalDate.MIN,
+                SincroSimulador.DelErp.NADA));
+        assertFalse(vacio(antes));
+    }
+
+    /** Una fila copiada a mano arrastra la marca (marca ambigua): ni la copia ni la original se emparejan ni entran como nuevas
+     *  (no se reserva un movil para la copia) y la fila del ERP de esa marca no se cierra. Lo arregla una persona. */
+    @Test void lasFilasConMarcaAmbiguaNoSeTocanYSuFilaDelErpNoSeCierra() {
+        List<SincroSimulador.Linea> lineas = List.of(linea(100, "7005", SKU, ""), linea(101, "7005", SKU, ""),
+                linea(102, "7005", "i15-256-A", "359000000000071"));
+        List<FilaPedido> erp = List.of(viva(1, "7005", SKU, 1), viva(2, "7005", "i15-256-A", 2));
+        var p = conErp(lineas, erp, Map.of(102, 2), Set.of(100, 101), Set.of(1));
+        assertEquals(Map.of(102, 2), p.emparejadas());
+        assertEquals(List.of(new SincroSimulador.Cierre(2, "359000000000071")), p.cerrar());
+        assertTrue(p.insertar().isEmpty(), p.toString());
+        assertTrue(p.quitarImei().isEmpty(), p.toString());
+    }
+
+    /** Un pedido con todas sus lineas ambiguas sigue presente: el paso 4 no cierra sus filas. */
+    @Test void unPedidoConTodasSusLineasAmbiguasNoSeDaPorDesaparecido() {
+        var p = conErp(List.of(linea(100, "7006", SKU, ""), linea(101, "7006", SKU, "")),
+                List.of(viva(1, "7006", SKU, 1), viva(2, "7006", "i15-256-A", 2)), Map.of(), Set.of(100, 101), Set.of(1));
+        // la 2 (otro SKU, sin linea en la hoja) se cierra como siempre; la 1, protegida, no
+        assertEquals(List.of(new SincroSimulador.Cierre(2, null)), p.cerrar());
+        assertTrue(p.insertar().isEmpty() && p.emparejadas().isEmpty(), p.toString());
+    }
+
+    /** Una marca que apunta a una fila de otro pedido no empareja (la linea sigue los pasos de siempre). */
+    @Test void unaMarcaConElIdDeOtroPedidoNoSeEmpareja() {
+        List<SincroSimulador.Linea> lineas = List.of(linea(100, "7007", SKU, ""), linea(200, "7008", SKU, ""));
+        List<FilaPedido> erp = List.of(viva(1, "7007", SKU, 1), viva(9, "7008", SKU, 1));
+        var p = conErp(lineas, erp, Map.of(100, 9), Set.of(), Set.of());
+        assertEquals(Map.of(100, 1, 200, 9), p.emparejadas());
+        assertTrue(p.cerrar().isEmpty() && p.insertar().isEmpty(), p.toString());
+    }
+
+    /** Una marca hacia una fila cerrada sin IMEI no empareja (como en los pasos de siempre): la linea entra como nueva. */
+    @Test void unaMarcaHaciaUnaCerradaSinImeiNoEmpareja() {
+        var p = conErp(List.of(linea(100, "7010", SKU, "")), List.of(cerrada(1, "7010", SKU, 1, null)), Map.of(100, 1), Set.of(),
+                Set.of());
+        assertTrue(p.emparejadas().isEmpty(), p.toString());
+        assertEquals(1, p.insertar().size());
     }
 }

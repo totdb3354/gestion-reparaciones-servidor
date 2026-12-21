@@ -107,6 +107,7 @@ public class LecturaSimulador {
         List<SincroSimulador.Linea> lineas = new ArrayList<>();
         int primeraFila = 0;
         LocalDate fechaMasAntigua = LocalDate.MIN;
+        SincroSimulador.DelErp delErp = SincroSimulador.DelErp.NADA;
         TablaHoja t;
         try {
             t = sheets.leerUltimas(hoja, pestana, f2 ? FORMATO_FASE2 : FORMATO, filas);
@@ -122,6 +123,18 @@ public class LecturaSimulador {
                 } catch (RuntimeException e) {
                     // Sin lo que quiere el ERP el plan podria deshacer sus cambios: mejor no planificar esta pasada.
                     log.warn("Pedidos: fallo de ventas antes de planificar el Simulador: {}", e.getClass().getSimpleName());
+                    desaparecidasAntes = Set.of();
+                    return AVISO;
+                }
+                // Las filas del ERP, con la misma tabla y dentro de la misma exclusiva: las marcas (una busqueda por pasada) y las
+                // lineas por crear. Sin saber cuales estan por crear, el plan podria cerrarlas: mejor no planificar esta pasada.
+                try {
+                    Map<Integer, Integer> marcadas = participante.filasMarcadas(t);
+                    Set<Integer> ambiguas = participante.filasAmbiguas(t);
+                    Set<Integer> protegidas = participante.protegidas();
+                    delErp = new SincroSimulador.DelErp(marcadas, ambiguas, protegidas);
+                } catch (RuntimeException e) {
+                    log.warn("Pedidos: fallo de ventas al buscar sus filas en el Simulador: {}", e.getClass().getSimpleName());
                     desaparecidasAntes = Set.of();
                     return AVISO;
                 }
@@ -144,7 +157,7 @@ public class LecturaSimulador {
             return AVISO;
         }
         try {
-            return aplicar(lineas, t, f2, primeraFila, fechaMasAntigua, ahora);
+            return aplicar(lineas, t, f2, primeraFila, fechaMasAntigua, delErp, ahora);
         } catch (RuntimeException e) {
             log.warn("Pedidos: no se pudo aplicar el Simulador: {}", e.getClass().getSimpleName());
             desaparecidasAntes = Set.of();
@@ -161,7 +174,8 @@ public class LecturaSimulador {
                 TablaHoja.texto(t.celda(f, "SKU")), imeiTexto, TablaHoja.texto(t.celda(f, COLUMNA_M)));
     }
 
-    private String aplicar(List<SincroSimulador.Linea> lineas, TablaHoja t, boolean f2, int primeraFila, LocalDate fechaMasAntigua, LocalDateTime ahora) {
+    private String aplicar(List<SincroSimulador.Linea> lineas, TablaHoja t, boolean f2, int primeraFila, LocalDate fechaMasAntigua,
+                           SincroSimulador.DelErp delErp, LocalDateTime ahora) {
         // Solo los pedidos de los clientes que entran (los demas no se planifican: no hace falta pedir sus filas).
         SincroSimulador.FiltroClientes filtro = f2 ? SincroSimulador.FiltroClientes.todosMenos(participante.excluidos())
                 : SincroSimulador.FiltroClientes.uno(cliente);
@@ -171,7 +185,7 @@ public class LecturaSimulador {
                 pedidos.add(l.orderId().strip());
         List<FilaPedido> existentes = dao.deSimulador(pedidos);
         SincroSimulador.Plan plan = SincroSimulador.de(lineas, existentes, filtro, ahora.toLocalDate(), diasEntrada, primeraFila,
-                fechaMasAntigua);
+                fechaMasAntigua, delErp);
         Map<Integer, FilaPedido> porId = new HashMap<>();
         for (FilaPedido f : existentes) porId.put(f.id(), f);
         List<String> avisos = new ArrayList<>();

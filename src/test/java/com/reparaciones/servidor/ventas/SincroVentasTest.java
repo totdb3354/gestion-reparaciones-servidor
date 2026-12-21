@@ -440,4 +440,139 @@ class SincroVentasTest {
         verify(dao).guardarLinea(eq(5), argThat(l -> l.idFila() == 8), eq(""), eq(false));
         verify(dao, never()).guardarLinea(eq(4), any(), any(), anyBoolean());
     }
+
+    // ---- Entrega 2: filas del ERP (marcadas y por crear) ----
+
+    private final HojaEscritura hojaEscritura = mock(HojaEscritura.class);
+    private final HojaEstructura hojaEstructura = mock(HojaEstructura.class);
+
+    private SincroVentas conHojas(boolean escribir) {
+        return new SincroVentas(new AjustesVentas(escribir, REVENTA, MARKETPLACE, "hoja-de-prueba", "Registro actividad"), dao, sheets,
+                new CerrojoSimulador(), hojaEscritura, hojaEstructura);
+    }
+
+    @Test void protegidasSonLasPorCrear() {
+        when(dao.filasPorCrear()).thenReturn(Set.of(5, 6));
+        assertEquals(Set.of(5, 6), conHojas(true).protegidas());
+    }
+
+    @Test void filasMarcadasCruzaMarcasConIdFila() throws Exception {
+        SincroVentas s = conHojas(true);
+        TablaHoja t = tabla(fila(2, "6605", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""));
+        when(hojaEscritura.idPestana("hoja-de-prueba", "Registro actividad")).thenReturn(42);
+        // la 13 es un complemento: idFilaDeVFila solo devuelve las de movil
+        when(hojaEstructura.marcas("hoja-de-prueba", 42)).thenReturn(Marcas.unicas(Map.of(11, 5, 12, 6, 13, 7)));
+        when(dao.idFilaDeVFila(any())).thenReturn(Map.of(11, 101, 12, 102));
+        assertEquals(Map.of(5, 101, 6, 102), s.filasMarcadas(t));
+        assertEquals(Set.of(), s.filasAmbiguas(t));
+        // una sola busqueda por pasada (misma tabla)
+        assertEquals(Map.of(5, 101, 6, 102), s.filasMarcadas(t));
+        verify(hojaEscritura, times(1)).idPestana(any(), any());
+        verify(hojaEstructura, times(1)).marcas(any(), anyInt());
+        // otra pasada (otra tabla) vuelve a buscar
+        s.filasMarcadas(tabla(fila(2, "6605", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", "")));
+        verify(hojaEstructura, times(2)).marcas(any(), anyInt());
+    }
+
+    /** Marca duplicada (fila copiada a mano): sus filas se dan como ambiguas, no como marcadas, y su ID_FILA queda protegido. */
+    @Test void lasMarcasAmbiguasSonFilasAmbiguasYSuIdFilaQuedaProtegido() throws Exception {
+        SincroVentas s = conHojas(true);
+        TablaHoja t = tabla(fila(2, "6605", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""));
+        when(hojaEscritura.idPestana(any(), any())).thenReturn(0);
+        when(hojaEstructura.marcas("hoja-de-prueba", 0)).thenReturn(new Marcas(Map.of(11, 5), Map.of(14, List.of(8, 9))));
+        when(dao.idFilaDeVFila(any())).thenReturn(Map.of(11, 101, 14, 104));
+        when(dao.filasPorCrear()).thenReturn(Set.of(6));
+        assertEquals(Map.of(5, 101), s.filasMarcadas(t));
+        assertEquals(Set.of(8, 9), s.filasAmbiguas(t));
+        assertEquals(Set.of(6, 104), s.protegidas());
+    }
+
+    /** Dos marcas unicas en la misma fila: no se sabe cual es; la fila es ambigua y las dos filas del ERP quedan protegidas. */
+    @Test void dosMarcasEnLaMismaFilaLaHacenAmbigua() throws Exception {
+        SincroVentas s = conHojas(true);
+        TablaHoja t = tabla(fila(2, "6605", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""));
+        when(hojaEscritura.idPestana(any(), any())).thenReturn(3);
+        when(hojaEstructura.marcas("hoja-de-prueba", 3)).thenReturn(Marcas.unicas(Map.of(11, 5, 12, 5, 13, 6)));
+        when(dao.idFilaDeVFila(any())).thenReturn(Map.of(11, 101, 12, 102, 13, 103));
+        assertEquals(Map.of(6, 103), s.filasMarcadas(t));
+        assertEquals(Set.of(5), s.filasAmbiguas(t));
+        assertEquals(Set.of(101, 102), s.protegidas());
+    }
+
+    @Test void siFallaLaBusquedaDeMarcasNoHayMarcadasNiAmbiguas() throws Exception {
+        SincroVentas s = conHojas(true);
+        TablaHoja t = tabla(fila(2, "6605", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""));
+        when(hojaEscritura.idPestana(any(), any())).thenReturn(42);
+        when(hojaEstructura.marcas(any(), anyInt())).thenThrow(new java.io.IOException("HTTP 500"));
+        when(dao.filasPorCrear()).thenReturn(Set.of(6));
+        assertEquals(Map.of(), s.filasMarcadas(t));
+        assertEquals(Set.of(), s.filasAmbiguas(t));
+        assertEquals(Set.of(6), s.protegidas());
+        verify(hojaEstructura, times(1)).marcas(any(), anyInt()); // el fallo tambien vale para toda la pasada
+    }
+
+    @Test void sinFase2NiMarcasNiProtegidasYNadaSeConsulta() {
+        SincroVentas s = conHojas(false);
+        TablaHoja t = tabla(fila(2, "6605", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""));
+        assertEquals(Map.of(), s.filasMarcadas(t));
+        assertEquals(Set.of(), s.filasAmbiguas(t));
+        assertEquals(Set.of(), s.protegidas());
+        verifyNoInteractions(dao, hojaEscritura, hojaEstructura);
+    }
+
+    @Test void guardaElMayorOrderIdNumericoLeido() {
+        SincroVentas s = conHojas(true);
+        assertTrue(s.ultimoMayorOrderId().isEmpty());
+        TablaHoja t = tabla(
+                fila(2, "6605", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""),
+                fila(3, "70001", REVENTA, "i14esim128RojoA100", 1, 280, "", "", "", ""),
+                fila(4, "A99999", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""),
+                fila(5, "1234567890", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""),
+                fila(6, " 0099 ", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""));
+        s.despuesDeAplicar(lineas(t), Map.of(), t, AHORA);
+        assertEquals(java.util.OptionalInt.of(70001), s.ultimoMayorOrderId());
+        TablaHoja sinNumeros = tabla(fila(2, "A1", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""));
+        s.despuesDeAplicar(lineas(sinNumeros), Map.of(), sinNumeros, AHORA);
+        assertTrue(s.ultimoMayorOrderId().isEmpty());
+    }
+
+    /** Lo que quiere el ERP va a la linea de su marca, no a la de su huella (las dos del mismo SKU, en otro orden): asi el plan,
+     *  que empareja por la marca, ve en cada linea lo de su fila. */
+    @Test void antesDePlanificarUsaLaMarcaAntesQueLaHuella() throws Exception {
+        SincroVentas s = conHojas(true);
+        TablaHoja t = tabla(
+                fila(20, "6606", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""),
+                fila(21, "6606", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""));
+        when(dao.estadosDePedidos(any())).thenReturn(List.of(
+                estado(7, "6606", "i14esim128RojoA100", 1, "", false, "359000000000001", null, true),
+                estado(8, "6606", "i14esim128RojoA100", 2, "", false, null, null, false)));
+        when(hojaEscritura.idPestana(any(), any())).thenReturn(0);
+        when(hojaEstructura.marcas(any(), anyInt())).thenReturn(Marcas.unicas(Map.of(31, 20, 32, 21)));
+        when(dao.idFilaDeVFila(any())).thenReturn(Map.of(31, 8, 32, 7));
+
+        List<SincroSimulador.Linea> r = s.antesDePlanificar(lineas(t), t, AHORA);
+
+        assertEquals("", r.get(0).imeiOTexto());
+        assertEquals("359000000000001", r.get(1).imeiOTexto());
+        verify(dao, never()).conflicto(anyInt(), any(), any(), any());
+        // la misma busqueda vale para el resto de la pasada
+        assertEquals(Map.of(20, 8, 21, 7), s.filasMarcadas(t));
+        verify(hojaEstructura, times(1)).marcas(any(), anyInt());
+    }
+
+    /** Una linea con marca ambigua (copiada a mano) no se compara: ni recibe lo del ERP ni apunta conflictos. */
+    @Test void antesDePlanificarNoTocaLasLineasConMarcaAmbigua() throws Exception {
+        SincroVentas s = conHojas(true);
+        TablaHoja t = tabla(fila(20, "6606", CLIENTE, "i14esim128RojoA100", 1, 280, "359000000000009", "", "", ""));
+        when(dao.estadosDePedidos(any())).thenReturn(List.of(
+                estado(7, "6606", "i14esim128RojoA100", 1, "", false, "359000000000001", null, true)));
+        when(hojaEscritura.idPestana(any(), any())).thenReturn(0);
+        when(hojaEstructura.marcas(any(), anyInt())).thenReturn(new Marcas(Map.of(), Map.of(31, List.of(20, 40))));
+        when(dao.idFilaDeVFila(any())).thenReturn(Map.of(31, 7));
+
+        List<SincroSimulador.Linea> r = s.antesDePlanificar(lineas(t), t, AHORA);
+
+        assertEquals("359000000000009", r.get(0).imeiOTexto());
+        verify(dao, never()).conflicto(anyInt(), any(), any(), any());
+    }
 }

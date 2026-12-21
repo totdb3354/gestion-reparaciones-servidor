@@ -33,6 +33,24 @@ public interface ParticipanteSimulador {
      *  ellas desde el ERP no se volcaria y la siguiente lectura lo quitaria. Sin fase 2, ninguna. */
     Set<Integer> seguidas(Collection<Integer> idsFila);
 
+    /** Fila de la hoja → ID_FILA de las filas de movil con marca del ERP (solo marcas unicas). Se busca una vez por pasada, con
+     *  la tabla leida y dentro de {@link #enExclusiva}. Vacio con la fase 2 apagada o si falla la busqueda. */
+    default Map<Integer, Integer> filasMarcadas(TablaHoja tabla) {
+        return Map.of();
+    }
+
+    /** Filas de la hoja con una marca del ERP repetida (una fila copiada a mano la arrastra): la lectura no las empareja ni las da
+     *  de alta. De la misma busqueda que {@link #filasMarcadas}. Vacio con la fase 2 apagada o si falla la busqueda. */
+    default Set<Integer> filasAmbiguas(TablaHoja tabla) {
+        return Set.of();
+    }
+
+    /** ID_FILA de las lineas del ERP que aun no estan en la hoja (por crear) y de las de una marca repetida: no se emparejan por
+     *  huella ni se cierran. Se pide despues de {@link #filasMarcadas} en la misma pasada. Vacio con la fase 2 apagada. */
+    default Set<Integer> protegidas() {
+        return Set.of();
+    }
+
     /** La lectura con la fase 2 corre entera aqui dentro: ventas la hace exclusiva frente a su volcador (que escribe en la misma
      *  hoja), para no comparar con una foto de la hoja anterior a una escritura. Por defecto, sin cerrojo. */
     default <T> T enExclusiva(java.util.function.Supplier<T> lectura) {
