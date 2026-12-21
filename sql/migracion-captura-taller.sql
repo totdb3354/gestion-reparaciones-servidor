@@ -1,7 +1,13 @@
 -- ══════════════════════════════════════════════════════════════════════════════
 -- migracion-captura-taller.sql — marca «Pantalla rota» del formulario de glass (spec 2026-12-21-captura-taller).
 -- Aditiva: el servidor anterior no lee estas columnas, así que volver atrás es solo volver al código anterior.
+-- ORDEN DE APLICACIÓN: migración → servidor → web. Antes de aplicar, hacer una copia de la base.
+-- REEJECUCIÓN: NO idempotente (el ALTER falla si ya está hecha): mirar antes la vista previa (1).
+-- El ADD CONSTRAINT … FOREIGN KEY puede copiar la tabla y bloquear la escritura en Reparacion unos segundos (como en
+-- migracion-cliente-por-trabajo.sql): aplicarla en un momento sin actividad y cronometrarla antes en preprod.
 -- 1) Vista previa. 2) Migración. 3) Comprobación.
+-- Vuelta atrás (solo si hace falta quitar las columnas; el servidor anterior funciona con ellas puestas):
+-- ALTER TABLE Reparacion DROP FOREIGN KEY fk_rep_pantalla_rota_tec, DROP COLUMN PANTALLA_ROTA_TEC, DROP COLUMN PANTALLA_ROTA;
 -- ══════════════════════════════════════════════════════════════════════════════
 USE gestion_reparaciones;
 
