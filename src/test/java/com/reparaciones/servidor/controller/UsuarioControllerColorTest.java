@@ -2,6 +2,7 @@ package com.reparaciones.servidor.controller;
 
 import com.reparaciones.servidor.dao.LogDAO;
 import com.reparaciones.servidor.dao.UsuarioDAO;
+import com.reparaciones.servidor.estadisticas.EstadisticasService;
 import com.reparaciones.servidor.idempotencia.RegistroIdempotencia;
 import com.reparaciones.servidor.security.EstadoUsuarioService;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
@@ -18,14 +19,16 @@ class UsuarioControllerColorTest {
 
     private final UsuarioDAO dao = mock(UsuarioDAO.class);
     private final LogDAO logDao = mock(LogDAO.class);
+    private final EstadisticasService estadisticas = mock(EstadisticasService.class);
     private final UsuarioController ctl = new UsuarioController(dao, logDao, mock(RegistroIdempotencia.class),
-            mock(EstadoUsuarioService.class));
+            mock(EstadoUsuarioService.class), estadisticas);
     private final UsuarioPrincipal ana = new UsuarioPrincipal(8, "ana", "x", "TECNICO", 4);
 
     @Test void guardaElColorDelUsuarioDelTokenSinLog() {
         ctl.cambiarColor(new UsuarioController.ColorRequest("verde"), ana);
         verify(dao).guardarColor(8, "verde");
         verifyNoInteractions(logDao);
+        verifyNoInteractions(estadisticas);   // el color no cambia ninguna cifra: la foto de las estadísticas sigue valiendo
     }
 
     @Test void elAzulSeGuardaComoNull() {

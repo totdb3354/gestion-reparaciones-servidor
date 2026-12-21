@@ -4,6 +4,8 @@ import com.reparaciones.servidor.controller.ValidacionUsuarios;
 import com.reparaciones.servidor.dao.LogDAO;
 import com.reparaciones.servidor.dao.ReparacionDAO;
 import com.reparaciones.servidor.dao.UsuarioDAO;
+import com.reparaciones.servidor.estadisticas.EstadisticasService;
+import com.reparaciones.servidor.estadisticas.Papel;
 import com.reparaciones.servidor.idempotencia.RegistroIdempotencia;
 import com.reparaciones.servidor.model.ContadoresPendientes;
 import com.reparaciones.servidor.model.ValorTexto;
@@ -55,6 +57,10 @@ public class UsuariosController {
 
     public record AltaUsuarioRequest(String nombre, String nombreUsuario, List<String> roles) {}
     public record CambiarRolesRequest(List<String> roles) {}
+    public record PapelRequest(String papel) {}
+
+    static final String MSG_PAPEL_SIN_TECNICO = "Solo las personas con el rol Técnico tienen papel en las estadísticas.";
+    static final String MSG_PAPEL_NO_VALIDO = "Papel no válido.";
 
     private final UsuariosDAO           dao;
     private final UsuarioDAO            usuarioDao;
@@ -64,10 +70,12 @@ public class UsuariosController {
     private final EstadoUsuarioService  estadoUsuario;
     private final PasswordEncoder       passwordEncoder;
     private final com.reparaciones.servidor.dao.HorarioDAO horarioDao;
+    private final EstadisticasService   estadisticas;
 
     public UsuariosController(UsuariosDAO dao, UsuarioDAO usuarioDao, ReparacionDAO reparacionDao, LogDAO logDao,
                               RegistroIdempotencia idempotencia, EstadoUsuarioService estadoUsuario,
-                              PasswordEncoder passwordEncoder, com.reparaciones.servidor.dao.HorarioDAO horarioDao) {
+                              PasswordEncoder passwordEncoder, com.reparaciones.servidor.dao.HorarioDAO horarioDao,
+                              EstadisticasService estadisticas) {
         this.dao             = dao;
         this.usuarioDao      = usuarioDao;
         this.reparacionDao   = reparacionDao;
@@ -76,6 +84,7 @@ public class UsuariosController {
         this.estadoUsuario   = estadoUsuario;
         this.passwordEncoder = passwordEncoder;
         this.horarioDao      = horarioDao;
+        this.estadisticas    = estadisticas;
     }
 
     @GetMapping
@@ -123,6 +132,7 @@ public class UsuariosController {
                         String password = PasswordTemporal.generar();
                         try {
                             dao.alta(nombre, nombreUsuario, passwordEncoder.encode(password), roles);
+                            estadisticas.invalidar();
                         } catch (DataIntegrityViolationException e) {
                             throw new Duplicado("Ese nombre de usuario ya existe.");
                         }
@@ -150,9 +160,36 @@ public class UsuariosController {
         UsuariosDAO.Estado e = exigir(idUsu);
         conflictoSi(ReglasRoles.comprobarCambio(e.marcados(), nuevos, pendientes(e.idTec())));
         dao.cambiarRoles(idUsu, nuevos);
+        estadisticas.invalidar();
         estadoUsuario.invalidar(idUsu);
         logDao.insertar(principal.getIdUsu(), "CAMBIAR_ROLES", "ID_USU: " + idUsu + ", NOMBRE: " + e.nombre()
                 + ", ANTES: " + texto(e.marcados()) + ", DESPUES: " + texto(nuevos));
+    }
+
+    @PutMapping("/{idUsu}/papel-estadistica")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @ApiResponses({
+        @ApiResponse(responseCode = "204", content = @Content),
+        @ApiResponse(responseCode = "404", content = @Content),
+        @ApiResponse(responseCode = "422", content = @Content)
+    })
+    public void cambiarPapel(@PathVariable int idUsu, @RequestBody PapelRequest req,
+                             @AuthenticationPrincipal UsuarioPrincipal principal) {
+        UsuariosDAO.Estado e = exigir(idUsu);
+        if (e.idTec() == null || !e.marcados().contains(Rol.TECNICO))
+            throw ValidacionUsuarios.regla(MSG_PAPEL_SIN_TECNICO);
+        Papel nuevo;
+        try {
+            nuevo = Papel.valueOf(req.papel());
+        } catch (RuntimeException x) {
+            throw ValidacionUsuarios.regla(MSG_PAPEL_NO_VALIDO);
+        }
+        String antes = dao.papel(e.idTec());
+        if (nuevo.name().equals(antes)) return;
+        dao.cambiarPapel(e.idTec(), nuevo);
+        estadisticas.invalidar();
+        logDao.insertar(principal.getIdUsu(), "PAPEL_ESTADISTICA", "ID_USU: " + idUsu + ", NOMBRE: " + e.nombre()
+                + ", ANTES: " + antes + ", DESPUES: " + nuevo.name());
     }
 
     @PatchMapping("/{idUsu}/activar")
@@ -166,6 +203,7 @@ public class UsuariosController {
         UsuariosDAO.Estado e = exigir(idUsu);
         conflictoSi(ReglasRoles.comprobarQueNoEsAdmin(e.marcados()));
         dao.activar(idUsu, true);
+        estadisticas.invalidar();
         estadoUsuario.invalidar(idUsu);
         logDao.insertar(principal.getIdUsu(), "ACTIVAR_USUARIO", "ID_USU: " + idUsu + ", NOMBRE: " + e.nombre());
     }
@@ -181,6 +219,7 @@ public class UsuariosController {
         UsuariosDAO.Estado e = exigir(idUsu);
         conflictoSi(ReglasRoles.comprobarQueNoEsAdmin(e.marcados()));
         dao.activar(idUsu, false);
+        estadisticas.invalidar();
         estadoUsuario.invalidar(idUsu);
         logDao.insertar(principal.getIdUsu(), "DESACTIVAR_USUARIO", "ID_USU: " + idUsu + ", NOMBRE: " + e.nombre());
     }
@@ -218,6 +257,7 @@ public class UsuariosController {
             throw new ResponseStatusException(HttpStatus.CONFLICT, ValidacionUsuarios.msgTieneReferencias(e.nombre()));
         }
         dao.eliminar(idUsu, e.idTec());
+        estadisticas.invalidar();
         estadoUsuario.invalidar(idUsu);
         logDao.insertar(principal.getIdUsu(), "ELIMINAR_USUARIO", "ID_USU: " + idUsu + ", NOMBRE: " + e.nombre());
     }

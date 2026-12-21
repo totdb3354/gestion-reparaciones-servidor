@@ -16,7 +16,6 @@ public class TecnicoDAO {
             rs.getInt("ID_TEC"),
             rs.getString("NOMBRE"),
             rs.getBoolean("ACTIVO"),
-            rs.getBoolean("ES_ESTADISTICA"),
             rs.getBoolean("ES_GLASS")
     );
 
@@ -28,7 +27,7 @@ public class TecnicoDAO {
      *  fichas desactivadas (también de quien ya no tiene TECNICO). */
     public List<Tecnico> getAll() {
         return jdbc.query("""
-                SELECT t.ID_TEC, t.NOMBRE, t.ACTIVO, t.ES_ESTADISTICA, t.ES_GLASS FROM Tecnico t
+                SELECT t.ID_TEC, t.NOMBRE, t.ACTIVO, t.ES_GLASS FROM Tecnico t
                 JOIN Usuario u ON t.ID_TEC = u.ID_TEC
                 WHERE t.ACTIVO = 0
                    OR EXISTS (SELECT 1 FROM Usuario_Rol r WHERE r.ID_USU = u.ID_USU AND r.ROL = 'TECNICO')
@@ -39,7 +38,7 @@ public class TecnicoDAO {
     /** Técnicos a los que se puede asignar trabajo (1.4.0): ficha activa y el rol TECNICO. */
     public List<Tecnico> getAllActivos() {
         return jdbc.query("""
-                SELECT t.ID_TEC, t.NOMBRE, t.ACTIVO, t.ES_ESTADISTICA, t.ES_GLASS FROM Tecnico t
+                SELECT t.ID_TEC, t.NOMBRE, t.ACTIVO, t.ES_GLASS FROM Tecnico t
                 JOIN Usuario u ON t.ID_TEC = u.ID_TEC
                 WHERE t.ACTIVO = 1
                   AND EXISTS (SELECT 1 FROM Usuario_Rol r WHERE r.ID_USU = u.ID_USU AND r.ROL = 'TECNICO')

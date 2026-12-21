@@ -72,7 +72,7 @@ public class LogDAO {
     }
 
     /** Inicio del día {@code dia} en Madrid expresado en UTC, sin zona: así guarda FECHA la BD (sesión y JVM en UTC;
-     *  mismo criterio que UrgenteAutomaticoJob.cutoffInicioDeHoyMadrid y ReparacionDAO.getEstadisticasPuntos). */
+     *  mismo criterio que UrgenteAutomaticoJob.cutoffInicioDeHoyMadrid). */
     static LocalDateTime inicioDiaUtc(LocalDate dia) {
         return dia.atStartOfDay(MADRID).withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime();
     }

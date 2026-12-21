@@ -32,7 +32,7 @@ class AsignacionControllerTest {
     private final UsuarioPrincipal super_ = new UsuarioPrincipal(7, "super", "", "SUPERTECNICO", 3);
 
     AsignacionControllerTest() {
-        when(tecnicoDao.getAllActivos()).thenReturn(List.of(new Tecnico(3, "Técnico A", true, false, false)));
+        when(tecnicoDao.getAllActivos()).thenReturn(List.of(new Tecnico(3, "Técnico A", true, false)));
         when(servicio.guardar(any(), any(), anyInt())).thenReturn(new Respuesta(List.of(), List.of()));
     }
 

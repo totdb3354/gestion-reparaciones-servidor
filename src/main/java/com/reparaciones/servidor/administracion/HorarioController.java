@@ -2,6 +2,7 @@ package com.reparaciones.servidor.administracion;
 
 import com.reparaciones.servidor.dao.HorarioDAO;
 import com.reparaciones.servidor.dao.LogDAO;
+import com.reparaciones.servidor.estadisticas.EstadisticasService;
 import com.reparaciones.servidor.security.Rol;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
 import com.reparaciones.servidor.util.Horario;
@@ -37,11 +38,14 @@ public class HorarioController {
     private final UsuariosDAO usuariosDao;
     private final HorarioDAO horarioDao;
     private final LogDAO logDao;
+    private final EstadisticasService estadisticas;
 
-    public HorarioController(UsuariosDAO usuariosDao, HorarioDAO horarioDao, LogDAO logDao) {
+    public HorarioController(UsuariosDAO usuariosDao, HorarioDAO horarioDao, LogDAO logDao,
+                             EstadisticasService estadisticas) {
         this.usuariosDao = usuariosDao;
         this.horarioDao = horarioDao;
         this.logDao = logDao;
+        this.estadisticas = estadisticas;
     }
 
     @GetMapping
@@ -71,6 +75,7 @@ public class HorarioController {
             throw new ResponseStatusException(HttpStatus.CONFLICT, ValidacionHorario.MSG_NO_TECNICO);
         Horario antes = horarioDao.periodos(e.idTec()).en(fecha);
         horarioDao.guardar(e.idTec(), fecha, dias);
+        estadisticas.invalidar();
         Horario nuevo = dias == null ? Horario.TALLER : new Horario(dias, true);
         logDao.insertar(principal.getIdUsu(), "CAMBIAR_HORARIO", e.nombre() + ", desde el " + fecha.format(ValidacionHorario.DD_MM_AAAA)
                 + ": " + ValidacionHorario.texto(nuevo) + " (antes: " + ValidacionHorario.texto(antes) + ")");
@@ -94,6 +99,7 @@ public class HorarioController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ValidacionHorario.MSG_SIN_PERIODO));
         if (!horarioDao.borrar(e.idTec(), fecha))
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, ValidacionHorario.MSG_SIN_PERIODO);
+        estadisticas.invalidar();
         logDao.insertar(principal.getIdUsu(), "BORRAR_HORARIO", e.nombre() + ": borrado el periodo desde el "
                 + fecha.format(ValidacionHorario.DD_MM_AAAA) + " (" + ValidacionHorario.texto(borrado.horario()) + ")");
     }

@@ -378,6 +378,20 @@ class OpenApiContractTest {
                 "asociadaEn", "asociadaOrigen", "validadaEn", "validadaPor", "motivoValidado", "imeiReservado", "reservadaEn");
         assertNoNullable(esquemas, "PeticionAsociaciones", "canal", "pares");
         assertNullable(esquemas, "PeticionAsociacionesPar", "pedido", "imei");
+        // Estadísticas: swagger-core aplicaba el nullable de un $ref al componente; ahora solo a la propiedad.
+        for (String c : List.of("KpiEstadisticas", "EstPeriodo", "EstObjetivo"))
+            assertFalse(esquemas.path(c).has("nullable"), c + " no debe ser nullable como componente");
+        com.reparaciones.servidor.estadisticas.Vistas.REFERENCIAS_NULABLES.forEach((esquema, propiedades) -> {
+            for (String p : propiedades) {
+                JsonNode prop = esquemas.path(esquema).path("properties").path(p);
+                assertTrue(prop.path("nullable").asBoolean(false), esquema + "." + p + " nullable");
+                assertTrue(prop.path("allOf").path(0).path("$ref").asText().startsWith("#/components/schemas/"), esquema + "." + p + " allOf -> $ref");
+                assertTrue(esquemas.path(esquema).path("required").toString().contains("\"" + p + "\""), esquema + "." + p + " sigue required");
+            }
+        });
+        assertFalse(esquemas.path("EstFilaTecnico").path("properties").path("kpi").has("nullable"), "EstFilaTecnico.kpi no es nullable");
+        assertTrue(esquemas.path("EstSerie").path("properties").path("valores").path("items").path("nullable").asBoolean(false),
+                "EstSerie.valores admite null en sus elementos");
         assertNoNullable(esquemas, "RespuestaAsociaciones", "confirmadas", "intercambiadas", "puestas", "yaEstaban", "paraRevisar", "descartadas", "ajenos");
         assertNoNullable(esquemas, "EstadoAsociaciones", "canales");
         assertNoNullable(esquemas, "EstadoAsociacionesPasada", "canal", "cuando", "confirmadas", "intercambiadas", "puestas", "yaEstaban",
@@ -772,6 +786,28 @@ class OpenApiContractTest {
         assertNullable(esquemas, "PeriodoHorario", "hasta");
         assertNoNullable(esquemas, "PeriodoHorario", "desde", "taller", "dias");
         assertNoNullable(esquemas, "CargaTecnicosRespuestaFilaCarga", "horasHoy", "horarioPropio");
+    }
+
+    /** 1.15.0: Estadísticas, subproyecto 1. */
+    @Test void elContratoPublicaLasEstadisticas() throws Exception {
+        String token = jwtUtil.generateToken(new UsuarioPrincipal(1, "admin", "", "ADMIN", null));
+        var res = mvc.perform(get("/v3/api-docs").header("Authorization", "Bearer " + token)).andReturn().getResponse();
+        assertEquals(200, res.getStatus());
+        JsonNode paths = JSON.readTree(res.getContentAsString()).get("paths");
+        for (String p : List.of("/api/estadisticas/periodos", "/api/estadisticas/dia", "/api/estadisticas/equipo",
+                "/api/estadisticas/productividad", "/api/estadisticas/metodo"))
+            assertTrue(paths.path(p).has("get"), "falta GET " + p);
+        JsonNode esquemas = JSON.readTree(res.getContentAsString()).path("components").path("schemas");
+        for (String s : List.of("EstPeriodos", "EstDia", "EstEquipo", "EstProductividad", "EstMetodo", "KpiEstadisticas",
+                "FilaRitmo", "FilaCalibracion", "FilaAnotacion", "ControlDatos", "BarraPuntos", "RitmoDia"))
+            assertTrue(esquemas.has(s), "falta el esquema " + s);
+        assertTrue(paths.path("/api/usuarios/{idUsu}/papel-estadistica").has("put"), "falta PUT …/papel-estadistica");
+        assertFalse(paths.has("/api/reparaciones/estadisticas/puntos"), "sigue el endpoint de puntos antiguo");
+        assertFalse(paths.has("/api/usuarios/tecnicos/{idTec}/excluir-estadisticas"), "sigue excluir-estadisticas");
+        assertFalse(paths.has("/api/usuarios/tecnicos/{idTec}/incluir-estadisticas"), "sigue incluir-estadisticas");
+        JsonNode vista = esquemas.path("UsuarioVista").path("properties");
+        assertTrue(vista.has("papelEstadistica"));
+        assertFalse(vista.has("esEstadistica"));
     }
 
     @Test void lasRutasRetiradasYaNoExisten() throws Exception {
