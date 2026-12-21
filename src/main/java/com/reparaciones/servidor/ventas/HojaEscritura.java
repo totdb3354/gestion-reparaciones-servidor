@@ -21,6 +21,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -79,7 +82,8 @@ public class HojaEscritura {
         };
     }
 
-    /** Escribe las celdas en una sola peticion spreadsheets.batchUpdate (updateCells por celda: valor y, si lo lleva, fondo).
+    /** Escribe las celdas en una sola peticion spreadsheets.batchUpdate (updateCells por celda: valor y, si lo lleva, fondo; la R
+     *  va como fecha de verdad con su formato).
      *  Lanza IOException con el codigo HTTP (403 = sin permiso de editor). Los mensajes no llevan el id de la hoja. */
     public void escribir(String hoja, int idPestana, List<PlanVolcado.Celda> celdas) throws IOException, InterruptedException {
         if (celdas.isEmpty()) return;
@@ -117,25 +121,52 @@ public class HojaEscritura {
             ObjectNode v = u.putArray("rows").addObject().putArray("values").addObject();
             ObjectNode valor = v.putObject("userEnteredValue");
             String texto = c.valor() == null ? "" : c.valor();
+            Double fecha = "R".equals(c.columna()) && !texto.isEmpty() ? serialSheets(texto) : null;
             if (texto.isEmpty()) {
                 // vacio: userEnteredValue {} borra la celda
             } else if ("L".equals(c.columna()) && esImeiNumerico(texto)) {
                 valor.put("numberValue", new BigInteger(texto)); // como lo teclea logistica; 15 cifras son exactas en un double
+            } else if (fecha != null) {
+                valor.put("numberValue", fecha); // fecha de verdad, como la R que pone el onEdit al dar el OK a mano
             } else {
                 valor.put("stringValue", texto);
             }
+            StringBuilder campos = new StringBuilder("userEnteredValue");
+            if (fecha != null) {
+                ObjectNode formato = v.putObject("userEnteredFormat").putObject("numberFormat");
+                formato.put("type", "DATE_TIME");
+                formato.put("pattern", FORMATO_R_HOJA);
+                campos.append(",userEnteredFormat.numberFormat");
+            }
             if (c.fondo() != null) {
-                ObjectNode color = v.putObject("userEnteredFormat").putObject("backgroundColor");
+                ObjectNode color = (v.has("userEnteredFormat") ? (ObjectNode) v.get("userEnteredFormat") : v.putObject("userEnteredFormat"))
+                        .putObject("backgroundColor");
                 int rgb = Integer.parseInt(c.fondo().substring(1), 16);
                 color.put("red", ((rgb >> 16) & 0xFF) / 255.0);
                 color.put("green", ((rgb >> 8) & 0xFF) / 255.0);
                 color.put("blue", (rgb & 0xFF) / 255.0);
-                u.put("fields", "userEnteredValue,userEnteredFormat.backgroundColor");
-            } else {
-                u.put("fields", "userEnteredValue");
+                campos.append(",userEnteredFormat.backgroundColor");
             }
+            u.put("fields", campos.toString());
         }
         return raiz;
+    }
+
+    /** Formato de la R en la hoja: el mismo que tiene la R que pone el onEdit al dar el OK a mano. */
+    static final String FORMATO_R_HOJA = "d/m/yyyy h:mm:ss";
+    private static final DateTimeFormatter FORMATO_R_TEXTO = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss");
+    /** Dia 0 de las fechas de Sheets. */
+    private static final LocalDateTime EPOCA_SHEETS = LocalDateTime.of(1899, 12, 30, 0, 0);
+
+    /** «dd/MM/yyyy HH:mm:ss» (hora de Madrid, la del volcador) como numero de serie de Sheets (dias desde el 30/12/1899, la hora
+     *  como fraccion del dia); null si no es una fecha con ese formato. */
+    static Double serialSheets(String texto) {
+        try {
+            LocalDateTime t = LocalDateTime.parse(texto, FORMATO_R_TEXTO);
+            return Duration.between(EPOCA_SHEETS, t).getSeconds() / 86400.0;
+        } catch (DateTimeParseException e) {
+            return null;
+        }
     }
 
     /** 15 cifras que no empiezan por 0 (como numero, un 0 delante se perderia). */

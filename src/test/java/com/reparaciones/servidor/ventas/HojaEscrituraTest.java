@@ -99,11 +99,15 @@ class HojaEscrituraTest {
         assertEquals(168 / 255.0, fondo.path("blue").asDouble(), 1e-9);
         assertTrue(texto.contains("\"backgroundColor\":{\"red\":0.7137"), texto);
 
-        // R como texto
+        // R como fecha de verdad (numero de serie de Sheets, como la escribe el onEdit al dar el OK a mano), con su formato
         JsonNode rr = r.get(2).path("updateCells");
         assertEquals(17, rr.path("range").path("startColumnIndex").asInt());
-        assertEquals("15/12/2026 10:30:00", rr.path("rows").get(0).path("values").get(0).path("userEnteredValue").path("stringValue").asText());
-        assertEquals("userEnteredValue", rr.path("fields").asText());
+        JsonNode vr = rr.path("rows").get(0).path("values").get(0);
+        assertTrue(vr.path("userEnteredValue").path("stringValue").isMissingNode(), texto);
+        assertEquals(46371.4375, vr.path("userEnteredValue").path("numberValue").asDouble(), 1e-9);
+        assertEquals("DATE_TIME", vr.path("userEnteredFormat").path("numberFormat").path("type").asText());
+        assertEquals("d/m/yyyy h:mm:ss", vr.path("userEnteredFormat").path("numberFormat").path("pattern").asText());
+        assertEquals("userEnteredValue,userEnteredFormat.numberFormat", rr.path("fields").asText());
 
         // M vacia en blanco
         JsonNode mv = r.get(3).path("updateCells");
@@ -118,6 +122,13 @@ class HojaEscrituraTest {
         // un IMEI que empieza por 0 va como texto: como numero perderia el cero
         assertEquals("012345678901237",
                 r.get(5).path("updateCells").path("rows").get(0).path("values").get(0).path("userEnteredValue").path("stringValue").asText());
+    }
+
+    @Test void laRSaleConElMismoNumeroDeSerieQueUnaFechaPuestaAMano() {
+        // R64215 de la copia, puesta por el onEdit: «16/12/2026 13:08:06» = 46372,547292 en Sheets
+        assertEquals(46372.547292, HojaEscritura.serialSheets("16/12/2026 13:08:06"), 1e-6);
+        assertEquals(1.0, HojaEscritura.serialSheets("31/12/1899 00:00:00"), 1e-9);
+        assertNull(HojaEscritura.serialSheets("no es una fecha"));
     }
 
     @Test void unaNotaConComillasYBarraInvertidaSaleEscapadaEnElJson() throws Exception {
