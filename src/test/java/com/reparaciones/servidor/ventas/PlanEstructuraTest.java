@@ -601,4 +601,19 @@ class PlanEstructuraTest {
         assertEquals(List.of(Motivo.INSERTAR, Motivo.INSERTAR), p.pasos().stream().map(Paso::motivo).toList());
         assertEquals(java.util.Set.of(7), p.nuevos());
     }
+
+    /** Un pedido con todas sus filas aún por crear es nuevo aunque ya tenga filas marcadas (insertadas en una pasada que no
+     *  llegó a confirmarlas): tiene que pasar por la comprobación de choques antes de darlas por buenas. */
+    @Test void unPedidoConTodasLasFilasPorCrearEsNuevoAunqueYaTengaMarcas() {
+        VentaFila c1 = crear(10, 7, "6606", MOVIL, 1, 1);
+        VentaFila c2 = crear(11, 7, "6606", GLS, 1, 2);
+        Plan p = PlanEstructura.de(List.of(c1, c2), List.of(c1, c2), Map.of(10, 100), tabla(suya(100, MOVIL, 1)), cab(7, "6606"));
+        assertEquals(List.of(Motivo.YA_ESTA, Motivo.INSERTAR), p.pasos().stream().map(Paso::motivo).toList());
+        assertEquals(java.util.Set.of(7), p.nuevos());
+        // con una fila ya escrita (EN_HOJA) no lo es
+        VentaFila escrita = enHoja(12, MOVIL2, 1, 3);
+        Plan conEscrita = PlanEstructura.de(List.of(c1, c2), List.of(c1, c2, escrita), Map.of(10, 100, 12, 101),
+                tabla(suya(100, MOVIL, 1), suya(101, MOVIL2, 1)), cab(7, "6606"));
+        assertTrue(conEscrita.nuevos().isEmpty());
+    }
 }

@@ -990,6 +990,56 @@ class VolcadorTest {
         verify(dao).falloFila(41, Volcador.MSG_MARCA_REAPARECE, AHORA_T);
     }
 
+    /** Filas por crear ya marcadas (una pasada anterior las inserto y no llego a confirmarlas) y una fila ajena con su numero. */
+    private void creadasConMarcaYChoque(TablaHoja relectura) throws Exception {
+        VentaFila c1 = crear(31, 9, "6610", SKU, 1);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(c1));
+        when(dao.filasDeVenta(9)).thenReturn(List.of(c1));
+        pedidoErp(9, "6610");
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6610", SKU2, 1, ""), filaE(3, "6610", SKU, 1, "")), relectura);
+        marcas(Map.of(31, 3));
+    }
+
+    @Test void unPedidoYaInsertadoSinConfirmarQueChocaSeRenumeraYSoloSeConfirmaConElNumeroNuevo() throws Exception {
+        creadasConMarcaYChoque(tablaE(filaE(2, "6610", SKU2, 1, ""), filaE(3, "6611", SKU, 1, "")));
+
+        volcador(true).pasada(AHORA_T);
+
+        var orden = inOrder(dao, estructura);
+        orden.verify(dao).renumerar(9, "6611", "6610");
+        orden.verify(estructura).aplicar(HOJA, 55, List.of(new OpHoja.Renumerar(3, "6611")));
+        orden.verify(dao).enHoja(31, SKU, 1);
+        verify(sheets, times(2)).leerUltimas(any(), any(), any(), anyInt());
+    }
+
+    @Test void unPedidoYaInsertadoSinConfirmarQueChocaNoSeConfirmaSiLaANoTieneElNumeroNuevo() throws Exception {
+        creadasConMarcaYChoque(tablaE(filaE(2, "6610", SKU2, 1, ""), filaE(3, "6610", SKU, 1, "")));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).renumerar(9, "6611", "6610");
+        verify(dao).falloFila(31, Volcador.MSG_NO_CONFIRMA, AHORA_T);
+        verify(dao, never()).enHoja(anyInt(), any(), anyInt());
+    }
+
+    @Test void unPedidoYaInsertadoSinConfirmarSinChoqueSeConfirmaSinEscribir() throws Exception {
+        VentaFila c1 = crear(31, 9, "6610", SKU, 1);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(c1));
+        when(dao.filasDeVenta(9)).thenReturn(List.of(c1));
+        pedidoErp(9, "6610");
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", SKU2, 1, ""), filaE(3, "6610", SKU, 1, "")));
+        marcas(Map.of(31, 3));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).enHoja(31, SKU, 1);
+        verify(dao, never()).renumerar(anyInt(), any(), any());
+        verify(estructura, never()).aplicar(any(), anyInt(), anyList());
+        verify(sheets, times(1)).leerUltimas(any(), any(), any(), anyInt());
+    }
+
     @Test void apagadoNoBuscaMarcas() throws Exception {
         when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(crear(31, 9, "6610", SKU, 1)));
         volcador(false).pasada(AHORA_T);

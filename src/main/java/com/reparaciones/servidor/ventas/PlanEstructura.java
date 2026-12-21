@@ -51,6 +51,8 @@ public final class PlanEstructura {
     /** Si el Order id del pedido está ocupado en la hoja por filas sin marca del ERP: el número libre siguiente. */
     public record Renumeracion(int idVenta, String anterior, String nuevo) {}
 
+    /** {@code nuevos}: idVenta de los pedidos con todas sus filas aún por crear (ninguna escrita ni con la marca duplicada) que
+     *  en esta pasada se insertan o se confirman (YA_ESTA): son los que pueden chocar con un Order id escrito a la vez. */
     public record Plan(List<Paso> pasos, List<Renumeracion> renumerar, Set<Integer> nuevos) {
         public Plan {
             pasos = List.copyOf(pasos);
@@ -164,7 +166,6 @@ public final class PlanEstructura {
                     renumerar.add(new Renumeracion(idVenta, orderId, escrito));
                 }
                 String[] bc = v.byCDelCliente(cab.cliente());
-                nuevos.add(idVenta);
                 grupos.add(new Grupo(v.ultimaConDatos() + 1, Grupo.NUEVO, idVenta, filasNuevas(nuevas, escrito, bc, cab), nuevas));
                 continue;
             }
@@ -210,6 +211,17 @@ public final class PlanEstructura {
 
         List<Paso> pasos = new ArrayList<>();
         for (VentaFila p : pendientes) pasos.add(decididos.get(p.idVFila()));
+        // Pedido nuevo por su estado: filas que se crean ahora o ya marcadas sin confirmar (INSERTAR, o YA_ESTA de una CREAR), y
+        // ninguna fila del pedido escrita (EN_HOJA, BORRAR) ni con la marca duplicada. Tiene que pasar por los choques.
+        for (Paso paso : pasos) {
+            VentaFila f = paso.fila();
+            boolean creada = paso.motivo() == Motivo.INSERTAR
+                    || paso.motivo() == Motivo.YA_ESTA && f.estado() == VentaFila.EstadoFila.CREAR;
+            if (!creada || nuevos.contains(f.idVenta())) continue;
+            boolean todasPorCrear = todas.values().stream().filter(x -> x.idVenta() == f.idVenta())
+                    .noneMatch(x -> escrita(x) || m.ambiguas().containsKey(x.idVFila()));
+            if (todasPorCrear) nuevos.add(f.idVenta());
+        }
         return new Plan(pasos, renumerar, nuevos);
     }
 

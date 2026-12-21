@@ -122,16 +122,25 @@ final class FaseEstructura {
             }
         }
 
+        // Las filas ya marcadas de un pedido nuevo (insertadas en una pasada que no llegó a confirmarlas) no se dan por buenas sin
+        // comprobar antes que su Order id no choca: se confirman como las insertadas.
+        Set<Integer> yaEsta = new HashSet<>();
+        for (PlanEstructura.Paso paso : plan.pasos()) {
+            VentaFila f = paso.fila();
+            if (paso.motivo() == PlanEstructura.Motivo.YA_ESTA && f.estado() == VentaFila.EstadoFila.CREAR
+                    && plan.nuevos().contains(f.idVenta()) && !malAntes.contains(f.idVFila())) yaEsta.add(f.idVFila());
+        }
         int apuntadas = 0;
         for (PlanEstructura.Paso paso : plan.pasos()) {
-            if (paso.op() == null && !malAntes.contains(paso.fila().idVFila()) && apuntar(paso, ahora)) apuntadas++;
+            int id = paso.fila().idVFila();
+            if (paso.op() == null && !malAntes.contains(id) && !yaEsta.contains(id) && apuntar(paso, ahora)) apuntadas++;
         }
-        if (!escrito) {
+        if (!escrito && yaEsta.isEmpty()) {
             if (!ops.isEmpty() || apuntadas > 0) log.info("Ventas: estructura del Simulador: {} operaciones sin escribir, {} filas apuntadas",
                     ops.size(), apuntadas);
             return new Resultado(l, renumerado);
         }
-        Resultado r = confirmar(idPestana, plan, malAntes, ops.size(), ahora, lector);
+        Resultado r = confirmar(idPestana, plan, malAntes, yaEsta, escrito, l, ops.size(), ahora, lector);
         return new Resultado(r.lectura(), renumerado || r.renumerado());
     }
 
@@ -158,24 +167,30 @@ final class FaseEstructura {
      *  falla, deshace la renumeración en la base y no confirma las filas de esos pedidos; si llega, vuelve a releer. Solo da por
      *  hecho lo que se ve en la última lectura: Insertar con marca única (y, si su pedido se renumeró, con el número nuevo en la
      *  A), Borrar sin marca (ni única ni duplicada), Cambiar con la G y la H como las quiere el ERP. */
-    private Resultado confirmar(int idPestana, PlanEstructura.Plan plan, Set<Integer> malAntes, int escritas, LocalDateTime ahora,
-                                Lector lector) throws Volcador.Parada, InterruptedException {
-        // las VentaFila de los pedidos con filas insertadas, ya con el Order id actual (pudo renumerarse antes de escribir)
-        Set<Integer> ventasInsertadas = new LinkedHashSet<>();
+    private Resultado confirmar(int idPestana, PlanEstructura.Plan plan, Set<Integer> malAntes, Set<Integer> yaEsta, boolean escrito,
+                                Lectura antes, int escritas, LocalDateTime ahora, Lector lector)
+            throws Volcador.Parada, InterruptedException {
+        // las VentaFila de los pedidos con filas insertadas o por confirmar, ya con el Order id actual (pudo renumerarse antes de
+        // escribir)
+        Set<Integer> ventasAJuzgar = new LinkedHashSet<>();
         List<Integer> idsInsertadas = new ArrayList<>();
         for (PlanEstructura.Paso paso : plan.pasos()) {
-            if (paso.motivo() != PlanEstructura.Motivo.INSERTAR) continue;
-            ventasInsertadas.add(paso.fila().idVenta());
-            idsInsertadas.add(paso.fila().idVFila());
+            if (escrito && paso.motivo() == PlanEstructura.Motivo.INSERTAR) {
+                ventasAJuzgar.add(paso.fila().idVenta());
+                idsInsertadas.add(paso.fila().idVFila());
+            } else if (yaEsta.contains(paso.fila().idVFila())) {
+                ventasAJuzgar.add(paso.fila().idVenta());
+            }
         }
         List<VentaFila> delPedido = new ArrayList<>();
-        for (int idVenta : ventasInsertadas) delPedido.addAll(dao.filasDeVenta(idVenta));
+        for (int idVenta : ventasAJuzgar) delPedido.addAll(dao.filasDeVenta(idVenta));
         Map<Integer, VentaFila> actual = new LinkedHashMap<>();
         for (VentaFila f : delPedido) actual.put(f.idVFila(), f);
         List<VentaFila> insertadas = new ArrayList<>();
         for (int id : idsInsertadas) if (actual.containsKey(id)) insertadas.add(actual.get(id));
 
-        Lectura despues = lector.leer();
+        // sin nada escrito (solo filas por confirmar), la hoja recién leída vale
+        Lectura despues = escrito ? lector.leer() : antes;
         Marcas m = despues.marcas();
         Set<Integer> mal = new HashSet<>(PlanEstructura.malColocadas(insertadas, delPedido, m, despues.t()));
         // una fila que el ERP quitó mientras se insertaba (ya no está en Venta_fila): no se deja en la hoja sin dueño
@@ -213,7 +228,21 @@ final class FaseEstructura {
 
         int confirmadas = 0, sinConfirmar = 0;
         for (PlanEstructura.Paso paso : plan.pasos()) {
-            if (paso.op() == null) continue;
+            VentaFila y = paso.fila();
+            if (!yaEsta.contains(y.idVFila())) continue;
+            Integer fila = mf.filas().get(y.idVFila());
+            String nuevo = numeroNuevo.get(y.idVenta());
+            if (fila != null && (nuevo == null || segundaEscrita && nuevo.equals(columnaA(fin.t(), fila)))) {
+                dao.enHoja(y.idVFila(), y.sku(), y.cantidad());
+                confirmadas++;
+            } else {
+                dao.falloFila(y.idVFila(), Volcador.MSG_NO_CONFIRMA, ahora);
+                sinConfirmar++;
+            }
+        }
+        for (PlanEstructura.Paso paso : plan.pasos()) {
+            // con la primera petición rechazada, sus filas ya tienen su fallo
+            if (paso.op() == null || !escrito) continue;
             VentaFila f = paso.fila();
             int id = f.idVFila();
             if (huerfanas.contains(id)) continue;
@@ -243,7 +272,9 @@ final class FaseEstructura {
                 sinConfirmar++;
             }
         }
-        for (int id : malAntes) dao.falloFila(id, mf.presente(id) ? Volcador.MSG_NO_CONFIRMA : Volcador.MSG_MAL_COLOCADA, ahora);
+        if (escrito) {
+            for (int id : malAntes) dao.falloFila(id, mf.presente(id) ? Volcador.MSG_NO_CONFIRMA : Volcador.MSG_MAL_COLOCADA, ahora);
+        }
         for (int id : huerfanas) {
             if (segundaEscrita && mf.presente(id)) log.warn("Ventas: la fila {} quitada en el ERP sigue en el Simulador", id);
         }
