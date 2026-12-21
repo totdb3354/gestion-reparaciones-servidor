@@ -34,19 +34,21 @@ public interface ParticipanteSimulador {
     Set<Integer> seguidas(Collection<Integer> idsFila);
 
     /** Fila de la hoja → ID_FILA de las filas de movil con marca del ERP (solo marcas unicas). Se busca una vez por pasada, con
-     *  la tabla leida y dentro de {@link #enExclusiva}. Vacio con la fase 2 apagada o si falla la busqueda. */
+     *  la tabla leida y dentro de {@link #enExclusiva}. Vacio con la fase 2 apagada. Si falla la busqueda lanza una
+     *  RuntimeException: la lectura para esa pasada (sin marcas no sabe que fila de la hoja es cada linea del ERP). */
     default Map<Integer, Integer> filasMarcadas(TablaHoja tabla) {
         return Map.of();
     }
 
     /** Filas de la hoja con una marca del ERP repetida (una fila copiada a mano la arrastra): la lectura no las empareja ni las da
-     *  de alta. De la misma busqueda que {@link #filasMarcadas}. Vacio con la fase 2 apagada o si falla la busqueda. */
+     *  de alta. De la misma busqueda que {@link #filasMarcadas} (si falla, lanza igual). Vacio con la fase 2 apagada. */
     default Set<Integer> filasAmbiguas(TablaHoja tabla) {
         return Set.of();
     }
 
     /** ID_FILA de las lineas del ERP que aun no estan en la hoja (por crear) y de las de una marca repetida: no se emparejan por
-     *  huella ni se cierran. Se pide despues de {@link #filasMarcadas} en la misma pasada. Vacio con la fase 2 apagada. */
+     *  huella ni se cierran. Se pide despues de {@link #filasMarcadas} y de leer las filas existentes, en la misma pasada. Vacio con
+     *  la fase 2 apagada. */
     default Set<Integer> protegidas() {
         return Set.of();
     }

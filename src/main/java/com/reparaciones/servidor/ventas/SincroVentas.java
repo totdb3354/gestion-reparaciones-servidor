@@ -2,6 +2,8 @@ package com.reparaciones.servidor.ventas;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.reparaciones.servidor.pedidos.ClienteSheets;
+import com.reparaciones.servidor.pedidos.FilaPedido;
+import com.reparaciones.servidor.pedidos.FilasDAO;
 import com.reparaciones.servidor.pedidos.LecturaSimulador;
 import com.reparaciones.servidor.pedidos.ParticipanteSimulador;
 import com.reparaciones.servidor.pedidos.SincroSimulador;
@@ -50,10 +52,24 @@ public class SincroVentas implements ParticipanteSimulador {
     /** Para buscar las marcas del ERP en la lectura (null en pruebas sin hoja: sin marcas). */
     private final HojaEscritura hojaEscritura;
     private final HojaEstructura hojaEstructura;
+    /** Para saber si la fila de una marca esta viva o cerrada con IMEI, como en el paso 0 del plan (null en pruebas sin hoja). */
+    private final FilasDAO filasDao;
 
-    /** Las marcas del ERP de una pasada de lectura (la de {@code tabla}): se buscan una vez y valen para toda la pasada. */
+    /** Las marcas del ERP de una pasada de lectura (la de {@code tabla}): se buscan una vez y valen para toda la pasada.
+     *  {@code fallo}: la busqueda fallo; vale tambien para toda la pasada (no se vuelve a pedir). */
     private record MarcasDePasada(TablaHoja tabla, Map<Integer, Integer> marcadas, Set<Integer> filasAmbiguas,
-                                  Set<Integer> idFilaAmbiguas) {}
+                                  Set<Integer> idFilaAmbiguas, boolean fallo) {
+        MarcasDePasada(TablaHoja tabla, Map<Integer, Integer> marcadas, Set<Integer> filasAmbiguas, Set<Integer> idFilaAmbiguas) {
+            this(tabla, marcadas, filasAmbiguas, idFilaAmbiguas, false);
+        }
+
+        static MarcasDePasada vacia(TablaHoja tabla) {
+            return new MarcasDePasada(tabla, Map.of(), Set.of(), Set.of(), false);
+        }
+    }
+
+    /** Sin las marcas la lectura no sabe que fila de la hoja es cada linea del ERP: para (el texto no lleva el id de la hoja). */
+    static final String SIN_MARCAS = "No se pudieron buscar las marcas del ERP en el Simulador";
 
     private volatile MarcasDePasada pasada;
     /** La mayor A numerica (1 a 9 cifras) de la ultima tabla leida; vacio si no tenia ninguna o aun no se leyo. */
@@ -66,18 +82,19 @@ public class SincroVentas implements ParticipanteSimulador {
 
     /** Sin hoja para las marcas (pruebas): {@link #filasMarcadas} y {@link #filasAmbiguas} vacias. */
     public SincroVentas(AjustesVentas ajustes, VentasDAO dao, ClienteSheets sheets, CerrojoSimulador cerrojo) {
-        this(ajustes, dao, sheets, cerrojo, null, null);
+        this(ajustes, dao, sheets, cerrojo, null, null, null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
     public SincroVentas(AjustesVentas ajustes, VentasDAO dao, ClienteSheets sheets, CerrojoSimulador cerrojo,
-                        HojaEscritura hojaEscritura, HojaEstructura hojaEstructura) {
+                        HojaEscritura hojaEscritura, HojaEstructura hojaEstructura, FilasDAO filasDao) {
         this.ajustes = ajustes;
         this.dao = dao;
         this.sheets = sheets;
         this.cerrojo = cerrojo;
         this.hojaEscritura = hojaEscritura;
         this.hojaEstructura = hojaEstructura;
+        this.filasDao = filasDao;
     }
 
     @Override public boolean fase2() { return ajustes.escribir(); }
@@ -92,7 +109,8 @@ public class SincroVentas implements ParticipanteSimulador {
     /** Las filas con linea en un pedido sin facturar; sin fase 2, ninguna. */
     @Override public Set<Integer> seguidas(Collection<Integer> idsFila) { return fase2() ? dao.seguidas(idsFila) : Set.of(); }
 
-    /** Fila de la hoja → ID_FILA de las marcas unicas de filas de movil. Una fila con dos marcas no esta (es ambigua). */
+    /** Fila de la hoja → ID_FILA de las marcas unicas de filas de movil. Una fila con dos marcas no esta (es ambigua). Si la
+     *  busqueda falla, lanza IllegalStateException: la lectura para esa pasada. */
     @Override public Map<Integer, Integer> filasMarcadas(TablaHoja tabla) {
         if (!fase2()) return Map.of();
         return marcasDe(tabla).marcadas();
@@ -119,30 +137,32 @@ public class SincroVentas implements ParticipanteSimulador {
     }
 
     /** Las marcas de la pasada de {@code tabla}: la primera vez se buscan (idPestana y marcas, una peticion cada una) y se cruzan
-     *  con las filas de movil; despues se reutilizan. Si falla, la pasada sigue sin marcas (como antes de la entrega 2). */
+     *  con las filas de movil; despues se reutilizan. Si la busqueda falla, lanza IllegalStateException (tambien en las siguientes
+     *  llamadas de la misma pasada, sin volver a pedir): la lectura para, como el volcador. */
     private MarcasDePasada marcasDe(TablaHoja tabla) {
         MarcasDePasada m = pasada;
-        if (m != null && m.tabla() == tabla) return m;
-        MarcasDePasada nueva;
-        try {
-            nueva = buscarMarcas(tabla);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            log.warn("Ventas: no se pudieron buscar las marcas del ERP en el Simulador: {}", e.getClass().getSimpleName());
-            nueva = new MarcasDePasada(tabla, Map.of(), Set.of(), Set.of());
-        } catch (IOException | RuntimeException e) {
-            log.warn("Ventas: no se pudieron buscar las marcas del ERP en el Simulador: {}", e.getClass().getSimpleName());
-            nueva = new MarcasDePasada(tabla, Map.of(), Set.of(), Set.of());
+        if (m == null || m.tabla() != tabla) {
+            try {
+                m = buscarMarcas(tabla);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                log.warn("Ventas: no se pudieron buscar las marcas del ERP en el Simulador: {}", e.getClass().getSimpleName());
+                m = new MarcasDePasada(tabla, Map.of(), Set.of(), Set.of(), true);
+            } catch (IOException | RuntimeException e) {
+                log.warn("Ventas: no se pudieron buscar las marcas del ERP en el Simulador: {}", e.getClass().getSimpleName());
+                m = new MarcasDePasada(tabla, Map.of(), Set.of(), Set.of(), true);
+            }
+            pasada = m;
         }
-        pasada = nueva;
-        return nueva;
+        if (m.fallo()) throw new IllegalStateException(SIN_MARCAS);
+        return m;
     }
 
     private MarcasDePasada buscarMarcas(TablaHoja tabla) throws IOException, InterruptedException {
-        if (hojaEscritura == null || hojaEstructura == null) return new MarcasDePasada(tabla, Map.of(), Set.of(), Set.of());
+        if (hojaEscritura == null || hojaEstructura == null) return MarcasDePasada.vacia(tabla);
         int idPestana = hojaEscritura.idPestana(ajustes.hoja(), ajustes.pestana());
         Marcas marcas = hojaEstructura.marcas(ajustes.hoja(), idPestana);
-        if (marcas.vacia()) return new MarcasDePasada(tabla, Map.of(), Set.of(), Set.of());
+        if (marcas.vacia()) return MarcasDePasada.vacia(tabla);
         Set<Integer> ids = new LinkedHashSet<>(marcas.filas().keySet());
         ids.addAll(marcas.ambiguas().keySet());
         Map<Integer, Integer> idFila = dao.idFilaDeVFila(ids);
@@ -166,8 +186,12 @@ public class SincroVentas implements ParticipanteSimulador {
             Integer id = idFila.get(e.getKey());
             if (id != null) idFilaAmbiguas.add(id);
         }
-        // una fila ambigua por una marca repetida no cuenta como marcada aunque lleve tambien una marca unica
-        marcadas.keySet().removeAll(filasAmbiguas);
+        // una fila ambigua por una marca repetida no cuenta como marcada aunque lleve tambien una marca unica, y la fila del ERP de
+        // esa marca unica queda protegida (no se sabe cual de las filas de la hoja es la suya)
+        for (Integer fila : filasAmbiguas) {
+            Integer id = marcadas.remove(fila);
+            if (id != null) idFilaAmbiguas.add(id);
+        }
         if (!filasAmbiguas.isEmpty())
             log.warn("Ventas: {} fila(s) del Simulador con una marca del ERP repetida; no se tocan", filasAmbiguas.size());
         return new MarcasDePasada(tabla, Map.copyOf(marcadas), Set.copyOf(filasAmbiguas), Set.copyOf(idFilaAmbiguas));
@@ -266,15 +290,12 @@ public class SincroVentas implements ParticipanteSimulador {
         // Como el plan: una linea con marca del ERP es la de su ID_FILA (si es de su pedido); una con marca ambigua no se compara;
         // las demas, por huella, sin las filas que ya tienen su linea por la marca. Misma busqueda de marcas que el resto de la pasada.
         MarcasDePasada marcas = marcasDe(tabla);
-        Map<Integer, EstadoLinea> porMarca = new HashMap<>();
-        for (SincroSimulador.Linea l : lineas) {
-            Integer id = marcas.marcadas().get(l.fila());
-            EstadoLinea e = id == null ? null : porId.get(id);
-            if (e != null && trabajable(l, filtro) && e.orderId() != null && e.orderId().strip().equals(l.orderId().strip()))
-                porMarca.put(l.fila(), e);
-        }
+        Map<Integer, EstadoLinea> porMarca = porMarca(lineas, filtro, marcas, porId);
         Set<Integer> conLineaPorMarca = new HashSet<>();
         for (EstadoLinea e : porMarca.values()) conLineaPorMarca.add(e.idFila());
+        // por huella nunca a una fila protegida (por crear o de una marca doble): el plan no la empareja por huella
+        Set<Integer> protegidas = new HashSet<>(marcas.idFilaAmbiguas());
+        if (!porHuella.isEmpty()) protegidas.addAll(dao.filasPorCrear());
         List<SincroSimulador.Linea> r = new ArrayList<>(lineas.size());
         for (SincroSimulador.Linea l : lineas) {
             EstadoLinea e = null;
@@ -282,7 +303,7 @@ public class SincroVentas implements ParticipanteSimulador {
                 e = porMarca.get(l.fila());
                 if (e == null) {
                     e = porHuella.get(huellas.get(l.fila()));
-                    if (e != null && conLineaPorMarca.contains(e.idFila())) e = null;
+                    if (e != null && (conLineaPorMarca.contains(e.idFila()) || protegidas.contains(e.idFila()))) e = null;
                 }
             }
             if (e == null) {
@@ -293,6 +314,37 @@ public class SincroVentas implements ParticipanteSimulador {
             if (d.conflicto() != null) dao.conflicto(e.idFila(), d.conflicto(), d.conflictoHoja(), ahora);
             String m = d.mPlan() == null || d.mPlan().isEmpty() ? null : d.mPlan();
             r.add(new SincroSimulador.Linea(l.fila(), l.orderId(), l.fecha(), l.cliente(), l.sku(), d.lPlan(), m));
+        }
+        return r;
+    }
+
+    /** Fila de la hoja → estado de la linea de su marca, con el mismo criterio que el paso 0 del plan: la fila del ERP es del mismo
+     *  pedido y esta viva o cerrada con IMEI; si dos filas de la hoja marcan la misma, solo la primera en el orden de la hoja. */
+    private Map<Integer, EstadoLinea> porMarca(List<SincroSimulador.Linea> lineas, SincroSimulador.FiltroClientes filtro,
+                                               MarcasDePasada marcas, Map<Integer, EstadoLinea> porId) {
+        Map<Integer, EstadoLinea> r = new HashMap<>();
+        if (marcas.marcadas().isEmpty() || filasDao == null) return r;
+        List<SincroSimulador.Linea> candidatas = new ArrayList<>();
+        Set<Integer> ids = new LinkedHashSet<>();
+        for (SincroSimulador.Linea l : lineas) {
+            Integer id = marcas.marcadas().get(l.fila());
+            EstadoLinea e = id == null ? null : porId.get(id);
+            if (e == null || !trabajable(l, filtro) || l.anuladaEnM() || e.orderId() == null
+                    || !e.orderId().strip().equals(l.orderId().strip())) continue;
+            candidatas.add(l);
+            ids.add(id);
+        }
+        if (candidatas.isEmpty()) return r;
+        Map<Integer, FilaPedido> filas = new HashMap<>();
+        for (FilaPedido f : filasDao.porIds(ids)) filas.put(f.id(), f);
+        candidatas.sort(Comparator.comparingInt(SincroSimulador.Linea::fila));
+        Set<Integer> usadas = new HashSet<>();
+        for (SincroSimulador.Linea l : candidatas) {
+            int id = marcas.marcadas().get(l.fila());
+            FilaPedido f = filas.get(id);
+            if (!SincroSimulador.emparejablePorMarca(f) || f.pedido() == null || !f.pedido().strip().equals(l.orderId().strip())) continue;
+            if (!usadas.add(id)) continue;
+            r.put(l.fila(), porId.get(id));
         }
         return r;
     }

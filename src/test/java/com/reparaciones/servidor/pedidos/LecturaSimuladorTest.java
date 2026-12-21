@@ -603,9 +603,86 @@ class LecturaSimuladorTest {
         ParticipanteSimulador p = conFase2();
         when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
                 filaF2(2, "6605", "Marketplace B2B SL", "i13128AzulA", "")));
+        when(dao.deSimulador(any())).thenReturn(List.of(vivaDe(7, "6605", 1), vivaDe(9, "6606", 1)));
         when(p.protegidas()).thenThrow(new IllegalStateException("x"));
         assertEquals(LecturaSimulador.AVISO, lectura(p).pasada(AHORA));
-        verify(dao, never()).deSimulador(any());
+        verify(dao, never()).insertar(anyList());
+        verify(dao, never()).cerrarSimulador(anyInt(), any(), any());
         verify(p, never()).despuesDeAplicar(anyList(), anyMap(), any(), any());
+    }
+
+    /** Revision: las protegidas se piden despues de leer las filas existentes (una fila creada entre medias sale en las dos),
+     *  todavia dentro de la exclusiva. */
+    @Test void lasProtegidasSePidenDespuesDeLasFilasExistentes() throws Exception {
+        boolean[] dentro = {false};
+        ParticipanteSimulador p = conFase2();
+        doAnswer(i -> {
+            dentro[0] = true;
+            try {
+                return ((java.util.function.Supplier<?>) i.getArgument(0)).get();
+            } finally {
+                dentro[0] = false;
+            }
+        }).when(p).enExclusiva(any());
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
+                filaF2(2, "6605", "Marketplace B2B SL", "i13128AzulA", "")));
+        boolean[] protegidasDentro = {false};
+        when(p.protegidas()).thenAnswer(i -> {
+            protegidasDentro[0] = dentro[0];
+            return Set.of();
+        });
+        lectura(p).pasada(AHORA);
+        InOrder orden = inOrder(dao, p);
+        orden.verify(p).filasMarcadas(any());
+        orden.verify(dao).deSimulador(any());
+        orden.verify(p).protegidas();
+        assertTrue(protegidasDentro[0]);
+    }
+
+    /** Revision (decision del controlador): si no se pueden buscar las marcas, la pasada para con el aviso y la cuenta de las
+     *  borradas vuelve a empezar, como cualquier lectura fallida. */
+    @Test void siFallanLasMarcasNoSePlanificaYLaCuentaDeBorradasEmpiezaDeNuevo() throws Exception {
+        ParticipanteSimulador p = conFase2();
+        TablaHoja t = hoja(filaF2(2, "6605", "Marketplace B2B SL", "i13128AzulA", ""));
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(t);
+        when(dao.deSimulador(any())).thenReturn(List.of(vivaDe(7, "6605", 1), vivaDe(9, "6606", 1)));
+        when(p.filasMarcadas(any())).thenReturn(Map.of()).thenThrow(new IllegalStateException("marcas")).thenReturn(Map.of());
+        LecturaSimulador l = lectura(p);
+        assertNull(l.pasada(AHORA));                               // la 9 falta por primera vez
+        assertEquals(LecturaSimulador.AVISO, l.pasada(AHORA));     // sin marcas: para
+        verify(p, times(1)).despuesDeAplicar(anyList(), anyMap(), any(), any());
+        assertNull(l.pasada(AHORA));                               // vuelve a ser la primera vez
+        verify(dao, never()).cerrarSimulador(anyInt(), any(), any());
+        assertNull(l.pasada(AHORA));
+        verify(dao).cerrarSimulador(9, null, AHORA);
+    }
+
+    /** Revision: un pedido cuyas lineas esperan a una fila del ERP por crear se avisa en el registro una vez (sin el pedido: solo
+     *  ids de fila y cantidades), no en cada pasada. */
+    @Test void unPedidoEnEsperaSeAvisaUnaVez() throws Exception {
+        ch.qos.logback.classic.Logger registro = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(LecturaSimulador.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> eventos = new ch.qos.logback.core.read.ListAppender<>();
+        eventos.start();
+        registro.addAppender(eventos);
+        try {
+            ParticipanteSimulador p = conFase2();
+            when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(
+                    filaF2(2, "6605", "Marketplace B2B SL", "i13128AzulA", "")));
+            when(dao.deSimulador(any())).thenReturn(List.of(vivaDe(7, "6605", 1)));
+            when(p.protegidas()).thenReturn(Set.of(7));
+            LecturaSimulador l = lectura(p);
+            assertNull(l.pasada(AHORA));
+            assertNull(l.pasada(AHORA));
+            verify(dao, never()).insertar(anyList());
+            List<String> avisos = eventos.list.stream()
+                    .filter(e -> e.getLevel().isGreaterOrEqual(ch.qos.logback.classic.Level.INFO))
+                    .map(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage)
+                    .filter(m -> m.contains("esperan")).toList();
+            assertEquals(1, avisos.size(), avisos.toString());
+            assertFalse(avisos.get(0).contains("6605"), "el registro no lleva el pedido");
+            assertTrue(avisos.get(0).contains("7"));
+        } finally {
+            registro.detachAppender(eventos);
+        }
     }
 }

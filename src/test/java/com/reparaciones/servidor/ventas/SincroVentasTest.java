@@ -445,10 +445,18 @@ class SincroVentasTest {
 
     private final HojaEscritura hojaEscritura = mock(HojaEscritura.class);
     private final HojaEstructura hojaEstructura = mock(HojaEstructura.class);
+    private final com.reparaciones.servidor.pedidos.FilasDAO filasDao = mock(com.reparaciones.servidor.pedidos.FilasDAO.class);
 
     private SincroVentas conHojas(boolean escribir) {
         return new SincroVentas(new AjustesVentas(escribir, REVENTA, MARKETPLACE, "hoja-de-prueba", "Registro actividad"), dao, sheets,
-                new CerrojoSimulador(), hojaEscritura, hojaEstructura);
+                new CerrojoSimulador(), hojaEscritura, hojaEstructura, filasDao);
+    }
+
+    /** Fila de Pedidos del Simulador: viva (imei null y sin cerrar), cerrada con IMEI o cerrada sin IMEI. */
+    private static com.reparaciones.servidor.pedidos.FilaPedido filaPedido(int id, String pedido, String imei, boolean cerrada) {
+        return new com.reparaciones.servidor.pedidos.FilaPedido(id, AHORA.toLocalDate(), CLIENTE, "i14esim128RojoA100", imei, pedido,
+                AHORA.toLocalDate(), SincroSimulador.ORIGEN, com.reparaciones.servidor.pedidos.Canal.SIMULADOR, 1,
+                cerrada ? AHORA : null);
     }
 
     @Test void protegidasSonLasPorCrear() {
@@ -499,16 +507,90 @@ class SincroVentasTest {
         assertEquals(Set.of(101, 102), s.protegidas());
     }
 
-    @Test void siFallaLaBusquedaDeMarcasNoHayMarcadasNiAmbiguas() throws Exception {
+    /** Revision (decision del controlador): si falla la busqueda de marcas, la lectura para (lanza); el fallo vale para toda la
+     *  pasada (no se vuelve a pedir) y la siguiente pasada vuelve a buscar. */
+    @Test void siFallaLaBusquedaDeMarcasLaPasadaPara() throws Exception {
         SincroVentas s = conHojas(true);
         TablaHoja t = tabla(fila(2, "6605", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""));
         when(hojaEscritura.idPestana(any(), any())).thenReturn(42);
         when(hojaEstructura.marcas(any(), anyInt())).thenThrow(new java.io.IOException("HTTP 500"));
-        when(dao.filasPorCrear()).thenReturn(Set.of(6));
+        assertThrows(IllegalStateException.class, () -> s.filasMarcadas(t));
+        assertThrows(IllegalStateException.class, () -> s.filasAmbiguas(t));
+        assertThrows(IllegalStateException.class, () -> s.antesDePlanificar(lineas(t), t, AHORA));
+        verify(hojaEstructura, times(1)).marcas(any(), anyInt());
+        TablaHoja otra = tabla(fila(2, "6605", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""));
+        assertThrows(IllegalStateException.class, () -> s.filasMarcadas(otra));
+        verify(hojaEstructura, times(2)).marcas(any(), anyInt());
+    }
+
+    /** Revision: una fila con una marca unica (11) y una marca doble (14): no esta marcada, es ambigua y las dos filas del ERP
+     *  quedan protegidas. */
+    @Test void unaFilaConMarcaUnicaYMarcaDobleProtegeLasDos() throws Exception {
+        SincroVentas s = conHojas(true);
+        TablaHoja t = tabla(fila(2, "6605", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""));
+        when(hojaEscritura.idPestana(any(), any())).thenReturn(0);
+        when(hojaEstructura.marcas(any(), anyInt())).thenReturn(new Marcas(Map.of(11, 5), Map.of(14, List.of(5, 9))));
+        when(dao.idFilaDeVFila(any())).thenReturn(Map.of(11, 101, 14, 104));
         assertEquals(Map.of(), s.filasMarcadas(t));
-        assertEquals(Set.of(), s.filasAmbiguas(t));
-        assertEquals(Set.of(6), s.protegidas());
-        verify(hojaEstructura, times(1)).marcas(any(), anyInt()); // el fallo tambien vale para toda la pasada
+        assertEquals(Set.of(5, 9), s.filasAmbiguas(t));
+        assertTrue(s.protegidas().containsAll(Set.of(101, 104)), s.protegidas().toString());
+    }
+
+    /** Revision: como el paso 0 del plan, una marca hacia una fila cerrada sin IMEI no da a la linea el estado de esa fila. */
+    @Test void antesDePlanificarNoUsaLaMarcaHaciaUnaCerradaSinImei() throws Exception {
+        SincroVentas s = conHojas(true);
+        TablaHoja t = tabla(fila(20, "6606", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""));
+        when(dao.estadosDePedidos(any())).thenReturn(List.of(
+                estado(8, "6606", "i14esim128RojoA100", 2, "", false, "359000000000001", null, true)));
+        when(hojaEscritura.idPestana(any(), any())).thenReturn(0);
+        when(hojaEstructura.marcas(any(), anyInt())).thenReturn(Marcas.unicas(Map.of(31, 20)));
+        when(dao.idFilaDeVFila(any())).thenReturn(Map.of(31, 8));
+        when(filasDao.porIds(any())).thenReturn(List.of(filaPedido(8, "6606", null, true)));
+
+        List<SincroSimulador.Linea> r = s.antesDePlanificar(lineas(t), t, AHORA);
+
+        assertEquals("", r.get(0).imeiOTexto());
+        // con la fila viva si
+        when(filasDao.porIds(any())).thenReturn(List.of(filaPedido(8, "6606", null, false)));
+        TablaHoja otra = tabla(fila(20, "6606", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""));
+        assertEquals("359000000000001", s.antesDePlanificar(lineas(otra), otra, AHORA).get(0).imeiOTexto());
+    }
+
+    /** Revision: dos filas de la hoja con marca hacia el mismo ID_FILA: el estado solo va a la primera; la otra sigue por huella. */
+    @Test void antesDePlanificarDosMarcasHaciaLaMismaFilaSoloLaPrimera() throws Exception {
+        SincroVentas s = conHojas(true);
+        TablaHoja t = tabla(
+                fila(20, "6606", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""),
+                fila(21, "6606", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""));
+        when(dao.estadosDePedidos(any())).thenReturn(List.of(
+                estado(7, "6606", "i14esim128RojoA100", 1, "", false, "359000000000001", null, true),
+                estado(8, "6606", "i14esim128RojoA100", 2, "", false, null, null, false)));
+        when(hojaEscritura.idPestana(any(), any())).thenReturn(0);
+        when(hojaEstructura.marcas(any(), anyInt())).thenReturn(Marcas.unicas(Map.of(31, 20, 32, 21)));
+        when(dao.idFilaDeVFila(any())).thenReturn(Map.of(31, 7, 32, 7));
+        when(filasDao.porIds(any())).thenReturn(List.of(filaPedido(7, "6606", null, false)));
+
+        List<SincroSimulador.Linea> r = s.antesDePlanificar(lineas(t), t, AHORA);
+
+        assertEquals("359000000000001", r.get(0).imeiOTexto());
+        assertEquals("", r.get(1).imeiOTexto());
+    }
+
+    /** Revision: por huella, una linea sin marca nunca toma el estado de una fila protegida (por crear o de marca doble): el plan
+     *  no la empareja con ella. */
+    @Test void antesDePlanificarPorHuellaNoUsaUnaFilaProtegida() throws Exception {
+        SincroVentas s = conHojas(true);
+        TablaHoja t = tabla(fila(20, "6606", CLIENTE, "i14esim128RojoA100", 1, 280, "359000000000009", "", "", ""));
+        when(dao.estadosDePedidos(any())).thenReturn(List.of(
+                estado(7, "6606", "i14esim128RojoA100", 1, "", false, "359000000000001", null, true)));
+        when(hojaEscritura.idPestana(any(), any())).thenReturn(0);
+        when(hojaEstructura.marcas(any(), anyInt())).thenReturn(new Marcas(Map.of(), Map.of()));
+        when(dao.filasPorCrear()).thenReturn(Set.of(7));
+
+        List<SincroSimulador.Linea> r = s.antesDePlanificar(lineas(t), t, AHORA);
+
+        assertEquals("359000000000009", r.get(0).imeiOTexto());
+        verify(dao, never()).conflicto(anyInt(), any(), any(), any());
     }
 
     @Test void sinFase2NiMarcasNiProtegidasYNadaSeConsulta() {
@@ -549,6 +631,7 @@ class SincroVentasTest {
         when(hojaEscritura.idPestana(any(), any())).thenReturn(0);
         when(hojaEstructura.marcas(any(), anyInt())).thenReturn(Marcas.unicas(Map.of(31, 20, 32, 21)));
         when(dao.idFilaDeVFila(any())).thenReturn(Map.of(31, 8, 32, 7));
+        when(filasDao.porIds(any())).thenReturn(List.of(filaPedido(7, "6606", null, false), filaPedido(8, "6606", null, false)));
 
         List<SincroSimulador.Linea> r = s.antesDePlanificar(lineas(t), t, AHORA);
 

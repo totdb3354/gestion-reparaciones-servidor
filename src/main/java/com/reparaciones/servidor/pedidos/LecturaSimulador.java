@@ -60,6 +60,8 @@ public class LecturaSimulador {
     private Set<Integer> desaparecidasAntes = Set.of();
     /** Si la ultima lectura buena traia la columna M (null: aun no hubo ninguna); solo para registrar los cambios. */
     private Boolean columnaMVista;
+    /** Pedidos cuyas lineas esperaban a una fila del ERP por crear en la ultima pasada planificada (para avisar una vez). */
+    private Set<String> pedidosEnEspera = Set.of();
 
     @Autowired
     public LecturaSimulador(ClienteSheets sheets, FilasDAO dao,
@@ -126,15 +128,12 @@ public class LecturaSimulador {
                     desaparecidasAntes = Set.of();
                     return AVISO;
                 }
-                // Las filas del ERP, con la misma tabla y dentro de la misma exclusiva: las marcas (una busqueda por pasada) y las
-                // lineas por crear. Sin saber cuales estan por crear, el plan podria cerrarlas: mejor no planificar esta pasada.
+                // Las marcas del ERP, con la misma tabla y dentro de la misma exclusiva (una busqueda por pasada). Sin ellas no se
+                // sabe que fila de la hoja es cada linea del ERP: la pasada para, como el volcador.
                 try {
-                    Map<Integer, Integer> marcadas = participante.filasMarcadas(t);
-                    Set<Integer> ambiguas = participante.filasAmbiguas(t);
-                    Set<Integer> protegidas = participante.protegidas();
-                    delErp = new SincroSimulador.DelErp(marcadas, ambiguas, protegidas);
+                    delErp = new SincroSimulador.DelErp(participante.filasMarcadas(t), participante.filasAmbiguas(t), Set.of());
                 } catch (RuntimeException e) {
-                    log.warn("Pedidos: fallo de ventas al buscar sus filas en el Simulador: {}", e.getClass().getSimpleName());
+                    log.warn("Pedidos: fallo de ventas al buscar sus marcas en el Simulador: {}", e.getClass().getSimpleName());
                     desaparecidasAntes = Set.of();
                     return AVISO;
                 }
@@ -184,8 +183,20 @@ public class LecturaSimulador {
             if (l.orderId() != null && !l.orderId().isBlank() && filtro.incluye(l.cliente()))
                 pedidos.add(l.orderId().strip());
         List<FilaPedido> existentes = dao.deSimulador(pedidos);
+        if (f2) {
+            // Las lineas por crear, despues de las filas existentes (una creada entre medias sale en las dos). Sin saber cuales son,
+            // el plan podria cerrarlas: mejor no planificar esta pasada.
+            try {
+                delErp = new SincroSimulador.DelErp(delErp.marcadas(), delErp.filasAmbiguas(), participante.protegidas());
+            } catch (RuntimeException e) {
+                log.warn("Pedidos: fallo de ventas al buscar sus filas por crear en el Simulador: {}", e.getClass().getSimpleName());
+                desaparecidasAntes = Set.of();
+                return AVISO;
+            }
+        }
         SincroSimulador.Plan plan = SincroSimulador.de(lineas, existentes, filtro, ahora.toLocalDate(), diasEntrada, primeraFila,
                 fechaMasAntigua, delErp);
+        avisarEsperas(plan.enEspera());
         Map<Integer, FilaPedido> porId = new HashMap<>();
         for (FilaPedido f : existentes) porId.put(f.id(), f);
         List<String> avisos = new ArrayList<>();
@@ -264,6 +275,18 @@ public class LecturaSimulador {
             }
         }
         return avisos.isEmpty() ? null : String.join("; ", avisos);
+    }
+
+    /** Una vez por pedido mientras siga esperando (sin el pedido en el registro: solo ids de fila del ERP y cantidades). */
+    private void avisarEsperas(List<SincroSimulador.Espera> esperas) {
+        Set<String> ahoraEsperan = new HashSet<>();
+        for (SincroSimulador.Espera e : esperas) {
+            ahoraEsperan.add(e.pedido());
+            if (!pedidosEnEspera.contains(e.pedido()))
+                log.info("Pedidos: {} linea(s) del Simulador esperan a las filas del ERP por crear {}; no se dan de alta todavia",
+                        e.lineas(), e.protegidas());
+        }
+        pedidosEnEspera = ahoraEsperan;
     }
 
     /** Marca En revision «IMEI repetido» (si no la tiene ya: no se apunta otra vez en cada pasada). Una marca puesta a mano no se

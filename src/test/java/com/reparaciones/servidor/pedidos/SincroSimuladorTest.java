@@ -465,6 +465,8 @@ class SincroSimuladorTest {
         assertEquals(List.of("i15-256-A"), p.insertar().stream().map(FilaPedido::sku).toList());
         assertEquals(Map.of("7004#2", 101), p.filaDeNueva());
         assertTrue(p.emparejadas().isEmpty(), p.toString());
+        // el plan dice que pedido espera y a que filas del ERP (para avisar una vez)
+        assertEquals(List.of(new SincroSimulador.Espera("7004", List.of(1), 1)), p.enEspera());
     }
 
     /** Una protegida con su fila ya marcada en la hoja se empareja por la marca. */
@@ -528,5 +530,21 @@ class SincroSimuladorTest {
                 Set.of());
         assertTrue(p.emparejadas().isEmpty(), p.toString());
         assertEquals(1, p.insertar().size());
+    }
+
+    /** Dos filas de la hoja con marca hacia el mismo ID_FILA: se la queda la primera en el orden de la hoja (aunque sea de otro
+     *  SKU que la segunda); la otra sigue los pasos de siempre. */
+    @Test void dosMarcasHaciaElMismoIdSeLaQuedaLaPrimeraFilaDeLaHoja() {
+        var p = conErp(List.of(linea(101, "7011", "i15-256-A", ""), linea(100, "7011", SKU, "")),
+                List.of(viva(1, "7011", SKU, 1)), Map.of(101, 1, 100, 1), Set.of(), Set.of());
+        assertEquals(Map.of(100, 1), p.emparejadas());
+        assertEquals(List.of("i15-256-A"), p.insertar().stream().map(FilaPedido::sku).toList());
+        assertTrue(p.cerrar().isEmpty(), p.toString());
+    }
+
+    /** Sin filas del ERP no hay nada en espera. */
+    @Test void sinProtegidasNadaEnEspera() {
+        var p = conErp(List.of(linea(100, "7004", SKU, "")), List.of(viva(1, "7004", SKU, 1)), Map.of(), Set.of(), Set.of());
+        assertTrue(p.enEspera().isEmpty());
     }
 }
