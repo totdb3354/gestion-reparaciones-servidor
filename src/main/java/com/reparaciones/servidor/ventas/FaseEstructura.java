@@ -271,11 +271,11 @@ final class FaseEstructura {
                 } else if (!mismoNumero(columnaA(l.t(), fila), f.orderId())) {
                     dao.conflictoFila(f.idVFila(), "A", columnaA(l.t(), fila), ahora);
                 } else {
-                    dao.enHoja(f.idVFila(), f.sku(), f.cantidad());
+                    apuntarCreada(f, l.t(), fila, ahora);
                 }
             }
             case YA_NO_ESTA -> borrada(f, ahora);
-            case ADOPTAR -> dao.adoptarHoja(f.idVFila(), paso.skuLeido(), paso.cantidadLeida());
+            case ADOPTAR -> dao.adoptarHoja(f.idVFila(), paso.skuLeido(), paso.cantidadLeida(), f.sku(), f.cantidad());
             case CONFLICTO -> dao.conflictoFila(f.idVFila(), paso.columna(), paso.valorHoja(), ahora);
             case NO_ENCONTRADA -> dao.falloFila(f.idVFila(), Volcador.MSG_MARCA_PERDIDA, ahora);
             case ESPERAR -> dao.falloFila(f.idVFila(), f.estado() == VentaFila.EstadoFila.BORRADA
@@ -395,9 +395,10 @@ final class FaseEstructura {
             if (!yaEsta.contains(y.idVFila())) continue;
             String porQue = sinNumero.contains(y.idVenta()) ? Volcador.MSG_NUMERO_NO_GUARDADO
                     : porQueNoConSuNumero(y, actual, numeroNuevo, segundaEscrita, fin);
-            if (porQue == null) {
-                dao.enHoja(y.idVFila(), y.sku(), y.cantidad());
+            if (porQue == null && apuntarCreada(y, fin.t(), mf.filas().get(y.idVFila()), ahora)) {
                 confirmadas++;
+            } else if (porQue == null) {
+                sinConfirmar++;
             } else {
                 dao.falloFila(y.idVFila(), porQue, ahora);
                 sinConfirmar++;
@@ -439,8 +440,16 @@ final class FaseEstructura {
                 default -> hecha = false;
             }
             if (hecha) {
-                if (paso.motivo() == PlanEstructura.Motivo.BORRAR) borrada(f, ahora);
-                else dao.enHoja(id, f.sku(), f.cantidad());
+                if (paso.motivo() == PlanEstructura.Motivo.BORRAR) {
+                    borrada(f, ahora);
+                } else if (paso.motivo() == PlanEstructura.Motivo.INSERTAR) {
+                    if (!apuntarCreada(f, fin.t(), fila, ahora)) {
+                        sinConfirmar++;
+                        continue;
+                    }
+                } else {
+                    dao.enHoja(id, f.sku(), f.cantidad());
+                }
                 confirmadas++;
             } else if (equivocada != null) {
                 filaEquivocada(id, equivocada, ahora);
@@ -567,6 +576,39 @@ final class FaseEstructura {
             return a == null ? null : a.strip();
         }
         return null;
+    }
+
+    /** Una fila por crear con su marca en {@code fila} se da por escrita con la G y la H que tiene la hoja: las del ERP si coinciden;
+     *  si no (alguien la cambió), lo que hay en la hoja (sigue pendiente y la pasada siguiente la cambia). Sin una G y una
+     *  cantidad que se puedan leer, no se confirma (fallo, se reintenta). Devuelve si la apuntó. */
+    private boolean apuntarCreada(VentaFila f, TablaHoja t, Integer fila, LocalDateTime ahora) {
+        String g = fila == null ? null : celda(t, fila, PlanEstructura.COL_G);
+        Integer h = fila == null ? null : entero(celda(t, fila, PlanEstructura.COL_H));
+        if (g == null || h == null || h <= 0) {
+            dao.falloFila(f.idVFila(), Volcador.MSG_NO_CONFIRMA, ahora);
+            return false;
+        }
+        if (gyH(t, fila, f.sku(), f.cantidad())) dao.enHoja(f.idVFila(), f.sku(), f.cantidad());
+        else dao.enHoja(f.idVFila(), g, h);
+        return true;
+    }
+
+    private static String celda(TablaHoja t, int fila, String columna) {
+        for (TablaHoja.Fila f : t.filas()) {
+            if (f.numero() != fila) continue;
+            String v = TablaHoja.texto(t.celda(f, columna));
+            return v == null ? null : v.strip();
+        }
+        return null;
+    }
+
+    private static Integer entero(String s) {
+        if (s == null) return null;
+        try {
+            return Integer.valueOf(s.strip());
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     /** La fila tiene en la G y la H el SKU (sin mayúsculas ni espacios) y la cantidad que quiere el ERP. */

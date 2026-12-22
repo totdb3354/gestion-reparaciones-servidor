@@ -393,21 +393,23 @@ class VentasDAOTest {
         assertTrue(dao.idFilasDelErp(List.of()).isEmpty());
     }
 
-    @Test void enHojaSoloSiElSkuYLaCantidadSiguenSiendoEsos() {
+    /** m-1: lo que hay en la hoja se apunta siempre (EN_HOJA, SKU_HOJA, CANTIDAD_HOJA); el pendiente solo se quita si el ERP sigue
+     *  queriendo eso mismo (si entretanto se pidió otro cambio, sigue pendiente y la pasada siguiente lo escribe). */
+    @Test void enHojaApuntaSiempreLoDeLaHojaYSoloQuitaElPendienteSiCoincide() {
         dao.enHoja(3, "i15-128", 2);
-        verify(jdbc).update(startsWith("UPDATE Venta_fila SET ESTADO = 'EN_HOJA'"), eq("i15-128"), eq(2), eq(3), eq("i15-128"), eq(2));
-        assertTrue(VentasDAO.SQL_EN_HOJA.contains("SKU <=> ?"));
-        assertTrue(VentasDAO.SQL_EN_HOJA.contains("CANTIDAD <=> ?"));
-        assertTrue(VentasDAO.SQL_EN_HOJA.contains("PENDIENTE_DESDE = NULL"));
-        assertTrue(VentasDAO.SQL_EN_HOJA.contains("INTENTOS = 0"));
-        assertTrue(VentasDAO.SQL_EN_HOJA.contains("ESTADO IN ('CREAR','EN_HOJA')"));
+        var orden = inOrder(jdbc);
+        orden.verify(jdbc).update("UPDATE Venta_fila SET ESTADO = 'EN_HOJA', SKU_HOJA = ?, CANTIDAD_HOJA = ? WHERE ID_VFILA = ?"
+                + " AND ESTADO IN ('CREAR','EN_HOJA')", "i15-128", 2, 3);
+        orden.verify(jdbc).update("UPDATE Venta_fila SET PENDIENTE_DESDE = NULL, INTENTOS = 0, ULTIMO_ERROR = NULL, ULTIMO_INTENTO = NULL"
+                + " WHERE ID_VFILA = ? AND ESTADO = 'EN_HOJA' AND SKU <=> ? AND CANTIDAD <=> ?", 3, "i15-128", 2);
     }
 
     @Test void enHojaRecortaElSkuComoAlGuardarlo() {
         String largo = "x".repeat(VentasDAO.ANCHO_SKU + 10);
         String recortado = "x".repeat(VentasDAO.ANCHO_SKU);
         dao.enHoja(3, largo, 2);
-        verify(jdbc).update(startsWith("UPDATE Venta_fila SET ESTADO = 'EN_HOJA'"), eq(recortado), eq(2), eq(3), eq(recortado), eq(2));
+        verify(jdbc).update(startsWith("UPDATE Venta_fila SET ESTADO = 'EN_HOJA'"), eq(recortado), eq(2), eq(3));
+        verify(jdbc).update(startsWith("UPDATE Venta_fila SET PENDIENTE_DESDE = NULL"), eq(3), eq(recortado), eq(2));
     }
 
     @Test void borradaQuitaElPendiente() {
@@ -502,10 +504,14 @@ class VentasDAOTest {
         verify(jdbc).update(and(startsWith("DELETE FROM Venta_fila"), contains("ESTADO = 'CREAR'")), eq(3));
     }
 
-    @Test void adoptarHojaCopiaLoDeLaHojaEnTodo() {
-        dao.adoptarHoja(3, "i14", 4);
-        verify(jdbc).update(startsWith("UPDATE Venta_fila SET SKU = ?, SKU_HOJA = ?, CANTIDAD = ?, CANTIDAD_HOJA = ?"),
-                eq("i14"), eq("i14"), eq(4), eq(4), eq(3));
+    /** m-1: lo de la hoja se apunta siempre; el ERP lo adopta solo si sigue queriendo lo que vio el plan (si entretanto alguien
+     *  pidió otro cambio, ese manda y la pasada siguiente lo escribe). */
+    @Test void adoptarHojaSoloCambiaLoQueQuiereElErpSiSigueSiendoLoQueVioElPlan() {
+        dao.adoptarHoja(3, "i14", 4, "i13", 1);
+        var orden = inOrder(jdbc);
+        orden.verify(jdbc).update("UPDATE Venta_fila SET SKU_HOJA = ?, CANTIDAD_HOJA = ? WHERE ID_VFILA = ?", "i14", 4, 3);
+        orden.verify(jdbc).update("UPDATE Venta_fila SET SKU = ?, CANTIDAD = ? WHERE ID_VFILA = ? AND SKU <=> ? AND CANTIDAD <=> ?",
+                "i14", 4, 3, "i13", 1);
     }
 
     @Test void falloFilaSumaIntentoYAnotaElError() {

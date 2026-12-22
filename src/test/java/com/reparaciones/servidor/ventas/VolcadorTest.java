@@ -701,10 +701,10 @@ class VolcadorTest {
 
         verify(dao).falloFila(41, Volcador.MSG_MARCA_PERDIDA, AHORA_T);
         verify(dao).conflictoFila(42, "G", "i13128NegroB", AHORA_T);
-        verify(dao).adoptarHoja(43, "GLS24", 3);
+        verify(dao).adoptarHoja(43, "GLS24", 3, "GLS24", 1);
         verify(dao).borrada(44, 944, AHORA_T);
         verify(dao).conflictoFila(45, "H", "3", AHORA_T);
-        verify(dao, never()).adoptarHoja(eq(45), any(), anyInt());
+        verify(dao, never()).adoptarHoja(eq(45), any(), anyInt(), any(), anyInt());
         verify(estructura, never()).aplicar(any(), anyInt(), anyList());
         verify(sheets, times(1)).leerUltimas(any(), any(), any(), anyInt());
     }
@@ -1577,5 +1577,73 @@ class VolcadorTest {
         verify(dao, never()).borrada(anyInt(), any(), any());
         verify(dao, never()).falloFila(anyInt(), any(), any());
         assertEquals(Volcador.MSG_NO_LEE, v.estado().ultimoError());
+    }
+
+    // ---- m-1: una fila por crear solo se da por escrita con la G y la H de la hoja ----
+
+    /** Una fila por crear ya marcada (insertada en una pasada que no llegó a confirmarla) cuya G no es la del ERP: se apunta lo que
+     *  hay en la hoja (no se da por escrita con el SKU del ERP); la pasada siguiente la cambia. */
+    @Test void unaFilaPorCrearYaMarcadaConOtroSkuEnLaHojaApuntaLoDeLaHoja() throws Exception {
+        VentaFila escrita = vf(41, 7, "6606", SKU, 1, 1, VentaFila.EstadoFila.EN_HOJA, SKU, 1, false);
+        VentaFila creada = crear(42, 7, "6606", SKU, 2);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(creada));
+        when(dao.filasDeVenta(7)).thenReturn(List.of(escrita, creada));
+        pedidoErp(7, "6606");
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6606", SKU2, 1, "")));
+        marcas(Map.of(41, 2, 42, 3));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).enHoja(42, SKU2, 1);
+        verify(dao, never()).enHoja(42, SKU, 1);
+    }
+
+    /** Sin una cantidad que se pueda leer en la H, no se confirma: se reintenta. */
+    @Test void unaFilaPorCrearYaMarcadaSinCantidadEnLaHojaNoSeConfirma() throws Exception {
+        VentaFila escrita = vf(41, 7, "6606", SKU, 1, 1, VentaFila.EstadoFila.EN_HOJA, SKU, 1, false);
+        VentaFila creada = crear(42, 7, "6606", SKU, 2);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(creada));
+        when(dao.filasDeVenta(7)).thenReturn(List.of(escrita, creada));
+        pedidoErp(7, "6606");
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6606", SKU, "", "")));
+        marcas(Map.of(41, 2, 42, 3));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).falloFila(42, Volcador.MSG_NO_CONFIRMA, AHORA_T);
+        verify(dao, never()).enHoja(eq(42), any(), anyInt());
+    }
+
+    /** Una fila insertada que al releer tiene otra G (alguien la cambió al momento) se apunta con lo de la hoja. */
+    @Test void unaFilaInsertadaQueAlReleerTieneOtraGSeApuntaConLoDeLaHoja() throws Exception {
+        VentaFila c1 = crear(31, 9, "6610", SKU, 1);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(c1));
+        when(dao.filasDeVenta(9)).thenReturn(List.of(c1));
+        pedidoErp(9, "6610");
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", SKU, 1, "")), tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6610", SKU2, 1, "")));
+        marcas(Map.of(), Map.of(31, 3));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).enHoja(31, SKU2, 1);
+        verify(dao, never()).enHoja(31, SKU, 1);
+    }
+
+    /** Lo adoptado lleva lo que vio el plan (la guarda de la base). */
+    @Test void adoptarPasaLoQueVioElPlan() throws Exception {
+        VentaFila adoptar = new VentaFila(43, 7, "6606", null, "GLS24", 1, 3, VentaFila.EstadoFila.EN_HOJA, "GLS24", 1,
+                AHORA_T.minusMinutes(1), 0, null);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(adoptar));
+        when(dao.filasDeVenta(7)).thenReturn(List.of(adoptar));
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", "GLS72", 2, "")));
+        marcas(Map.of(43, 2));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).adoptarHoja(43, "GLS72", 2, "GLS24", 1);
     }
 }

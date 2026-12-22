@@ -152,9 +152,11 @@ public class VentasDAO {
     static final String SQL_FILAS_POR_CREAR = "SELECT ID_FILA FROM Venta_fila WHERE ESTADO = 'CREAR' AND ID_FILA IS NOT NULL";
     static final String SQL_IDFILAS_DEL_ERP = "SELECT DISTINCT ID_FILA FROM Venta_fila WHERE ID_FILA IN (%s)";
     static final String SQL_IDFILA_DE_VFILA = "SELECT ID_VFILA, ID_FILA FROM Venta_fila WHERE ID_FILA IS NOT NULL AND ID_VFILA IN (%s)";
-    static final String SQL_EN_HOJA = "UPDATE Venta_fila SET ESTADO = 'EN_HOJA', SKU_HOJA = ?, CANTIDAD_HOJA = ?, PENDIENTE_DESDE = NULL,"
-            + " INTENTOS = 0, ULTIMO_ERROR = NULL, ULTIMO_INTENTO = NULL WHERE ID_VFILA = ? AND ESTADO IN ('CREAR','EN_HOJA')"
-            + " AND SKU <=> ? AND CANTIDAD <=> ?";
+    /** Lo que hay en la hoja se apunta siempre; el pendiente solo se quita si el ERP sigue queriendo eso mismo ({@link #enHoja}). */
+    static final String SQL_EN_HOJA = "UPDATE Venta_fila SET ESTADO = 'EN_HOJA', SKU_HOJA = ?, CANTIDAD_HOJA = ? WHERE ID_VFILA = ?"
+            + " AND ESTADO IN ('CREAR','EN_HOJA')";
+    static final String SQL_EN_HOJA_HECHA = "UPDATE Venta_fila SET PENDIENTE_DESDE = NULL, INTENTOS = 0, ULTIMO_ERROR = NULL, ULTIMO_INTENTO = NULL"
+            + " WHERE ID_VFILA = ? AND ESTADO = 'EN_HOJA' AND SKU <=> ? AND CANTIDAD <=> ?";
     static final String SQL_BORRADA = "UPDATE Venta_fila SET ESTADO = 'BORRADA', PENDIENTE_DESDE = NULL WHERE ID_VFILA = ?";
     /** Cierra la Pedido_fila de un movil quitado, sin tocar su IMEI (solo CERRADA_EN; solo una viva del Simulador). */
     static final String SQL_CERRAR_MOVIL_BORRADO = "UPDATE Pedido_fila SET CERRADA_EN = ? WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' AND CERRADA_EN IS NULL"
@@ -173,7 +175,8 @@ public class VentasDAO {
             + " INTENTOS = 0, ULTIMO_INTENTO = NULL, CONFLICTO_EN = NULL, CONFLICTO_HOJA = NULL, CONFLICTO_COL = NULL, ULTIMO_ERROR = NULL"
             + " WHERE ID_VFILA = ?";
     static final String SQL_BORRAR_FILA = "DELETE FROM Venta_fila WHERE ID_VFILA = ? AND ESTADO = 'CREAR'";
-    static final String SQL_ADOPTAR_HOJA = "UPDATE Venta_fila SET SKU = ?, SKU_HOJA = ?, CANTIDAD = ?, CANTIDAD_HOJA = ? WHERE ID_VFILA = ?";
+    static final String SQL_HOJA_LEIDA = "UPDATE Venta_fila SET SKU_HOJA = ?, CANTIDAD_HOJA = ? WHERE ID_VFILA = ?";
+    static final String SQL_ADOPTAR_HOJA = "UPDATE Venta_fila SET SKU = ?, CANTIDAD = ? WHERE ID_VFILA = ? AND SKU <=> ? AND CANTIDAD <=> ?";
     static final String SQL_FALLO_FILA = "UPDATE Venta_fila SET INTENTOS = INTENTOS + 1, ULTIMO_ERROR = ?, ULTIMO_INTENTO = ? WHERE ID_VFILA = ?";
     static final String SQL_CONFLICTO_FILA = "UPDATE Venta_fila SET CONFLICTO_EN = ?, CONFLICTO_HOJA = ?, CONFLICTO_COL = ? WHERE ID_VFILA = ?"
             + " AND CONFLICTO_EN IS NULL";
@@ -488,11 +491,14 @@ public class VentasDAO {
         return r;
     }
 
-    /** La fila ya esta en la hoja: solo si SKU y CANTIDAD siguen siendo los escritos (si no, sigue pendiente de lo nuevo). */
+    /** La fila esta en la hoja con ese SKU y esa cantidad: se apunta siempre (EN_HOJA, SKU_HOJA, CANTIDAD_HOJA); el pendiente solo se
+     *  quita si el ERP sigue queriendo eso mismo (si entretanto se pidio otro cambio, sigue pendiente y la pasada siguiente lo
+     *  escribe). */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void enHoja(int idVFila, String sku, int cantidad) {
         String skuCorto = corta(sku, ANCHO_SKU);
-        jdbc.update(SQL_EN_HOJA, skuCorto, cantidad, idVFila, skuCorto, cantidad);
+        jdbc.update(SQL_EN_HOJA, skuCorto, cantidad, idVFila);
+        jdbc.update(SQL_EN_HOJA_HECHA, idVFila, skuCorto, cantidad);
     }
 
     /** La fila ya no esta en la hoja: BORRADA, sin pendiente. Si es un movil ({@code idFila} no nulo), en la misma transaccion su
@@ -545,11 +551,13 @@ public class VentasDAO {
         jdbc.update(SQL_BORRAR_FILA, idVFila);
     }
 
-    /** Alguien toco a mano una fila sin cambio pendiente: el ERP adopta lo de la hoja. */
+    /** Alguien toco a mano una fila sin cambio pendiente: lo de la hoja se apunta siempre y el ERP lo adopta solo si sigue queriendo
+     *  lo que vio el plan ({@code skuVisto}, {@code cantidadVista}); si entretanto alguien pidio otro cambio, ese manda. */
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public void adoptarHoja(int idVFila, String skuHoja, Integer cantidadHoja) {
+    public void adoptarHoja(int idVFila, String skuHoja, Integer cantidadHoja, String skuVisto, int cantidadVista) {
         String sku = corta(skuHoja, ANCHO_SKU);
-        jdbc.update(SQL_ADOPTAR_HOJA, sku, sku, cantidadHoja, cantidadHoja, idVFila);
+        jdbc.update(SQL_HOJA_LEIDA, sku, cantidadHoja, idVFila);
+        jdbc.update(SQL_ADOPTAR_HOJA, sku, cantidadHoja, idVFila, corta(skuVisto, ANCHO_SKU), cantidadVista);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
