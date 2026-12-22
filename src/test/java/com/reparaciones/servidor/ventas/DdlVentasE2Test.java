@@ -49,6 +49,13 @@ class DdlVentasE2Test {
         assertTrue(p.contains("CANCELADO_EN DATETIME NULL"));
     }
 
+    /** Minor-6 (2.ª ronda): la marca de «quitar sin marca» que pone una persona al volver a quitar una línea atascada; también con
+     *  ALTER por si la tabla ya se creó con la migración anterior. */
+    @Test void laColumnaForzarBorradoEstaEnLasDos() throws Exception {
+        assertTrue(crear(fichero(MIGRACION), "Venta_fila").contains("FORZAR_BORRADO TINYINT(1) NOT NULL DEFAULT 0"));
+        assertTrue(fichero(MIGRACION).contains("ALTER TABLE Venta_fila ADD COLUMN IF NOT EXISTS FORZAR_BORRADO TINYINT(1) NOT NULL DEFAULT 0"));
+    }
+
     @Test void laMigracionSoloAnade() throws Exception {
         String sinClausulas = fichero(MIGRACION).replace("ON DELETE", "");
         assertFalse(sinClausulas.matches("(?is).*\\b(DROP|DELETE\\s+FROM|TRUNCATE|MODIFY)\\b.*"), "solo anade");

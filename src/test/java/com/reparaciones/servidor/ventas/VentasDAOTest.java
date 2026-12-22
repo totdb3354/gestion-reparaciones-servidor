@@ -162,7 +162,7 @@ class VentasDAOTest {
 
     /** I-3: la vista necesita el detalle del conflicto y el último error de cada Venta_fila. */
     @Test void filasDeVentaTraenElConflictoYElUltimoError() {
-        assertTrue(VentasDAO.SQL_FILAS_VENTA.contains("f.CONFLICTO_EN, f.CONFLICTO_COL, f.CONFLICTO_HOJA, f.ULTIMO_ERROR FROM Venta_fila f"));
+        assertTrue(VentasDAO.SQL_FILAS_VENTA.contains("f.CONFLICTO_EN, f.CONFLICTO_COL, f.CONFLICTO_HOJA, f.ULTIMO_ERROR, f.FORZAR_BORRADO FROM Venta_fila f"));
     }
 
     @Test void reintentarVuelveAPonerLaLineaEnLaCola() {
@@ -603,6 +603,15 @@ class VentasDAOTest {
         assertNull(VentasDAO.numeroDeLapida("cancelado-123456"));
         assertNull(VentasDAO.numeroDeLapida("7001"));
         assertNull(VentasDAO.numeroDeLapida(null));
+    }
+
+    /** Minor-6 (2.ª ronda): quitar sin marca pone FORZAR_BORRADO; quitar como siempre lo quita; la lectura de filas lo trae. */
+    @Test void quererBorrarSinMarcaPoneLaMarcaDeForzarYQuererBorrarLaQuita() {
+        dao.quererBorrarSinMarca(21, AHORA);
+        verify(jdbc).update(and(startsWith("UPDATE Venta_fila SET ESTADO = 'BORRAR'"), contains("FORZAR_BORRADO = 1")), any(), eq(21));
+        dao.quererBorrar(22, AHORA);
+        verify(jdbc).update(and(startsWith("UPDATE Venta_fila SET ESTADO = 'BORRAR'"), contains("FORZAR_BORRADO = 0")), any(), eq(22));
+        assertTrue(VentasDAO.SQL_FILAS_VENTA.contains("f.FORZAR_BORRADO"));
     }
 
     @Test void deshacerRenumerarVuelveAlNumeroAnteriorYLimpiaElCambiadoDe() {

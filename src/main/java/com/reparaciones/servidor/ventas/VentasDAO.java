@@ -145,7 +145,8 @@ public class VentasDAO {
     static final String SQL_CREAR_FILA = "INSERT INTO Venta_fila (ID_VENTA, ID_FILA, SKU, CANTIDAD, ORDEN, ESTADO, PENDIENTE_DESDE, CREADO_EN, CREADO_USU)"
             + " VALUES (?, ?, ?, ?, ?, 'CREAR', ?, ?, ?)";
     static final String SQL_FILAS_VENTA = "SELECT f.ID_VFILA, f.ID_VENTA, v.ORDER_ID, f.ID_FILA, f.SKU, f.CANTIDAD, f.ORDEN, f.ESTADO, f.SKU_HOJA,"
-            + " f.CANTIDAD_HOJA, f.PENDIENTE_DESDE, f.INTENTOS, f.CONFLICTO_EN, f.CONFLICTO_COL, f.CONFLICTO_HOJA, f.ULTIMO_ERROR FROM Venta_fila f"
+            + " f.CANTIDAD_HOJA, f.PENDIENTE_DESDE, f.INTENTOS, f.CONFLICTO_EN, f.CONFLICTO_COL, f.CONFLICTO_HOJA, f.ULTIMO_ERROR,"
+            + " f.FORZAR_BORRADO FROM Venta_fila f"
             + " JOIN Venta_pedido v ON v.ID_VENTA = f.ID_VENTA";
     static final String SQL_FILAS_DE_VENTA = SQL_FILAS_VENTA + " WHERE f.ID_VENTA = ? ORDER BY f.ORDEN, f.ID_VFILA";
     static final String SQL_ESTRUCTURA_PENDIENTE = SQL_FILAS_VENTA + " WHERE f.PENDIENTE_DESDE IS NOT NULL AND f.CONFLICTO_EN IS NULL AND f.INTENTOS < "
@@ -179,8 +180,9 @@ public class VentasDAO {
     static final String SQL_VFILAS_BORRADAS = "SELECT ID_VFILA FROM Venta_fila WHERE ESTADO = 'BORRADA' AND ID_VFILA IN (%s)";
     // Lo que pide una persona (quitar, cambiar) vuelve a intentarse desde cero: sin conflicto ni ultimo error.
     static final String SQL_QUERER_BORRAR = "UPDATE Venta_fila SET ESTADO = 'BORRAR', PENDIENTE_DESDE = COALESCE(PENDIENTE_DESDE, ?),"
-            + " INTENTOS = 0, ULTIMO_INTENTO = NULL, CONFLICTO_EN = NULL, CONFLICTO_HOJA = NULL, CONFLICTO_COL = NULL, ULTIMO_ERROR = NULL"
-            + " WHERE ID_VFILA = ?";
+            + " INTENTOS = 0, ULTIMO_INTENTO = NULL, CONFLICTO_EN = NULL, CONFLICTO_HOJA = NULL, CONFLICTO_COL = NULL, ULTIMO_ERROR = NULL,"
+            + " FORZAR_BORRADO = 0 WHERE ID_VFILA = ?";
+    static final String SQL_QUERER_BORRAR_SIN_MARCA = SQL_QUERER_BORRAR.replace("FORZAR_BORRADO = 0", "FORZAR_BORRADO = 1");
     static final String SQL_QUERER_CAMBIAR = "UPDATE Venta_fila SET SKU = ?, CANTIDAD = ?, PENDIENTE_DESDE = COALESCE(PENDIENTE_DESDE, ?),"
             + " INTENTOS = 0, ULTIMO_INTENTO = NULL, CONFLICTO_EN = NULL, CONFLICTO_HOJA = NULL, CONFLICTO_COL = NULL, ULTIMO_ERROR = NULL"
             + " WHERE ID_VFILA = ?";
@@ -242,7 +244,7 @@ public class VentasDAO {
                 VentaFila.EstadoFila.valueOf(rs.getString("ESTADO")), rs.getString("SKU_HOJA"),
                 rs.getObject("CANTIDAD_HOJA") == null ? null : rs.getInt("CANTIDAD_HOJA"), dt(rs.getTimestamp("PENDIENTE_DESDE")),
                 rs.getInt("INTENTOS"), dt(rs.getTimestamp("CONFLICTO_EN")), rs.getString("CONFLICTO_COL"), rs.getString("CONFLICTO_HOJA"),
-                rs.getString("ULTIMO_ERROR"));
+                rs.getString("ULTIMO_ERROR"), rs.getBoolean("FORZAR_BORRADO"));
     }
 
     private static LocalDateTime dt(Timestamp t) {
@@ -584,6 +586,12 @@ public class VentasDAO {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void quererBorrar(int idVFila, LocalDateTime ahora) {
         jdbc.update(SQL_QUERER_BORRAR, ts(ahora), idVFila);
+    }
+
+    /** Como {@link #quererBorrar}, pero si su marca sigue sin aparecer el volcador la da por borrada (Minor-6). */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void quererBorrarSinMarca(int idVFila, LocalDateTime ahora) {
+        jdbc.update(SQL_QUERER_BORRAR_SIN_MARCA, ts(ahora), idVFila);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)

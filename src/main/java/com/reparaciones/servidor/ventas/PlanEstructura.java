@@ -259,7 +259,9 @@ public final class PlanEstructura {
         if (fila == null) {
             if (p.estado() != VentaFila.EstadoFila.BORRAR) return new Paso(p, Motivo.NO_ENCONTRADA, null, null, null);
             // Sin marca solo se da por borrada si no queda una fila sin marca de su pedido y su SKU: la marca se pudo perder
-            // con la fila aun ahi (copiar y pegar la fila entera, borrar la marca a mano).
+            // con la fila aun ahi (copiar y pegar la fila entera, borrar la marca a mano). Si una persona la volvio a quitar tras
+            // el error final (Minor-6: esa fila es de otro), se da por borrada sin tocarla.
+            if (p.forzarBorrado()) return new Paso(p, Motivo.YA_NO_ESTA, null, null, null);
             String skuVisto = p.skuHoja() != null ? p.skuHoja() : p.sku();
             return new Paso(p, v.filaSinMarca(p.orderId(), skuVisto) ? Motivo.NO_ENCONTRADA : Motivo.YA_NO_ESTA, null, null, null);
         }

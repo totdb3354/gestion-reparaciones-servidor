@@ -540,6 +540,23 @@ class AltaPedidosTest {
         verify(dao, never()).quererBorrar(eq(25), any());
     }
 
+    /** Minor-6 (2.ª ronda): volver a quitar una línea atascada porque no se encuentra su marca (error final) la pide como «quitar sin
+     *  marca»: el volcador la da por borrada si su marca sigue sin aparecer. Las demás atascadas se vuelven a pedir como siempre. */
+    @Test void quitarOtraVezUnaAtascadaSinMarcaLaPideSinMarca() {
+        pedidoDelErp();
+        when(dao.filasDeVenta(ID_VENTA)).thenReturn(List.of(
+                new VentaFila(21, ID_VENTA, PEDIDO, 101, MOVIL, 1, 1, VentaFila.EstadoFila.BORRAR, MOVIL, 1, AHORA.minusHours(1),
+                        VentasDAO.MAX_INTENTOS, null, null, null, Volcador.MSG_MARCA_PERDIDA),
+                new VentaFila(23, ID_VENTA, PEDIDO, null, "GLS24", 1, 3, VentaFila.EstadoFila.BORRAR, "GLS24", 1, AHORA.minusHours(1),
+                        VentasDAO.MAX_INTENTOS, null, null, null, "Escrito pero no se confirma")));
+        alta.quitar(PEDIDO, 21, 3);
+        alta.quitar(PEDIDO, 23, 3);
+        verify(dao).quererBorrarSinMarca(21, AHORA);
+        verify(dao, never()).quererBorrar(eq(21), any());
+        verify(dao).quererBorrar(23, AHORA);
+        verify(dao, never()).quererBorrarSinMarca(eq(23), any());
+    }
+
     /** I-3: al volver a quitar un móvil en conflicto se exigen los mismos controles (con el OK no se quita). */
     @Test void quitarOtraVezUnMovilEnConflictoConElOkEs409() {
         pedidoDelErp("ERP", null, false, true, null);

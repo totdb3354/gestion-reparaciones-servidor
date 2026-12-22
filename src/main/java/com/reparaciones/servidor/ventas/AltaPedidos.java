@@ -260,6 +260,13 @@ public class AltaPedidos {
         // una ya quitada no hace nada, salvo si su borrado en la hoja quedó en conflicto o en error final: se vuelve a pedir
         if (!viva(f) && !borradoAtascado(f)) return p.idVenta();
         exigirSinOk(f, p.lineas(), f.esMovil() ? conImeiPicado(p.orderId()) : Set.of());
+        if (sinMarcaAtascada(f)) {
+            // Minor-6: no se encuentra su marca y queda una fila sin marca de su pedido y su SKU (de otro): quitarla otra vez la da
+            // por borrada si su marca sigue sin aparecer
+            dao.quererBorrarSinMarca(f.idVFila(), ahora);
+            log.info("Ventas: línea {} quitada otra vez sin encontrarse su marca (ID_VENTA {})", idVFila, p.idVenta());
+            return p.idVenta();
+        }
         quitarFila(f, ahora);
         log.info("Ventas: línea {} quitada del pedido del ERP (ID_VENTA {})", idVFila, p.idVenta());
         soltarSiQuedaVacio(p, Set.of(idVFila), ahora);
@@ -343,6 +350,12 @@ public class AltaPedidos {
     /** Quitada, pero su borrado en la hoja está en conflicto o agotó los intentos: no sigue sola. */
     private static boolean borradoAtascado(VentaFila f) {
         return f.estado() == VentaFila.EstadoFila.BORRAR && (f.conflictoEn() != null || f.intentos() >= VentasDAO.MAX_INTENTOS);
+    }
+
+    /** Quitada y en error final porque no se encuentra su marca en la hoja (sin conflicto). */
+    private static boolean sinMarcaAtascada(VentaFila f) {
+        return f.estado() == VentaFila.EstadoFila.BORRAR && f.conflictoEn() == null && f.intentos() >= VentasDAO.MAX_INTENTOS
+                && Volcador.MSG_MARCA_PERDIDA.equals(f.ultimoError());
     }
 
     /** Un móvil con el OK pedido en el ERP o puesto en la hoja; un complemento nunca lo tiene. */

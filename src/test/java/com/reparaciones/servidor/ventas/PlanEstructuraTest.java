@@ -295,6 +295,20 @@ class PlanEstructuraTest {
         assertTrue(p.ops().isEmpty());
     }
 
+    /** Minor-6 (2.ª ronda): una quitada sin marca con una fila sin marca de su pedido y su SKU espera (NO_ENCONTRADA) hasta el error
+     *  final; si una persona la vuelve a quitar (forzar), se da por borrada sin tocar esa fila. Con su marca, se borra como siempre. */
+    @Test void borrarSinMarcaForzadoSeDaPorBorradaSinTocarLaFilaSinMarca() {
+        VentaFila normal = vf(3, 7, "6606", GLS, 1, 3, EstadoFila.BORRAR, GLS, 1, true);
+        VentaFila forzada = new VentaFila(3, 7, "6606", null, GLS, 1, 3, EstadoFila.BORRAR, GLS, 1, T, 0, null, null, null, null, true);
+        TablaHoja t = tabla(suya(102, GLS, 1));
+        assertEquals(Motivo.NO_ENCONTRADA, uno(plan(List.of(normal), List.of(normal), Map.of(), t)).motivo());
+        Plan p = plan(List.of(forzada), List.of(forzada), Map.of(), t);
+        assertEquals(Motivo.YA_NO_ESTA, uno(p).motivo());
+        assertTrue(p.ops().isEmpty());
+        Plan conMarca = plan(List.of(forzada), List.of(forzada), Map.of(3, 102), t);
+        assertEquals(List.of(new OpHoja.Borrar(102)), conMarca.ops());
+    }
+
     // ── 8 ──
     @Test void enHojaConCambioPendienteYLaHojaComoLaVioElErpCambia() {
         VentaFila f = vf(3, 7, "6606", GLS, 3, 3, EstadoFila.EN_HOJA, GLS, 1, true);

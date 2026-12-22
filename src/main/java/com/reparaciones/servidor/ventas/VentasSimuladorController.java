@@ -491,8 +491,12 @@ public class VentasSimuladorController {
             return "Conflicto con el Simulador: " + que + ("L".equals(col) || "M".equals(col) ? "." : ". Revisar a mano.");
         }
         if (!vf.pendiente() || vf.ultimoError() == null) return null;
-        return (vf.intentos() >= VentasDAO.MAX_INTENTOS ? "No se pudo escribir en el Simulador: " : "Se reintenta en el Simulador: ")
-                + vf.ultimoError();
+        boolean final_ = vf.intentos() >= VentasDAO.MAX_INTENTOS;
+        String aviso = (final_ ? "No se pudo escribir en el Simulador: " : "Se reintenta en el Simulador: ") + vf.ultimoError();
+        // Minor-6: una quitada sin marca atascada sale volviéndola a quitar (se da por borrada si su marca sigue sin aparecer)
+        if (final_ && vf.estado() == VentaFila.EstadoFila.BORRAR && Volcador.MSG_MARCA_PERDIDA.equals(vf.ultimoError()))
+            aviso += ". Si su fila ya no está en el Simulador, vuelve a quitar la línea: se da por quitada sin tocar ninguna otra fila";
+        return aviso;
     }
 
     /** La fila de una posible fila equivocada: «N» (la única que se sabe) o «escrita/marca» (Minor-2: se escribió en una y la fila

@@ -796,6 +796,18 @@ class VentasSimuladorControllerTest {
     }
 
     /** Minor-4 (2.ª ronda): un complemento por borrar que sale en la vista (atascado) lo dice con porBorrar; los demás no. */
+    /** Minor-6 (2.ª ronda): una línea quitada que se atasca porque no se encuentra su marca dice cómo salir: volver a quitarla. */
+    @Test void unaQuitadaSinMarcaEnErrorFinalDiceQueSePuedeVolverAQuitar() {
+        VentaFila vf = new VentaFila(12, 4, PEDIDO, 7, "i13128AzulA", 1, 1, VentaFila.EstadoFila.BORRAR, "i13128AzulA", 1, AHORA,
+                VentasDAO.MAX_INTENTOS, null, null, null, Volcador.MSG_MARCA_PERDIDA);
+        String aviso = VentasSimuladorController.avisoHoja(vf);
+        assertTrue(aviso.startsWith("No se pudo escribir en el Simulador: " + Volcador.MSG_MARCA_PERDIDA), aviso);
+        assertTrue(aviso.contains("vuelve a quitar la línea"), aviso);
+        VentaFila reintento = new VentaFila(12, 4, PEDIDO, 7, "i13128AzulA", 1, 1, VentaFila.EstadoFila.BORRAR, "i13128AzulA", 1, AHORA,
+                1, null, null, null, Volcador.MSG_MARCA_PERDIDA);
+        assertFalse(VentasSimuladorController.avisoHoja(reintento).contains("vuelve a quitar"));
+    }
+
     @Test void unComplementoPorBorrarSaleConPorBorrar() {
         pedidoErp(cabeceraErp(null, false), List.of(conAviso(12, null, "GLS24", VentaFila.EstadoFila.BORRAR, true, 0, "H", "3", null),
                 conAviso(14, null, "12M10", VentaFila.EstadoFila.EN_HOJA, false, 0, null, null, null),

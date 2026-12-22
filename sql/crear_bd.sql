@@ -918,7 +918,8 @@ CREATE TABLE Venta_fila (
     ULTIMO_ERROR    VARCHAR(200) NULL,
     CONFLICTO_EN    DATETIME NULL,
     CONFLICTO_HOJA  VARCHAR(60) NULL,
-    CONFLICTO_COL   CHAR(1) NULL,                     -- G o H
+    CONFLICTO_COL   CHAR(1) NULL,                     -- A, G, H, L, M o * (posible fila equivocada)
+    FORZAR_BORRADO  TINYINT(1) NOT NULL DEFAULT 0,    -- 1 = una persona la volvió a quitar sin encontrarse su marca
     CREADO_EN       DATETIME NOT NULL,
     CREADO_USU      INT NULL,
     UNIQUE KEY uk_venta_fila_fila (ID_FILA),
