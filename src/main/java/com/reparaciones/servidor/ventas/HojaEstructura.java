@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -34,6 +36,9 @@ public class HojaEstructura {
     static final Map<String, Integer> COLUMNAS_FILA_NUEVA = Map.of("A", 0, "B", 1, "C", 2, "D", 3, "F", 5, "G", 6, "H", 7);
     static final String FORMATO_FECHA = "d/m/yyyy";
     private static final LocalDate EPOCA_SHEETS = LocalDate.of(1899, 12, 30);
+    /** A partir de aquí la búsqueda de marcas sale en INFO (por debajo, en DEBUG). */
+    static final long MS_MARCAS_LENTA = 1000;
+    private static final Logger log = LoggerFactory.getLogger(HojaEstructura.class);
 
     private final ClienteSheetsEscritura cliente;
     private final ObjectMapper json = new ObjectMapper();
@@ -52,6 +57,17 @@ public class HojaEstructura {
      *  ausente es 0. Un ID_VFILA con dos marcas en esta pestaña (p. ej. una fila copiada a mano arrastra la marca) es ambiguo:
      *  va en {@link Marcas#ambiguas()} con todas sus filas (nunca como «no está»), para que el ERP no toque ninguna. */
     public Marcas marcas(String hoja, int idPestana) throws IOException, InterruptedException {
+        long t0 = System.nanoTime();
+        Marcas m = buscarMarcas(hoja, idPestana);
+        long ms = (System.nanoTime() - t0) / 1_000_000;
+        // Medida del guion de preprod: lo normal va en DEBUG; una búsqueda lenta o con marcas repetidas, en INFO
+        if (ms >= MS_MARCAS_LENTA || !m.ambiguas().isEmpty())
+            log.info("Ventas: búsqueda de marcas en {} ms ({} filas marcadas, {} marcas repetidas)", ms, m.filas().size(), m.ambiguas().size());
+        else log.debug("Ventas: búsqueda de marcas en {} ms ({} filas marcadas)", ms, m.filas().size());
+        return m;
+    }
+
+    private Marcas buscarMarcas(String hoja, int idPestana) throws IOException, InterruptedException {
         ObjectNode cuerpo = json.createObjectNode();
         cuerpo.putArray("dataFilters").addObject().putObject("developerMetadataLookup").put("metadataKey", CLAVE_MARCA);
         JsonNode r = cliente.pedir(HttpRequest.newBuilder(URI.create(ClienteSheetsEscritura.API + ClienteSheetsEscritura.codificar(hoja)

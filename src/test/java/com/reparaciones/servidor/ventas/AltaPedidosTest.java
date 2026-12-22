@@ -551,6 +551,23 @@ class AltaPedidosTest {
         verify(dao, never()).quererBorrar(anyInt(), any());
     }
 
+    @Test void unaNotaEnLaLNoEsUnImeiYLaLineaSeQuita() {
+        // La L lleva IMEI o una nota («Llega 29»): solo 15 cifras cuentan como IMEI (SincroSimulador.esImei)
+        pedidoDelErp();
+        when(dao.pedido(PEDIDO)).thenReturn(new VentasDAO.Abiertos(
+                List.of(new VentasDAO.PedidoAbierto(ID_VENTA, PEDIDO, CLIENTE, HOY.minusDays(1), "ERP", null, null, null, null, null, null,
+                        null, false)),
+                Map.of(ID_VENTA, List.of(
+                        new VentasDAO.LineaAbierta(new EstadoLinea(101, ID_VENTA, PEDIDO, MOVIL, 1, "Llega 29", false, null, null, null,
+                                null, 0, null, null, null), null, null, null),
+                        new VentasDAO.LineaAbierta(new EstadoLinea(102, ID_VENTA, PEDIDO, MOVIL, 2, null, false, "rev", null, null,
+                                null, 0, null, null, null), null, null, null))),
+                Map.of()));
+        alta.quitar(PEDIDO, 21, 3);
+        alta.quitar(PEDIDO, 22, 3);
+        verify(dao, times(2)).quererBorrar(anyInt(), any());
+    }
+
     @Test void editarQuitandoUnMovilConImeiPicadoEs409SinEscribirNada() {
         pedidoDelErp();
         conImeiPicado(102, "359000000000001");

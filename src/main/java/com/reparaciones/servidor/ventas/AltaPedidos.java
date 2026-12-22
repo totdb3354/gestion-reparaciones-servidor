@@ -301,12 +301,13 @@ public class AltaPedidos {
         return e != null && (Boolean.TRUE.equals(e.okErp()) || e.okHoja());
     }
 
-    /** Un móvil con IMEI: picado en su Pedido_fila ({@code picados}, por ID_FILA) o puesto en su Venta_linea (L del ERP o de la hoja). */
+    /** Un móvil con IMEI: picado en su Pedido_fila ({@code picados}, por ID_FILA) o puesto en su Venta_linea (L del ERP o de la hoja).
+     *  La L lleva un IMEI o una nota («Llega 29», «rev»): solo cuenta un IMEI ({@link SincroSimulador#esImei}); una nota no bloquea. */
     private static boolean conImei(VentaFila f, Map<Integer, EstadoLinea> lineas, Set<Integer> picados) {
         if (!f.esMovil()) return false;
         if (picados != null && picados.contains(f.idFila())) return true;
         EstadoLinea e = lineas.get(f.idFila());
-        return e != null && ((e.lErp() != null && !e.lErp().isBlank()) || (e.lHoja() != null && !e.lHoja().isBlank()));
+        return e != null && (SincroSimulador.esImei(e.lErp()) || SincroSimulador.esImei(e.lHoja()));
     }
 
     private static void exigirSinOk(VentaFila f, Map<Integer, EstadoLinea> lineas, Set<Integer> picados) {
