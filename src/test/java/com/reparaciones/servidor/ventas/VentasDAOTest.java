@@ -126,16 +126,32 @@ class VentasDAOTest {
     @Test void pendientesPideSoloLasQueTocaIntentarSinLasDeErrorFinal() {
         dao.pendientes(200, AHORA);
         verify(jdbc).query(contains("WHERE l.PENDIENTE_DESDE IS NOT NULL AND l.CONFLICTO_EN IS NULL AND l.INTENTOS < 10"
-                        + " AND (l.ULTIMO_INTENTO IS NULL OR l.ULTIMO_INTENTO <= TIMESTAMPADD(SECOND, -LEAST(20 << LEAST(GREATEST(l.INTENTOS - 1, 0), 7), 1800), ?))"
+                        + VentasDAO.SIN_FILA_EN_CONFLICTO + " AND (l.ULTIMO_INTENTO IS NULL OR l.ULTIMO_INTENTO <= TIMESTAMPADD(SECOND, -LEAST(20 << LEAST(GREATEST(l.INTENTOS - 1, 0), 7), 1800), ?))"
                         + " ORDER BY l.INTENTOS, l.PENDIENTE_DESDE LIMIT ?"),
                 any(RowMapper.class), eq(Timestamp.valueOf(AHORA)), eq(200));
     }
 
+    /** I-3: cuenta las líneas y las filas del ERP en la cola (sin conflicto ni error final); una línea cuya fila del ERP está en
+     *  conflicto no cuenta (no se escribe). */
     @Test void contarPendientesCuentaLasDeLaColaSinErrorFinal() {
         when(jdbc.queryForObject(anyString(), eq(Integer.class))).thenReturn(4);
         assertEquals(4, dao.contarPendientes());
-        verify(jdbc).queryForObject("SELECT COUNT(*) FROM Venta_linea WHERE PENDIENTE_DESDE IS NOT NULL AND CONFLICTO_EN IS NULL AND INTENTOS < 10",
+        verify(jdbc).queryForObject("SELECT (SELECT COUNT(*) FROM Venta_linea l WHERE l.PENDIENTE_DESDE IS NOT NULL AND l.CONFLICTO_EN IS NULL"
+                + " AND l.INTENTOS < 10 AND NOT EXISTS (SELECT 1 FROM Venta_fila vf WHERE vf.ID_FILA = l.ID_FILA AND vf.CONFLICTO_EN IS NOT NULL))"
+                + " + (SELECT COUNT(*) FROM Venta_fila f WHERE f.PENDIENTE_DESDE IS NOT NULL AND f.CONFLICTO_EN IS NULL AND f.INTENTOS < 10)",
                 Integer.class);
+    }
+
+    /** I-3: las celdas (L/M/R) de una línea cuya fila del ERP está en conflicto no se escriben (p. ej. la G cambiada a mano: el IMEI
+     *  y el OK de un modelo irían a una fila que dice otro). */
+    @Test void pendientesNoTraeLasLineasConSuFilaDelErpEnConflicto() {
+        assertTrue(VentasDAO.SQL_PENDIENTES.contains(
+                " AND NOT EXISTS (SELECT 1 FROM Venta_fila vf WHERE vf.ID_FILA = l.ID_FILA AND vf.CONFLICTO_EN IS NOT NULL)"));
+    }
+
+    /** I-3: la vista necesita el detalle del conflicto y el último error de cada Venta_fila. */
+    @Test void filasDeVentaTraenElConflictoYElUltimoError() {
+        assertTrue(VentasDAO.SQL_FILAS_VENTA.contains("f.CONFLICTO_EN, f.CONFLICTO_COL, f.CONFLICTO_HOJA, f.ULTIMO_ERROR FROM Venta_fila f"));
     }
 
     @Test void reintentarVuelveAPonerLaLineaEnLaCola() {
@@ -471,6 +487,14 @@ class VentasDAOTest {
         dao.quererCambiar(3, "i15-256", 2, AHORA);
         verify(jdbc).update(and(startsWith("UPDATE Venta_fila SET SKU = ?, CANTIDAD = ?"), contains("COALESCE(PENDIENTE_DESDE, ?)")),
                 eq("i15-256"), eq(2), eq(Timestamp.valueOf(AHORA)), eq(3));
+    }
+
+    /** I-3: lo que pide una persona vuelve a intentarse desde cero: sin conflicto ni último error (si no, la fila no salía nunca de
+     *  la cola de conflictos). */
+    @Test void quererBorrarYQuererCambiarLimpianElConflictoYElError() {
+        String limpia = "CONFLICTO_EN = NULL, CONFLICTO_HOJA = NULL, CONFLICTO_COL = NULL, ULTIMO_ERROR = NULL";
+        assertTrue(VentasDAO.SQL_QUERER_BORRAR.contains(limpia), VentasDAO.SQL_QUERER_BORRAR);
+        assertTrue(VentasDAO.SQL_QUERER_CAMBIAR.contains(limpia), VentasDAO.SQL_QUERER_CAMBIAR);
     }
 
     @Test void borrarFilaSoloSiEstaEnCrear() {

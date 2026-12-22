@@ -691,4 +691,62 @@ class VentasSimuladorControllerTest {
         assertNull(c.get(0).idVFila());
         assertEquals("GLS24", c.get(0).sku());
     }
+
+    // ---- I-3: el conflicto o el error de la fila del ERP, en la vista ----
+
+    private static VentaFila conAviso(int idVFila, Integer idFila, String sku, VentaFila.EstadoFila estado, boolean pendiente, int intentos,
+                                      String col, String hoja, String error) {
+        return new VentaFila(idVFila, 4, PEDIDO, idFila, sku, 1, idVFila, estado, sku, 1, pendiente ? HOY.atStartOfDay() : null,
+                intentos, col == null ? null : HOY.atStartOfDay(), col, hoja, error);
+    }
+
+    @Test void unaLineaConSuFilaDelErpEnConflictoLlevaElAviso() {
+        pedidoErp(cabeceraErp(null, false), List.of(conAviso(11, 7, "i13128AzulA", VentaFila.EstadoFila.EN_HOJA, true, 0, "G", "i14128NegroA",
+                null)), List.of(), linea(7, null, false, null, null));
+        String aviso = controller.pedidoVista(PEDIDO).lineas().get(0).avisoHoja();
+        assertNotNull(aviso);
+        assertTrue(aviso.contains("columna G"), aviso);
+        assertFalse(aviso.contains("i14128NegroA"), "sin lo que hay en la hoja");
+    }
+
+    @Test void unaPosibleFilaEquivocadaDiceLaFila() {
+        pedidoErp(cabeceraErp(null, false), List.of(conAviso(11, 7, "i13128AzulA", VentaFila.EstadoFila.BORRAR, true, 0, "*", "41", null)),
+                List.of(), linea(7, null, false, null, null));
+        String aviso = controller.pedidoVista(PEDIDO).lineas().get(0).avisoHoja();
+        assertTrue(aviso.contains("fila equivocada") && aviso.contains("41"), aviso);
+    }
+
+    @Test void unaLineaConErrorFinalOReintentandoLlevaElUltimoError() {
+        pedidoErp(cabeceraErp(null, false), List.of(conAviso(11, 7, "i13128AzulA", VentaFila.EstadoFila.CREAR, true, VentasDAO.MAX_INTENTOS,
+                null, null, "No se encuentra el pedido de esta fila en el ERP")), List.of(), linea(7, null, false, null, null));
+        String fin = controller.pedidoVista(PEDIDO).lineas().get(0).avisoHoja();
+        assertTrue(fin.startsWith("No se pudo escribir en el Simulador") && fin.contains("No se encuentra el pedido"), fin);
+
+        pedidoErp(cabeceraErp(null, false), List.of(conAviso(11, 7, "i13128AzulA", VentaFila.EstadoFila.CREAR, true, 2,
+                null, null, "Escrito pero no se confirma")), List.of(), linea(7, null, false, null, null));
+        String reintento = controller.pedidoVista(PEDIDO).lineas().get(0).avisoHoja();
+        assertTrue(reintento.startsWith("Se reintenta") && reintento.contains("Escrito pero no se confirma"), reintento);
+    }
+
+    @Test void sinConflictoNiErrorNoHayAviso() {
+        pedidoErp(cabeceraErp(null, false), List.of(conAviso(11, 7, "i13128AzulA", VentaFila.EstadoFila.EN_HOJA, false, 0, null, null,
+                "Escrito pero no se confirma")), List.of(), linea(7, null, false, null, null));
+        // ya escrita (sin pendiente): el error viejo no se enseña
+        assertNull(controller.pedidoVista(PEDIDO).lineas().get(0).avisoHoja());
+        pedidoConLineas(null, linea(7, null, false, null, null));
+        filas(fila(7, null, null, null, null));
+        assertNull(controller.pedidoVista(PEDIDO).lineas().get(0).avisoHoja(), "pedido que no es del ERP");
+    }
+
+    /** Un complemento por borrar no sale, salvo que esté en conflicto o en error final: así se ve y se puede volver a quitar. */
+    @Test void unComplementoPorBorrarEnConflictoSaleConSuAviso() {
+        pedidoErp(cabeceraErp(null, false), List.of(conAviso(12, null, "GLS24", VentaFila.EstadoFila.BORRAR, true, 0, "H", "3", null),
+                conAviso(13, null, "GLS72", VentaFila.EstadoFila.BORRAR, true, 1, null, null, "Escrito pero no se confirma"),
+                conAviso(14, null, "12M10", VentaFila.EstadoFila.EN_HOJA, true, 0, "G", "12M20", null)), List.of(),
+                linea(7, null, false, null, null));
+        List<ComplementoVista> c = controller.pedidoVista(PEDIDO).complementos();
+        assertEquals(List.of("GLS24", "12M10"), c.stream().map(ComplementoVista::sku).toList());
+        assertTrue(c.get(0).avisoHoja().contains("columna H"), c.get(0).avisoHoja());
+        assertTrue(c.get(1).avisoHoja().contains("columna G"), c.get(1).avisoHoja());
+    }
 }

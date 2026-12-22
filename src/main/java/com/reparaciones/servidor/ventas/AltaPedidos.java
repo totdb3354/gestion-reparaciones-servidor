@@ -233,14 +233,16 @@ public class AltaPedidos {
     /** Quita una línea sin OK ni IMEI picado (409 si lo tiene: «Quita antes el IMEI de la línea»): la deja en BORRAR (CREAR o
      *  EN_HOJA). Cuando el volcador la da por borrada, la Pedido_fila del móvil se cierra conservando el IMEI que tenga (solo
      *  CERRADA_EN; con el control de arriba, normalmente ninguno) y la pasada de reservas suelta su reserva (Reservas: una fila
-     *  del Simulador cerrada sin IMEI se suelta como CANCELADA). Una ya quitada no hace nada. */
+     *  del Simulador cerrada sin IMEI se suelta como CANCELADA). Una ya quitada no hace nada, salvo si su borrado quedó en
+     *  conflicto o en error final: se vuelve a pedir desde cero (con los mismos controles). */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void quitar(String orderId, int idVFila, Integer idUsu) {
         LocalDateTime ahora = LocalDateTime.now(clock);
         Editable p = editable(orderId);
         VentaFila f = p.filas().stream().filter(x -> x.idVFila() == idVFila).findFirst()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, MSG_LINEA_NO_ESTA));
-        if (!viva(f)) return;
+        // una ya quitada no hace nada, salvo si su borrado en la hoja quedó en conflicto o en error final: se vuelve a pedir
+        if (!viva(f) && !borradoAtascado(f)) return;
         exigirSinOk(f, p.lineas(), f.esMovil() ? conImeiPicado(p.orderId()) : Set.of());
         quitarFila(f, ahora);
         log.info("Ventas: línea {} quitada del pedido del ERP (ID_VENTA {})", idVFila, p.idVenta());
@@ -292,6 +294,11 @@ public class AltaPedidos {
     /** Escrita o por escribir en la hoja (no quitada). */
     private static boolean viva(VentaFila f) {
         return f.estado() == VentaFila.EstadoFila.CREAR || f.estado() == VentaFila.EstadoFila.EN_HOJA;
+    }
+
+    /** Quitada, pero su borrado en la hoja está en conflicto o agotó los intentos: no sigue sola. */
+    private static boolean borradoAtascado(VentaFila f) {
+        return f.estado() == VentaFila.EstadoFila.BORRAR && (f.conflictoEn() != null || f.intentos() >= VentasDAO.MAX_INTENTOS);
     }
 
     /** Un móvil con el OK pedido en el ERP o puesto en la hoja; un complemento nunca lo tiene. */

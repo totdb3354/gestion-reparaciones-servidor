@@ -100,11 +100,16 @@ public class VentasDAO {
     static final String SQL_ESTADOS = "SELECT l.ID_FILA, l.ID_VENTA, v.ORDER_ID, l.SKU, l.ORDEN_SKU, l.L_HOJA, l.OK_HOJA, l.L_ERP, l.OK_ERP, l.OK_EN,"
             + " l.PENDIENTE_DESDE, l.INTENTOS, l.CONFLICTO_EN, l.CONFLICTO_HOJA, l.CONFLICTO_COL FROM Venta_linea l JOIN Venta_pedido v ON v.ID_VENTA = l.ID_VENTA";
     /** Las que toca intentar ya: sin conflicto, sin error final y pasada la espera creciente desde el ultimo fallo. */
+    /** Una linea cuya fila del ERP (Venta_fila) esta en conflicto no se escribe: su fila puede no ser la que dice el ERP (p. ej. la G
+     *  cambiada a mano). */
+    static final String SIN_FILA_EN_CONFLICTO = " AND NOT EXISTS (SELECT 1 FROM Venta_fila vf WHERE vf.ID_FILA = l.ID_FILA AND vf.CONFLICTO_EN IS NOT NULL)";
     static final String SQL_PENDIENTES = SQL_ESTADOS + " WHERE l.PENDIENTE_DESDE IS NOT NULL AND l.CONFLICTO_EN IS NULL AND l.INTENTOS < " + MAX_INTENTOS
-            + " AND " + espera("l")
+            + SIN_FILA_EN_CONFLICTO + " AND " + espera("l")
             + " ORDER BY l.INTENTOS, l.PENDIENTE_DESDE LIMIT ?";
-    static final String SQL_CONTAR_PENDIENTES = "SELECT COUNT(*) FROM Venta_linea WHERE PENDIENTE_DESDE IS NOT NULL AND CONFLICTO_EN IS NULL"
-            + " AND INTENTOS < " + MAX_INTENTOS;
+    /** Las lineas y las filas del ERP en la cola de volcado, sin conflicto ni error final. */
+    static final String SQL_CONTAR_PENDIENTES = "SELECT (SELECT COUNT(*) FROM Venta_linea l WHERE l.PENDIENTE_DESDE IS NOT NULL AND l.CONFLICTO_EN IS NULL"
+            + " AND l.INTENTOS < " + MAX_INTENTOS + SIN_FILA_EN_CONFLICTO + ")"
+            + " + (SELECT COUNT(*) FROM Venta_fila f WHERE f.PENDIENTE_DESDE IS NOT NULL AND f.CONFLICTO_EN IS NULL AND f.INTENTOS < " + MAX_INTENTOS + ")";
     static final String SQL_ESPERA = "UPDATE Venta_pedido SET EN_ESPERA_EN = ?, EN_ESPERA_USU = ? WHERE ORDER_ID = ?";
     static final String SQL_NOTA = "UPDATE Venta_pedido SET NOTA = ? WHERE ORDER_ID = ?";
     static final String SQL_ID_VENTA_DE_FILA = "SELECT ID_VENTA FROM Venta_linea WHERE ID_FILA = ?";
@@ -133,7 +138,8 @@ public class VentasDAO {
     static final String SQL_CREAR_FILA = "INSERT INTO Venta_fila (ID_VENTA, ID_FILA, SKU, CANTIDAD, ORDEN, ESTADO, PENDIENTE_DESDE, CREADO_EN, CREADO_USU)"
             + " VALUES (?, ?, ?, ?, ?, 'CREAR', ?, ?, ?)";
     static final String SQL_FILAS_VENTA = "SELECT f.ID_VFILA, f.ID_VENTA, v.ORDER_ID, f.ID_FILA, f.SKU, f.CANTIDAD, f.ORDEN, f.ESTADO, f.SKU_HOJA,"
-            + " f.CANTIDAD_HOJA, f.PENDIENTE_DESDE, f.INTENTOS, f.CONFLICTO_EN FROM Venta_fila f JOIN Venta_pedido v ON v.ID_VENTA = f.ID_VENTA";
+            + " f.CANTIDAD_HOJA, f.PENDIENTE_DESDE, f.INTENTOS, f.CONFLICTO_EN, f.CONFLICTO_COL, f.CONFLICTO_HOJA, f.ULTIMO_ERROR FROM Venta_fila f"
+            + " JOIN Venta_pedido v ON v.ID_VENTA = f.ID_VENTA";
     static final String SQL_FILAS_DE_VENTA = SQL_FILAS_VENTA + " WHERE f.ID_VENTA = ? ORDER BY f.ORDEN, f.ID_VFILA";
     static final String SQL_ESTRUCTURA_PENDIENTE = SQL_FILAS_VENTA + " WHERE f.PENDIENTE_DESDE IS NOT NULL AND f.CONFLICTO_EN IS NULL AND f.INTENTOS < "
             + MAX_INTENTOS + " AND " + espera("f") + " ORDER BY f.ID_VENTA, f.ORDEN LIMIT ?";
@@ -159,10 +165,13 @@ public class VentasDAO {
     static final String SQL_LINEA_SIN_PENDIENTE = "UPDATE Venta_linea SET PENDIENTE_DESDE = NULL WHERE ID_FILA = ?";
     static final String SQL_IDFILAS_QUITADAS = "SELECT ID_FILA FROM Venta_fila WHERE ESTADO IN ('BORRAR', 'BORRADA') AND ID_FILA IN (%s)";
     static final String SQL_VFILAS_BORRADAS = "SELECT ID_VFILA FROM Venta_fila WHERE ESTADO = 'BORRADA' AND ID_VFILA IN (%s)";
+    // Lo que pide una persona (quitar, cambiar) vuelve a intentarse desde cero: sin conflicto ni ultimo error.
     static final String SQL_QUERER_BORRAR = "UPDATE Venta_fila SET ESTADO = 'BORRAR', PENDIENTE_DESDE = COALESCE(PENDIENTE_DESDE, ?),"
-            + " INTENTOS = 0, ULTIMO_INTENTO = NULL WHERE ID_VFILA = ?";
+            + " INTENTOS = 0, ULTIMO_INTENTO = NULL, CONFLICTO_EN = NULL, CONFLICTO_HOJA = NULL, CONFLICTO_COL = NULL, ULTIMO_ERROR = NULL"
+            + " WHERE ID_VFILA = ?";
     static final String SQL_QUERER_CAMBIAR = "UPDATE Venta_fila SET SKU = ?, CANTIDAD = ?, PENDIENTE_DESDE = COALESCE(PENDIENTE_DESDE, ?),"
-            + " INTENTOS = 0, ULTIMO_INTENTO = NULL WHERE ID_VFILA = ?";
+            + " INTENTOS = 0, ULTIMO_INTENTO = NULL, CONFLICTO_EN = NULL, CONFLICTO_HOJA = NULL, CONFLICTO_COL = NULL, ULTIMO_ERROR = NULL"
+            + " WHERE ID_VFILA = ?";
     static final String SQL_BORRAR_FILA = "DELETE FROM Venta_fila WHERE ID_VFILA = ? AND ESTADO = 'CREAR'";
     static final String SQL_ADOPTAR_HOJA = "UPDATE Venta_fila SET SKU = ?, SKU_HOJA = ?, CANTIDAD = ?, CANTIDAD_HOJA = ? WHERE ID_VFILA = ?";
     static final String SQL_FALLO_FILA = "UPDATE Venta_fila SET INTENTOS = INTENTOS + 1, ULTIMO_ERROR = ?, ULTIMO_INTENTO = ? WHERE ID_VFILA = ?";
@@ -215,7 +224,8 @@ public class VentasDAO {
                 rs.getObject("ID_FILA") == null ? null : rs.getInt("ID_FILA"), rs.getString("SKU"), rs.getInt("CANTIDAD"), rs.getInt("ORDEN"),
                 VentaFila.EstadoFila.valueOf(rs.getString("ESTADO")), rs.getString("SKU_HOJA"),
                 rs.getObject("CANTIDAD_HOJA") == null ? null : rs.getInt("CANTIDAD_HOJA"), dt(rs.getTimestamp("PENDIENTE_DESDE")),
-                rs.getInt("INTENTOS"), dt(rs.getTimestamp("CONFLICTO_EN")));
+                rs.getInt("INTENTOS"), dt(rs.getTimestamp("CONFLICTO_EN")), rs.getString("CONFLICTO_COL"), rs.getString("CONFLICTO_HOJA"),
+                rs.getString("ULTIMO_ERROR"));
     }
 
     private static LocalDateTime dt(Timestamp t) {
@@ -295,7 +305,7 @@ public class VentasDAO {
         return jdbc.query(SQL_PENDIENTES, ESTADO, ts(ahora), tope);
     }
 
-    /** Lineas en la cola de volcado (esperando o no), sin las de conflicto ni las de error final. */
+    /** Lineas y filas del ERP en la cola de volcado (esperando o no), sin las de conflicto ni las de error final. */
     public int contarPendientes() {
         Integer n = jdbc.queryForObject(SQL_CONTAR_PENDIENTES, Integer.class);
         return n == null ? 0 : n;

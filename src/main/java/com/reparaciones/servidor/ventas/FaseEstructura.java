@@ -254,7 +254,7 @@ final class FaseEstructura {
         String n = numeros.get(f.idVenta());
         if (n == null) return f;
         return new VentaFila(f.idVFila(), f.idVenta(), n, f.idFila(), f.sku(), f.cantidad(), f.orden(), f.estado(), f.skuHoja(),
-                f.cantidadHoja(), f.pendienteDesde(), f.intentos(), f.conflictoEn());
+                f.cantidadHoja(), f.pendienteDesde(), f.intentos(), f.conflictoEn(), f.conflictoCol(), f.conflictoHoja(), f.ultimoError());
     }
 
     /** Apunta un paso sin operación. Una fila por crear ya marcada solo se da por buena con su Order id en la A (si no, conflicto

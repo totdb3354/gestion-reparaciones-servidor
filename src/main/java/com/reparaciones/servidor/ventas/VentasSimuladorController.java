@@ -439,7 +439,7 @@ public class VentasSimuladorController {
             // una BORRADA se queda asi para siempre: no consume pareja (taparia un complemento igual que se ponga luego a mano)
             if (vf.esMovil() || vf.estado() == VentaFila.EstadoFila.BORRADA) continue;
             if (vf.estado() == VentaFila.EstadoFila.CREAR) {
-                propios.add(new ComplementoVista(vf.sku(), vf.cantidad(), null, vf.idVFila(), true));
+                propios.add(new ComplementoVista(vf.sku(), vf.cantidad(), null, vf.idVFila(), true, avisoHoja(vf)));
                 continue;
             }
             String skuHoja = (vf.skuHoja() != null ? vf.skuHoja() : vf.sku()).strip().toUpperCase(Locale.ROOT);
@@ -449,14 +449,44 @@ public class VentasSimuladorController {
                 if (c.sku() != null && c.sku().strip().toUpperCase(Locale.ROOT).equals(skuHoja)
                         && c.cantidad() != null && c.cantidad() == cantidadHoja) { par = c; break; }
             if (par != null) libres.remove(par);
-            if (vf.estado() == VentaFila.EstadoFila.BORRAR) continue;
-            propios.add(new ComplementoVista(vf.sku(), vf.cantidad(), par == null ? null : par.precio(), vf.idVFila(), false));
+            String aviso = avisoHoja(vf);
+            // uno por borrar no sale, salvo con aviso (conflicto o error final): se ve y se puede volver a quitar
+            if (vf.estado() == VentaFila.EstadoFila.BORRAR && (aviso == null || !atascada(vf))) continue;
+            propios.add(new ComplementoVista(vf.sku(), vf.cantidad(), par == null ? null : par.precio(), vf.idVFila(), false, aviso));
         }
         List<ComplementoVista> r = new ArrayList<>();
         for (VentasDAO.Complemento c : leidos)
-            if (libres.contains(c)) r.add(new ComplementoVista(c.sku(), c.cantidad(), c.precio(), null, false));
+            if (libres.contains(c)) r.add(new ComplementoVista(c.sku(), c.cantidad(), c.precio(), null, false, null));
         r.addAll(propios);
         return r;
+    }
+
+    /** Texto corto si la fila del ERP está en conflicto con la hoja (no se reintenta sola: lo mira una persona) o pendiente con un
+     *  error (se reintenta o agotó los intentos); nulo si no hay nada que avisar. No lleva lo que hay en la hoja, salvo el número
+     *  de fila de una posible fila equivocada. */
+    static String avisoHoja(VentaFila vf) {
+        if (vf == null || vf.estado() == VentaFila.EstadoFila.BORRADA) return null;
+        if (vf.conflictoEn() != null) {
+            String col = vf.conflictoCol() == null ? "" : vf.conflictoCol();
+            String que = switch (col) {
+                case "A" -> "su fila tiene otro Order id (columna A)";
+                case "G" -> "su fila tiene otro SKU (columna G), cambiado a mano";
+                case "H" -> "su fila tiene otra cantidad (columna H), cambiada a mano";
+                case "L" -> "su fila tiene un IMEI (columna L)";
+                case "M" -> "su fila tiene el OK (columna M)";
+                case "*" -> "posible fila equivocada" + (vf.conflictoHoja() == null ? "" : " (fila " + vf.conflictoHoja() + ")");
+                default -> "su fila no es como la espera el ERP";
+            };
+            return "Conflicto con el Simulador: " + que + ". Revisar a mano.";
+        }
+        if (!vf.pendiente() || vf.ultimoError() == null) return null;
+        return (vf.intentos() >= VentasDAO.MAX_INTENTOS ? "No se pudo escribir en el Simulador: " : "Se reintenta en el Simulador: ")
+                + vf.ultimoError();
+    }
+
+    /** En conflicto o con los intentos agotados: no sigue sola. */
+    private static boolean atascada(VentaFila vf) {
+        return vf.conflictoEn() != null || vf.intentos() >= VentasDAO.MAX_INTENTOS;
     }
 
     /** Numero de pedido de mayor a menor; los que no son un numero, detras (y entre ellos, de mayor a menor como texto). */
@@ -479,7 +509,8 @@ public class VentasSimuladorController {
         return new LineaVentaVista(f, nota(e), ok(e), e.okEn(), e.pendiente(), e.pendienteDesde(), e.intentos(), l.ultimoError(),
                 e.enConflicto() ? e.conflictoCol() : null, e.enConflicto() ? e.conflictoHoja() : null, conflictoErp,
                 l.avisoPrecio(), l.precio(), errorFinal(e), vf == null ? null : vf.idVFila(),
-                vf != null && vf.estado() == VentaFila.EstadoFila.CREAR, vf != null && vf.estado() == VentaFila.EstadoFila.BORRAR);
+                vf != null && vf.estado() == VentaFila.EstadoFila.CREAR, vf != null && vf.estado() == VentaFila.EstadoFila.BORRAR,
+                avisoHoja(vf));
     }
 
     /** Lo que hay en la L si no es un IMEI: la del ERP si la ha tocado; si no, la de la hoja. */

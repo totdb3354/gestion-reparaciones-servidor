@@ -499,6 +499,37 @@ class AltaPedidosTest {
         esError(404, AltaPedidos.MSG_LINEA_NO_ESTA, () -> alta.quitar(PEDIDO, 99, 3));
     }
 
+    /** I-3: una línea ya quitada cuyo borrado en la hoja quedó en conflicto o en error final se puede volver a quitar (con los mismos
+     *  controles): se vuelve a pedir desde cero. Una ya quitada que sigue su curso no hace nada. */
+    @Test void quitarOtraVezUnaPorBorrarEnConflictoOErrorFinalLaVuelveAPedir() {
+        pedidoDelErp();
+        when(dao.filasDeVenta(ID_VENTA)).thenReturn(List.of(
+                new VentaFila(21, ID_VENTA, PEDIDO, 101, MOVIL, 1, 1, VentaFila.EstadoFila.BORRAR, MOVIL, 1, AHORA.minusHours(1), 0,
+                        AHORA.minusMinutes(5), "G", "i15Pro256NegroA", null),
+                new VentaFila(23, ID_VENTA, PEDIDO, null, "GLS24", 1, 3, VentaFila.EstadoFila.BORRAR, "GLS24", 1, AHORA.minusHours(1),
+                        VentasDAO.MAX_INTENTOS, null, null, null, "Escrito pero no se confirma"),
+                new VentaFila(25, ID_VENTA, PEDIDO, null, "GLS72", 1, 5, VentaFila.EstadoFila.BORRAR, "GLS72", 1, AHORA.minusHours(1),
+                        1, null, null, null, "Escrito pero no se confirma")));
+
+        alta.quitar(PEDIDO, 21, 3);
+        alta.quitar(PEDIDO, 23, 3);
+        alta.quitar(PEDIDO, 25, 3);
+
+        verify(dao).quererBorrar(21, AHORA);
+        verify(dao).quererBorrar(23, AHORA);
+        verify(dao, never()).quererBorrar(eq(25), any());
+    }
+
+    /** I-3: al volver a quitar un móvil en conflicto se exigen los mismos controles (con el OK no se quita). */
+    @Test void quitarOtraVezUnMovilEnConflictoConElOkEs409() {
+        pedidoDelErp("ERP", null, false, true, null);
+        when(dao.filasDeVenta(ID_VENTA)).thenReturn(List.of(
+                new VentaFila(21, ID_VENTA, PEDIDO, 101, MOVIL, 1, 1, VentaFila.EstadoFila.BORRAR, MOVIL, 1, AHORA.minusHours(1), 0,
+                        AHORA.minusMinutes(5), "M", "ok", null)));
+        esError(409, AltaPedidos.MSG_CON_OK, () -> alta.quitar(PEDIDO, 21, 3));
+        verify(dao, never()).quererBorrar(anyInt(), any());
+    }
+
     // ---------------------------------------------------------------- cancelar
 
     @Test void cancelarQuitaLasSinOkYSiNoQuedaNingunaCancelaElPedido() {
