@@ -683,12 +683,14 @@ class VolcadorTest {
 
     @Test void unCambioSoloSeConfirmaSiGYHSeLeenComoSeQuieren() throws Exception {
         VentaFila cambiar = vf(41, 7, "6606", SKU2, 2, 1, VentaFila.EstadoFila.EN_HOJA, SKU, 1, true);
-        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(cambiar));
+        // Minor-7 (2.ª ronda): en conflicto, la fila ya no sale en la cola (SQL_ESTRUCTURA_PENDIENTE excluye CONFLICTO_EN): la pasada
+        // siguiente no la ve. Vuelve cuando una persona pide otra vez el cambio (quererCambiar limpia el conflicto).
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(cambiar), List.of(), List.of(cambiar));
         when(dao.filasDeVenta(7)).thenReturn(List.of(cambiar));
         when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
         TablaHoja antes = tablaE(filaE(2, "6606", SKU, 1, ""));
-        // primera pasada: la hoja no lo tiene al releer; segunda: si
-        leer(antes, antes, antes, tablaE(filaE(2, "6606", SKU2, 2, "")));
+        // primera pasada: la hoja no lo tiene al releer; tercera (ya pedido otra vez): alguien lo dejó a mano como lo quiere el ERP
+        leer(antes, antes, tablaE(filaE(2, "6606", SKU2, 2, "")));
         marcas(Map.of(41, 2));
         Volcador v = volcador(true);
 
@@ -700,8 +702,17 @@ class VolcadorTest {
         verify(dao, never()).falloFila(anyInt(), any(), any());
         verify(dao, never()).enHoja(anyInt(), any(), anyInt());
 
+        // en conflicto no sale en la cola: ni se lee la hoja ni se confirma nada
         v.pasada(AHORA_T.plusSeconds(20));
 
+        verify(sheets, times(2)).leerUltimas(any(), any(), any(), anyInt());
+        verify(estructura, times(1)).aplicar(any(), anyInt(), anyList());
+        verify(dao, never()).enHoja(anyInt(), any(), anyInt());
+
+        // pedido otra vez: la G y la H se leen como las quiere el ERP → se confirma sin escribir
+        v.pasada(AHORA_T.plusSeconds(40));
+
+        verify(estructura, times(1)).aplicar(any(), anyInt(), anyList());
         verify(dao).enHoja(41, SKU2, 2);
     }
 
