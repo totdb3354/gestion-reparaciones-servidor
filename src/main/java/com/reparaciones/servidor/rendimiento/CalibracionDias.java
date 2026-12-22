@@ -120,4 +120,90 @@ public final class CalibracionDias {
         for (int k = 0; k < v7.length; k++) p += d.unidades()[k] * v7[k];
         return p / (d.minutos() / 60);
     }
+
+    /** minutos: m de cada columna; velocidad: s de cada técnico (por su índice); vueltas: las que hicieron falta. */
+    public record Ajuste(double[] minutos, double[] velocidad, int vueltas) {}
+
+    /** Ajuste con velocidad (§3.4) de días con peso (1 en el ajuste completo; las veces que sale en un remuestreo). x: unidades
+     *  de cada día por columna; y: minutos del día; tec: índice del técnico (0..T-1). Empieza en inicio (null: velocidad 1).
+     *  Alterna m por NNLS y s por técnico; normaliza la media de s, ponderada por días, a 1. Para hasta que ningún m cambie
+     *  más de TOLERANCIA o MAX_VUELTAS. Cada vuelta trabaja con las sumas por técnico (Σ x·xᵀ, Σ x·y), no con los días. */
+    static Ajuste ajustar(double[][] x, double[] y, int[] tec, double[] pesos, Ajuste inicio) {
+        int n = y.length, k = n == 0 ? 0 : x[0].length, t = 0;
+        for (int a : tec) t = Math.max(t, a + 1);
+        double[][][] sxx = new double[t][k][k];
+        double[][] sxy = new double[t][k];
+        double[] dias = new double[t];
+        for (int i = 0; i < n; i++) {
+            double w = pesos[i];
+            if (w == 0) continue;
+            int a = tec[i];
+            dias[a] += w;
+            double[] xi = x[i];
+            for (int p = 0; p < k; p++) {
+                if (xi[p] == 0) continue;
+                double wx = w * xi[p];
+                sxy[a][p] += wx * y[i];
+                for (int q = 0; q < k; q++) sxx[a][p][q] += wx * xi[q];
+            }
+        }
+        double[] s = new double[t];
+        Arrays.fill(s, 1);
+        if (inicio != null) System.arraycopy(inicio.velocidad(), 0, s, 0, Math.min(t, inicio.velocidad().length));
+        double[] m = inicio == null ? null : inicio.minutos().clone();
+        int vuelta = 0;
+        while (vuelta < MAX_VUELTAS) {
+            vuelta++;
+            double[][] g = new double[k][k];
+            double[] b = new double[k];
+            for (int a = 0; a < t; a++) {
+                if (dias[a] == 0) continue;
+                double u = 1 / s[a], u2 = u * u;
+                for (int p = 0; p < k; p++) {
+                    b[p] += u * sxy[a][p];
+                    for (int q = 0; q < k; q++) g[p][q] += u2 * sxx[a][p][q];
+                }
+            }
+            double[] nuevo = Nnls.resolver(g, b);
+            for (int a = 0; a < t; a++) {
+                if (dias[a] == 0) continue;
+                double pp = cuadratica(sxx[a], nuevo), py = punto(sxy[a], nuevo);
+                if (pp > 0 && py > 0) s[a] = pp / py;              // y ≈ (x·m)/s → 1/s = Σ y·(x·m) / Σ (x·m)²
+            }
+            double suma = 0, total = 0;
+            for (int a = 0; a < t; a++) { suma += dias[a] * s[a]; total += dias[a]; }
+            double media = total > 0 ? suma / total : 1;
+            if (media > 0) {
+                for (int a = 0; a < t; a++) s[a] /= media;
+                for (int p = 0; p < k; p++) nuevo[p] /= media;       // m/s no cambia
+            }
+            boolean quieto = m != null && cambioRelativo(m, nuevo) <= TOLERANCIA;
+            m = nuevo;
+            if (quieto) break;
+        }
+        return new Ajuste(m == null ? new double[k] : m, s, vuelta);
+    }
+
+    private static double cuadratica(double[][] a, double[] v) {
+        double s = 0;
+        for (int p = 0; p < v.length; p++) for (int q = 0; q < v.length; q++) s += v[p] * a[p][q] * v[q];
+        return s;
+    }
+
+    private static double punto(double[] a, double[] v) {
+        double s = 0;
+        for (int p = 0; p < v.length; p++) s += a[p] * v[p];
+        return s;
+    }
+
+    /** El mayor cambio relativo entre dos vueltas. Las diferencias de 1e-9 o menos no cuentan (columnas en 0). */
+    static double cambioRelativo(double[] antes, double[] ahora) {
+        double max = 0;
+        for (int p = 0; p < antes.length; p++) {
+            double d = Math.abs(ahora[p] - antes[p]);
+            if (d <= 1e-9) continue;
+            max = Math.max(max, d / Math.max(Math.abs(antes[p]), 1e-9));
+        }
+        return max;
+    }
 }

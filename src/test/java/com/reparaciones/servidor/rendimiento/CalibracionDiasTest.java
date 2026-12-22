@@ -92,4 +92,81 @@ class CalibracionDiasTest {
         assertEquals(38, quedan.get(35).unidades()[BAT]);
         assertEquals(19, CalibracionDias.recortar(dias.subList(0, 19)).size());   // con menos de 20 no quita ninguno
     }
+
+    // ── Ajuste con velocidad (§3.4) ──
+
+    /** 7 composiciones (batería, chasis, otro) que se repiten, 3 técnicos uno tras otro. Minutos exactos: m = 20, 66 y 18
+     *  divididos por la velocidad de cada técnico. */
+    static final int[][] COMPOSICIONES = {{6, 5, 5}, {15, 2, 6}, {6, 3, 9}, {12, 2, 6}, {9, 0, 10}, {3, 4, 8}, {10, 1, 12}};
+    static final double[] M = {20, 66, 18};
+
+    record Datos(double[][] x, double[] y, int[] tec, double[] pesos) {}
+
+    static Datos exactos(double[] velocidad) {
+        int n = 210;
+        double[][] x = new double[n][3];
+        double[] y = new double[n], pesos = new double[n];
+        int[] tec = new int[n];
+        for (int i = 0; i < n; i++) {
+            int[] c = COMPOSICIONES[(i / 3) % COMPOSICIONES.length];
+            for (int p = 0; p < 3; p++) x[i][p] = c[p];
+            tec[i] = i % 3;
+            y[i] = (c[0] * M[0] + c[1] * M[1] + c[2] * M[2]) / velocidad[tec[i]];
+            pesos[i] = 1;
+        }
+        return new Datos(x, y, tec, pesos);
+    }
+
+    @Test void recuperaLosMinutosYLaVelocidadDeCadaTecnico() {
+        var d = exactos(new double[]{1.2, 0.8, 1.0});                   // media 1 (mismos días cada uno)
+        var a = CalibracionDias.ajustar(d.x(), d.y(), d.tec(), d.pesos(), null);
+        for (int p = 0; p < 3; p++) assertEquals(M[p], a.minutos()[p], M[p] * 0.01);
+        assertArrayEquals(new double[]{1.2, 0.8, 1.0}, a.velocidad(), 0.01);
+    }
+
+    @Test void conVelocidad1DaLoMismoQueSinVelocidad() {
+        var d = exactos(new double[]{1, 1, 1});
+        var a = CalibracionDias.ajustar(d.x(), d.y(), d.tec(), d.pesos(), null);
+        double[][] g = new double[3][3];
+        double[] b = new double[3];
+        for (int i = 0; i < d.y().length; i++)
+            for (int p = 0; p < 3; p++) {
+                b[p] += d.x()[i][p] * d.y()[i];
+                for (int q = 0; q < 3; q++) g[p][q] += d.x()[i][p] * d.x()[i][q];
+            }
+        assertArrayEquals(Nnls.resolver(g, b), a.minutos(), 1e-6);
+        assertArrayEquals(new double[]{1, 1, 1}, a.velocidad(), 1e-9);
+    }
+
+    @Test void unPesoDe2EsComoRepetirElDia() {
+        Random azar = new Random(5);
+        int n = 60;
+        double[][] x = new double[n][3];
+        double[] y = new double[n], pesos = new double[n];
+        int[] tec = new int[n];
+        for (int i = 0; i < n; i++) {
+            for (int p = 0; p < 3; p++) x[i][p] = 1 + azar.nextInt(8);
+            y[i] = x[i][0] * 20 + x[i][1] * 66 + x[i][2] * 18 + azar.nextGaussian() * 30;
+            tec[i] = i % 3;
+            pesos[i] = 1;
+        }
+        pesos[0] = 2;
+        var conPeso = CalibracionDias.ajustar(x, y, tec, pesos, null);
+        double[][] x2 = Arrays.copyOf(x, n + 1);
+        x2[n] = x[0];
+        double[] y2 = Arrays.copyOf(y, n + 1);
+        y2[n] = y[0];
+        int[] tec2 = Arrays.copyOf(tec, n + 1);
+        tec2[n] = tec[0];
+        double[] unos = new double[n + 1];
+        Arrays.fill(unos, 1);
+        assertArrayEquals(CalibracionDias.ajustar(x2, y2, tec2, unos, null).minutos(), conPeso.minutos(), 1e-9);
+        // desde un resultado ya ajustado, no hace falta más que una vuelta
+        assertEquals(1, CalibracionDias.ajustar(x, y, tec, pesos, conPeso).vueltas());
+    }
+
+    @Test void elCambioRelativoNoCuentaLasColumnasEnCero() {
+        assertEquals(0.0, CalibracionDias.cambioRelativo(new double[]{0, 10}, new double[]{1e-12, 10}));
+        assertEquals(0.1, CalibracionDias.cambioRelativo(new double[]{0, 10}, new double[]{0, 11}), 1e-12);
+    }
 }
