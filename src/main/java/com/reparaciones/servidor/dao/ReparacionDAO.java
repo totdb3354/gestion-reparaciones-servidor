@@ -1,5 +1,6 @@
 package com.reparaciones.servidor.dao;
 
+import com.reparaciones.servidor.security.PropiedadAsignacion;
 import com.reparaciones.servidor.service.CambioTipo;
 import com.reparaciones.servidor.service.TipoTrabajo;
 import com.reparaciones.servidor.model.*;
@@ -1300,8 +1301,21 @@ public class ReparacionDAO {
         jdbc.update("UPDATE Reparacion SET FECHA_FIN = NOW(), ID_CLI = " + CLIENTE_DE_LA_FILA + " WHERE ID_REP = ?", idAP);
     }
 
+    /** Todo o nada: con las filas bloqueadas se comprueba el lote entero antes de cerrar el primero. Solo pulidos (AP…) y
+     *  solo los del técnico que llama, como el resto de escrituras del trabajo propio. */
     @Transactional
-    public void completarPulidoLote(List<String> ids) {
+    public void completarPulidoLote(List<String> ids, int idTec) {
+        for (String idAP : ids) {
+            if (idAP == null || !idAP.startsWith("AP"))
+                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "No es una asignación de pulido: " + idAP);
+            List<Integer> dueno = jdbc.query(
+                    "SELECT ID_TEC FROM Reparacion WHERE ID_REP = ? AND FECHA_FIN IS NULL FOR UPDATE",
+                    (rs, row) -> rs.getInt(1), idAP);
+            if (dueno.isEmpty())
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Pulido ya completado o no existe");
+            if (dueno.get(0) != idTec)
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, PropiedadAsignacion.MSG_NO_ES_TUYA);
+        }
         for (String idAP : ids) completarPulido(idAP);
     }
 
