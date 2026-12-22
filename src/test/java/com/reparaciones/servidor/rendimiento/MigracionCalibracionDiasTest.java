@@ -86,4 +86,42 @@ class MigracionCalibracionDiasTest {
         int renombra = indice(s, "RENAME TABLE Dificultad_puntos_antes_cal TO Dificultad_puntos_cal_devuelta");
         assertTrue(devuelve < marca && marca < columnas && columnas < renombra);
     }
+
+    @Test void laLimpiezaTocaSoloBateriaYCalibrablesYVaDespuesDelPuerto() throws Exception {
+        List<String> s = sentencias(seccion(leer(MIG), "-- 2) Migración"));
+        int limpieza = indice(s, "UPDATE Dificultad_puntos SET MINUTOS = NULL");
+        Matcher m = Pattern.compile("CLAVE IN \\(([^)]*)\\)").matcher(s.get(limpieza));
+        assertTrue(m.find());
+        Set<String> claves = new TreeSet<>();
+        for (String c : m.group(1).split(",")) claves.add(c.strip().replace("'", ""));
+        Set<String> esperadas = new TreeSet<>(CalibracionDias.CALIBRABLES);
+        esperadas.add("bateria");
+        assertEquals(esperadas, claves);
+        for (String x : List.of("glass", "marco", "laser")) assertFalse(claves.contains(x), x);
+        int puerto = indice(s, "UPDATE Dificultad_puntos d JOIN Dificultad_puntos_antes_cal a ON a.CLAVE = d.CLAVE SET");
+        assertTrue(s.get(puerto).contains("'puerto_carga'") || s.get(puerto).contains("WHERE d.CLAVE = 'puerto_carga'"));
+        assertTrue(puerto < limpieza, "el puerto de carga va antes de la limpieza");
+    }
+
+    @Test void laVistaPreviaDeLaMigracionAvisaSiYaSeCalibro() throws Exception {
+        String previa = seccion(leer(MIG), "-- 1) Vista previa");
+        assertTrue(previa.contains("AS ya_calibradas"), previa);
+        assertTrue(previa.contains("MEDIDO IS NOT NULL"), previa);
+        assertTrue(previa.contains("CALCULADO_AT IS NOT NULL"), previa);
+    }
+
+    @Test void laVistaPreviaDeLaVueltaCuentaLaCopiaYComparaLasSeisColumnas() throws Exception {
+        String previa = seccion(leer(VUELTA), "-- 1) Vista previa");
+        assertTrue(previa.contains("AS FILAS_DE_LA_COPIA") && previa.contains("tiene que dar 21"), previa);
+        for (String c : List.of("PUNTOS", "PUNTOS_ERP", "A_MANO", "MINUTOS", "CASOS", "CALCULADO_AT"))
+            assertTrue(previa.contains("d." + c + " <=> a." + c), c);
+        assertFalse(previa.contains("d.PUNTOS <> a.PUNTOS"), previa);
+    }
+
+    @Test void laVueltaAvisaDeBorrarLaCopiaDevueltaYDelErrorDelCliente() throws Exception {
+        String v = leer(VUELTA);
+        assertTrue(v.contains("borrar la vieja a mano"), v);
+        assertTrue(v.contains("El cliente sale con error (código 1) al primer fallo"), v);
+        assertFalse(v.contains("SE PARA en la primera"), v);
+    }
 }

@@ -28,6 +28,15 @@ SELECT COUNT(*) AS copia_ya FROM information_schema.TABLES
 SELECT COUNT(*) AS columnas_ya FROM information_schema.COLUMNS
  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Dificultad_puntos' AND COLUMN_NAME IN ('MEDIDO','MARGEN');   -- 0 la primera vez
 SELECT CLAVE, VALOR FROM Parametro WHERE CLAVE = 'CALIBRACION_MES';                              -- vacío en producción
+-- MEDIDO no existe antes de la primera pasada: se mira solo si la columna está. Glass, marco y láser quedan fuera:
+-- conservan su CALCULADO_AT (lo pone la igualación) y la migración no lo toca.
+SET @ya_calibradas = IF((SELECT COUNT(*) FROM information_schema.COLUMNS
+                          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Dificultad_puntos' AND COLUMN_NAME = 'MEDIDO') > 0,
+    'SELECT COUNT(*) AS ya_calibradas FROM Dificultad_puntos WHERE MEDIDO IS NOT NULL OR (CALCULADO_AT IS NOT NULL AND CLAVE NOT IN (''glass'',''marco'',''laser''))',
+    'SELECT COUNT(*) AS ya_calibradas FROM Dificultad_puntos WHERE CALCULADO_AT IS NOT NULL AND CLAVE NOT IN (''glass'',''marco'',''laser'')');
+PREPARE ya_calibradas FROM @ya_calibradas;
+EXECUTE ya_calibradas;      -- tiene que dar 0: si no, la migración ya se aplicó y el servidor ha calibrado; volver a pasarla pisaría esos valores — parar
+DEALLOCATE PREPARE ya_calibradas;
 
 -- 2) Migración ────────────────────────────────────────────────────────────────
 -- Copia de antes, una sola vez: la vuelta atrás y las decisiones de abajo salen de ella.
