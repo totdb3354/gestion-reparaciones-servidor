@@ -321,6 +321,41 @@ class VistaFilasTest {
         assertEquals("EN_OTRA_FILA", vista.filas(null, null, null).filas().get(0).motivo());
     }
 
+    /** Una fila cancelada a {@code marcaEn}; con {@code impresaEn}, ademas enviada con la etiqueta impresa a esa hora. */
+    private static FilaPedido cancelada(int id, String origen, LocalDateTime marcaEn, LocalDateTime impresaEn) {
+        return new FilaPedido(id, LocalDate.of(2026, 11, 5), "AMZ", "i13128AzulA", IMEI1, "402-0000000-000000" + id,
+                LocalDate.of(2026, 11, 4), origen, Canal.AMAZON, 1, impresaEn, impresaEn, null, null, null, null, impresaEn, null, null,
+                "CANCELADO", null, marcaEn, "super");
+    }
+
+    @Test void elImeiDeUnaCanceladaNoCuentaComoPuesto() {
+        LocalDateTime cuando = AHORA.minusHours(3);
+        when(nsys.porImeis(any())).thenReturn(List.of(movil(IMEI1)));
+        assertEquals(Map.of(), VistaFilas.puestos(List.of(cancelada(8, "SHIPPYPRO", cuando, null)), nsys), "sin imprimir");
+        assertEquals(Map.of(), VistaFilas.puestos(List.of(cancelada(8, "SHIPPYPRO", cuando, cuando.plusHours(1))), nsys),
+                "impresa despues de cancelar");
+        assertEquals(Map.of(), VistaFilas.puestos(List.of(cancelada(8, "SHIPPYPRO", cuando, cuando.minusHours(1))), nsys),
+                "impresa antes de cancelar");
+        assertEquals(Map.of(IMEI1, Set.of(8)), VistaFilas.puestos(List.of(cancelada(8, "SIMULADOR", cuando, null)), nsys),
+                "en el Simulador el IMEI de la hoja es la venta");
+    }
+
+    @Test void elImeiDeUnaCanceladaNoAvisaEnOtraFilaYSeRecomienda() {
+        FilaPedido propia = fila(1, IMEI1, null);
+        FilaPedido otra = cancelada(8, "SHIPPYPRO", AHORA.minusHours(3), null);
+        when(dao.delPeriodo(any(), any())).thenReturn(List.of(propia));
+        when(dao.shippyProConImei(any(), any())).thenReturn(List.of(propia, otra));
+        nsysConUnMovilQueCuadra(movil(IMEI1));
+        assertEquals("OK", vista.filas(null, null, null).filas().get(0).nivel());
+
+        when(dao.porId(7)).thenReturn(Optional.of(fila(7, null, null)));
+        when(dao.shippyProConImeiDesde(any())).thenReturn(List.of(otra));
+        when(nsys.enEmpresa()).thenReturn(List.of(movil(IMEI1)));
+        when(nsys.trabajosAbiertos()).thenReturn(Map.of());
+        when(taller.valedorDeTodos()).thenReturn(x -> new LoQueVale.Valor("Azul", "A", "i13128AzulA", null, null, null, false));
+        assertEquals(List.of(IMEI1), vista.recomendados(7).orElseThrow().stream().map(Recomendador.Candidato::imei).toList());
+    }
+
     @Test void laPropiaFilaFueraDeLosSesentaDiasNoLaHaceDuplicada() {
         // Una fila no pendiente muy antigua no sale de la consulta de los ultimos 60 dias: sola, no es «otra fila».
         FilaPedido antigua = fila(1, IMEI1, AHORA.minusDays(100));
@@ -609,6 +644,25 @@ class VistaFilasTest {
         ultimaLectura("OK", null);
         assertNull(vista.fuentes().get(0).aviso());
         assertNull(vista.fuentes().get(1).aviso(), "NSYS no lleva aviso");
+    }
+
+    @Test void losFallosDeLaVueltaSalenConSuTextoFijo() {
+        Map<String, String> casos = Map.of(
+                LecturaFilas.AVISO_SIN_PENDIENTES + " y hay 12 filas vivas", VistaFilas.AVISO_SIN_PENDIENTES,
+                LecturaFilas.AVISO_RESERVAS, VistaFilas.AVISO_RESERVAS,
+                LecturaFilas.AVISO_SALIDA, VistaFilas.AVISO_SALIDA,
+                LecturaSimulador.AVISO, VistaFilas.AVISO_SIMULADOR,
+                LecturaSimulador.AVISO_ALTA, VistaFilas.AVISO_SIMULADOR_ALTA,
+                LecturaSimulador.AVISO_IMEI_REPETIDO, VistaFilas.AVISO_SIMULADOR_REPETIDO);
+        casos.forEach((guardado, texto) -> {
+            ultimaLectura("OK", "2 filas reabiertas; " + guardado);
+            assertEquals(texto, vista.fuentes().get(0).aviso());
+        });
+    }
+
+    @Test void variosAvisosDeLaMismaVueltaSalenTodos() {
+        ultimaLectura("OK", LecturaSimulador.AVISO + "; " + LecturaFilas.AVISO_RESERVAS + "; 2 filas reabiertas");
+        assertEquals(VistaFilas.AVISO_RESERVAS + "; " + VistaFilas.AVISO_SIMULADOR, vista.fuentes().get(0).aviso());
     }
 
     @Test void conErrorHablaElMotivoYNoElAvisoDeUnaLecturaAnterior() {

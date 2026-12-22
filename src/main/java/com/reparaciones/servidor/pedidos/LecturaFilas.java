@@ -44,6 +44,8 @@ public class LecturaFilas {
     static final String AVISO_SIN_ENVIOS = "no se pudieron leer los envíos";
     /** Principio del aviso de la lectura con pedidos descartados; {@link VistaFilas#fuentes()} lo busca en el mensaje guardado. */
     static final String AVISO_DESCARTADOS = "Pedidos sin fecha valida, saltados";
+    /** Principio del aviso de la lectura buena sin ningun pedido habiendo filas vivas. */
+    static final String AVISO_SIN_PENDIENTES = "ShippyPro no trae pendientes";
     static final String AVISO_SALIDA = "No se pudo poner la fecha de salida";
     static final String AVISO_RESERVAS = "No se pudieron hacer las reservas de IMEI";
 
@@ -60,6 +62,8 @@ public class LecturaFilas {
     private final ReentrantLock enCurso = new ReentrantLock();
     /** Filas vivas cuyo pedido falto en la ultima lectura buena (solo en memoria: tras reiniciar, la primera lectura no cierra). */
     private Set<Integer> candidatasAntes = Set.of();
+    /** Los pedidos sin canal de la ultima lectura (marketplace → cuantos), para registrar solo los cambios. */
+    private Map<String, Integer> sinCanalAntes = Map.of();
 
     @Autowired
     public LecturaFilas(ClienteShippyPro shippyPro, FilasDAO dao, NsysDAO nsysDao,
@@ -146,6 +150,7 @@ public class LecturaFilas {
             return;
         }
         try {
+            registrarSinCanal(SincroShippyPro.sinCanal(leidos.pedidos(), canales));
             List<String> skus = new ArrayList<>();
             leidos.pedidos().forEach(p -> p.articulos().forEach(a -> skus.add(a.sku())));
             Set<String> todos = AceptaSku.conVariantes(skus);
@@ -209,18 +214,18 @@ public class LecturaFilas {
                 try {
                     reservas.pasada(LocalDateTime.now(clock));
                 } catch (RuntimeException e) {
-                    log.warn("Pedidos: no se pudieron hacer las reservas de IMEI: {}", e.getClass().getSimpleName());
-                    log.debug("Pedidos: detalle del fallo de las reservas de IMEI", e);
+                    log.warn("Pedidos: no se pudieron hacer las reservas de IMEI", e);
                     avisos.add(AVISO_RESERVAS);
                 }
             }
             candidatasAntes = hayDescartados ? Set.of() : new HashSet<>(plan.cerrar());
             if (!plan.reabrir().isEmpty()) avisos.add(plan.reabrir().size() + " filas reabiertas");
             if (!enviosLeidos) avisos.add(AVISO_SIN_ENVIOS);
+            if (leidos.pedidos().isEmpty() && !vivas.isEmpty())
+                avisos.add(AVISO_SIN_PENDIENTES + " y hay " + vivas.size() + " filas vivas");
+            // El ultimo: su lista de pedidos puede ser larga y el mensaje se corta al ancho de la columna.
             if (hayDescartados) avisos.add(AVISO_DESCARTADOS + " (no se cierra nada): "
                     + String.join(", ", leidos.descartados()));
-            if (leidos.pedidos().isEmpty() && !vivas.isEmpty())
-                avisos.add("ShippyPro no trae pendientes y hay " + vivas.size() + " filas vivas");
             String aviso = avisos.isEmpty() ? null : String.join("; ", avisos);
             dao.terminarLectura(id, OK, leidos.pedidos().size(), plan.desconocidos(), aviso, LocalDateTime.now(clock));
         } catch (RuntimeException e) {
@@ -228,6 +233,16 @@ public class LecturaFilas {
             terminar(id, ERROR, 0, Set.of(), "No se pudo guardar la vuelta (" + e.getClass().getSimpleName() + ")",
                     LocalDateTime.now(clock));
         }
+    }
+
+    /** Una linea por marketplace sin canal, solo si es nuevo o cambia su recuento: puede haber alguno ignorado a proposito. */
+    private void registrarSinCanal(Map<String, Integer> sinCanal) {
+        sinCanal.forEach((marketplace, pedidos) -> {
+            if (!pedidos.equals(sinCanalAntes.get(marketplace)))
+                log.warn("Pedidos: el marketplace {} de ShippyPro no tiene canal en pedidos.shippypro.canales: {} pedidos pendientes no entran",
+                        marketplace, pedidos);
+        });
+        sinCanalAntes = sinCanal;
     }
 
     /** Los envios de los ultimos dias, o null si no se pudieron leer (la vuelta sigue sin ellos). Sin datos en el registro: solo la

@@ -207,9 +207,13 @@ class ReglaDevolucionesTest {
         assertEquals("un proceso", conFilas(null, List.of(sinQuien), List.of()).salida().quien());
     }
 
-    @Test void cancelarMovilConEtiquetaImpresaNoSeTocaNada() {
-        assertEquals(Tipo.NADA, conFilas(null, List.of(cancelada(SALIO.minusHours(2))), List.of()).tipo());
-        assertEquals(Tipo.NADA, conFilas(SALIDA, List.of(cancelada(SALIO.minusHours(2))), List.of()).tipo());
+    @Test void cancelarMovilConEtiquetaImpresaTambienSeDevuelve() {
+        // 1.17.2: la etiqueta pudo imprimirse por error; quien cancela ya lo ha revisado.
+        for (LocalDateTime impresa : List.of(SALIO.minusHours(2), SALIO.plusHours(2))) {
+            Veredicto v = conFilas(null, List.of(cancelada(impresa)), List.of());
+            assertEquals(Tipo.DEVOLVER, v.tipo());
+            assertEquals(new Salida(29200, SALIO, "Juan", "CANCELADO"), v.salida());
+        }
     }
 
     @Test void unaFilaAbiertaSinCancelarImpide() {

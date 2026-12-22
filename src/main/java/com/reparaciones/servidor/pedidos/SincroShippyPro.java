@@ -14,6 +14,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 /** Lo que hay que hacer con la tabla de pedidos tras leer los pendientes de ShippyPro (spec §6): filas nuevas, filas cerradas
  *  cuyo pedido vuelve a estar pendiente (se reabren con su IMEI), filas que ya no estan pendientes (candidatas a cerrar) y SKU
@@ -43,6 +44,14 @@ public final class SincroShippyPro {
             claves.add(new ClavePedido(canal, numeroGuardado(p.numero())));
         }
         return claves;
+    }
+
+    /** Los pedidos pendientes de cada marketplace que no esta en {@code canales} (no entran en el ERP): marketplace → cuantos. */
+    static Map<String, Integer> sinCanal(List<PedidoShippyPro> pendientes, Map<String, Canal> canales) {
+        Map<String, Integer> r = new TreeMap<>();
+        for (PedidoShippyPro p : pendientes)
+            if (canales.get(p.marketplace()) == null) r.merge(String.valueOf(p.marketplace()), 1, Integer::sum);
+        return r;
     }
 
     /** El numero como se guarda (sin espacios y cortado al ancho de la columna): asi la clave coincide con la de la base. */

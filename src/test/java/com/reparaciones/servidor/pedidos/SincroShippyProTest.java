@@ -67,6 +67,12 @@ class SincroShippyProTest {
         assertEquals(1, p.insertar().size());
     }
 
+    @Test void sinCanalCuentaLosPedidosDeCadaMarketplaceSinMapear() {
+        assertEquals(Map.of("900", 2, "901", 1), SincroShippyPro.sinCanal(List.of(pedido("1", "900", null), pedido("2", "100", null),
+                pedido("3", "901", null), pedido("4", "900", null)), CANALES));
+        assertEquals(Map.of(), SincroShippyPro.sinCanal(List.of(pedido("2", "100", null)), CANALES));
+    }
+
     // ---------------------------------------------------------------- envios (spec 6 bis)
 
     private static ClienteShippyPro.EnvioShippyPro envio(String numero, String marketplace, int dia, String seguimiento) {
