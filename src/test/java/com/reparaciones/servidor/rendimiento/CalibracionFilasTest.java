@@ -82,12 +82,34 @@ class CalibracionFilasTest {
         assertTrue(CalibracionFilas.medir(serie(Set.of(1, 2), 3, 6, 5, Tarea.BATERIA), HASTA, Set.of(1, 2)).isEmpty());
     }
 
-    @Test void otroYAbrirSeMidenComoLasDemas() {
+    @Test void otroSeMideComoLasDemas() {
         List<Evento> ev = new ArrayList<>(serie(Set.of(1, 2), 3, 6, 18, Tarea.OTRO));
         var m = CalibracionFilas.medir(ev, HASTA, Set.of(1, 2));
         assertEquals(1.2, m.get("otro").puntos(), 1e-9);
         assertEquals(List.of("bateria", "chasis", "pantalla", "camara", "tapa", "puerto_carga", "face_id", "digitalizador",
-                "otro", "pulido", "abrir", "cerrar"), List.copyOf(CalibracionFilas.MEDIBLES.keySet()));
+                "otro", "pulido"), List.copyOf(CalibracionFilas.MEDIBLES.keySet()));
+    }
+
+    /** Abrir y cerrar no se miden por tiempo (22/12, preprod: un «abrir» suelto se apunta entre otros trabajos y el hueco mide
+     *  el ritmo de la línea, 16,5 min, como una batería): se quedan a mano. */
+    @Test void abrirYCerrarNoSeMiden() {
+        List<Evento> ev = new ArrayList<>(serie(Set.of(1, 2), 3, 6, 18, Tarea.ABRIR));
+        ev.addAll(serie(Set.of(3, 4), 3, 6, 18, Tarea.CERRAR));
+        assertTrue(CalibracionFilas.medir(ev, HASTA, Set.of(1, 2, 3, 4)).isEmpty());
+    }
+
+    /** Con otra tarea, abrir y cerrar puntúan 0 (spec §7 regla 1): no estorban para contar el teléfono como de una sola tarea. */
+    @Test void unaBateriaConAbrirYCerrarCuentaComoBateria() {
+        List<Evento> ev = new ArrayList<>();
+        for (Evento b : serie(Set.of(1, 2), 3, 6, 20, Tarea.BATERIA)) {
+            ev.add(b);
+            for (Tarea t : List.of(Tarea.ABRIR, Tarea.CERRAR, Tarea.ABRIR_CERRAR))
+                ev.add(new Evento(b.idTec(), b.imei(), b.cierre(), t, null, "x", 'R', null, null, null, false, 0));
+        }
+        var b = CalibracionFilas.medir(ev, HASTA, Set.of(1, 2)).get("bateria");
+        assertNotNull(b);
+        assertEquals(20.0, b.minutos(), 1e-9);
+        assertEquals(30, b.casos());
     }
 
     @Test void fueraDeLasTreceSemanasNoCuenta() {

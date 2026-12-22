@@ -19,7 +19,9 @@ public final class CalibracionFilas {
             MIN_TECNICOS = 2, MIN_CASOS = 30, MINUTOS_PUNTO = 15;
     public static final double MAX_TANDA_PCT = 40;
 
-    /** Claves que se miden, con la tarea que tiene que ser la única del teléfono. Glass, marco, láser y las reglas no. */
+    /** Claves que se miden, con la tarea que tiene que ser la única del teléfono. Glass, marco, láser, las reglas, abrir y
+     *  cerrar no: un «abrir» suelto se apunta entre otros trabajos y el hueco mide el ritmo de la línea, no lo que cuesta
+     *  abrir (preprod 22/12: abrir 16,5 min, como una batería; el programa externo tampoco los mide sueltos). */
     public static final Map<String, Tarea> MEDIBLES;
     static {
         LinkedHashMap<String, Tarea> m = new LinkedHashMap<>();
@@ -33,12 +35,12 @@ public final class CalibracionFilas {
         m.put("digitalizador", Tarea.DIGITALIZADOR);
         m.put("otro", Tarea.OTRO);
         m.put("pulido", Tarea.PULIDO);
-        m.put("abrir", Tarea.ABRIR);
-        m.put("cerrar", Tarea.CERRAR);
         MEDIBLES = Collections.unmodifiableMap(m);
     }
 
-    private static final Set<Tarea> NO_ESTORBAN = EnumSet.of(Tarea.LASER, Tarea.SIN_COMENTARIO, Tarea.OTRO_REFURBISH);
+    /** No impiden que el teléfono cuente como de una sola tarea. Abrir y cerrar, con otra tarea, puntúan 0 (spec §7 regla 1). */
+    private static final Set<Tarea> NO_ESTORBAN = EnumSet.of(Tarea.LASER, Tarea.SIN_COMENTARIO, Tarea.OTRO_REFURBISH,
+            Tarea.ABRIR, Tarea.CERRAR, Tarea.ABRIR_CERRAR);
 
     public record Medida(String clave, double minutos, int casos, int tecnicos) {
         public double puntos() { return Math.round(minutos / MINUTOS_PUNTO * 100) / 100.0; }

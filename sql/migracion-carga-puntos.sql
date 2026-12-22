@@ -80,7 +80,7 @@ INSERT IGNORE INTO Dificultad_puntos (CLAVE, PUNTOS) SELECT CLAVE, V7 FROM Valor
 UPDATE Dificultad_puntos d JOIN Valores_v7 v ON v.CLAVE = d.CLAVE
    SET d.A_MANO = TRUE
  WHERE d.CLAVE IN ('bateria','chasis','pantalla','camara','tapa','puerto_carga','face_id','digitalizador','otro','pulido',
-                   'abrir','cerrar','glass','marco','laser')
+                   'glass','marco','laser')
    AND d.PUNTOS <> v.V7 AND (d.PUNTOS_ERP IS NULL OR d.PUNTOS <> d.PUNTOS_ERP);
 
 -- Carga por puntos: estimación por asignación (PUNTOS es el vigente; PUNTOS_ERP, el último cálculo de la noche).
