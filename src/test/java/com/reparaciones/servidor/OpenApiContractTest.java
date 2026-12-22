@@ -354,21 +354,27 @@ class OpenApiContractTest {
         JsonNode esquemas = doc.path("components").path("schemas");
         for (String operacion : List.of("get /api/ventas/simulador/pedidos", "put /api/ventas/simulador/lineas/{idFila}/nota",
                 "put /api/ventas/simulador/lineas/{idFila}/ok", "put /api/ventas/simulador/pedidos/{orderId}/espera",
-                "put /api/ventas/simulador/pedidos/{orderId}/nota", "post /api/ventas/simulador/lineas/{idFila}/conflicto")) {
+                "put /api/ventas/simulador/pedidos/{orderId}/nota", "post /api/ventas/simulador/lineas/{idFila}/conflicto",
+                "get /api/ventas/simulador/catalogo", "post /api/ventas/simulador/pedidos", "put /api/ventas/simulador/pedidos/{orderId}/lineas",
+                "delete /api/ventas/simulador/pedidos/{orderId}/lineas/{idVFila}", "post /api/ventas/simulador/pedidos/{orderId}/cancelar")) {
             String[] partes = operacion.split(" ", 2);
             assertTrue(paths.path(partes[1]).has(partes[0]), () -> "falta la ruta " + operacion + " en el contrato");
         }
         for (String esquema : List.of("ListaPedidosVenta", "PedidoVentaVista", "LineaVentaVista", "ComplementoVista", "EstadoVolcadoVista",
-                "PeticionNota", "PeticionOk", "PeticionEspera", "PeticionConflicto"))
+                "PeticionNota", "PeticionOk", "PeticionEspera", "PeticionConflicto", "PeticionPedidoVenta", "LineaPedidoVenta", "CatalogoVentas"))
             assertTrue(esquemas.has(esquema), () -> "falta el esquema " + esquema + "; publicados: " + nombres(esquemas));
         assertTrue(paths.path("/api/ventas/simulador/lineas/{idFila}/ok").path("put").path("responses").path("200").toString()
                 .contains("/PedidoVentaVista\""), "las escrituras devuelven el pedido releido");
         assertNoNullable(esquemas, "ListaPedidosVenta", "estado", "pedidos");
         assertNoNullable(esquemas, "PedidoVentaVista", "orderId", "cliente", "origen", "facturado", "enEspera", "lineas", "complementos");
-        assertNullable(esquemas, "PedidoVentaVista", "fecha", "idMarketplace", "lineaFact", "formaPago", "nota");
+        assertNullable(esquemas, "PedidoVentaVista", "fecha", "idMarketplace", "lineaFact", "formaPago", "nota", "numeroCambiadoDe");
+        assertNoNullable(esquemas, "PedidoVentaVista", "editable");
         assertNoNullable(esquemas, "LineaVentaVista", "fila", "ok", "pendiente", "intentos");
         assertNullable(esquemas, "LineaVentaVista", "nota", "okEn", "pendienteDesde", "ultimoError", "conflictoColumna", "conflictoHoja",
-                "conflictoErp", "avisoPrecio", "precio");
+                "conflictoErp", "avisoPrecio", "precio", "idVFila");
+        assertNoNullable(esquemas, "LineaVentaVista", "porCrear", "porBorrar");
+        assertNullable(esquemas, "ComplementoVista", "idVFila");
+        assertNoNullable(esquemas, "ComplementoVista", "porCrear");
         assertNoNullable(esquemas, "EstadoVolcadoVista", "escribir", "pendientes", "pendientesViejas");
         assertNullable(esquemas, "EstadoVolcadoVista", "ultimaLectura", "ultimaPasadaBuena", "ultimoError");
     }
@@ -910,7 +916,11 @@ class OpenApiContractTest {
                 "put /api/ventas/simulador/lineas/{idFila}/ok",
                 "put /api/ventas/simulador/pedidos/{orderId}/espera",
                 "put /api/ventas/simulador/pedidos/{orderId}/nota",
-                "post /api/ventas/simulador/lineas/{idFila}/conflicto");
+                "post /api/ventas/simulador/lineas/{idFila}/conflicto",
+                "post /api/ventas/simulador/pedidos",
+                "put /api/ventas/simulador/pedidos/{orderId}/lineas",
+                "delete /api/ventas/simulador/pedidos/{orderId}/lineas/{idVFila}",
+                "post /api/ventas/simulador/pedidos/{orderId}/cancelar");
 
         for (String operacion : conCabecera) {
             String[] partes = operacion.split(" ", 2);

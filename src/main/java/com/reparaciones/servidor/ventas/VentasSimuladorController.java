@@ -21,8 +21,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -41,6 +43,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -74,29 +77,32 @@ public class VentasSimuladorController {
     static final int MAX_NOTA_PEDIDO = 200;
     static final int DIAS = 14;
     static final int MINUTOS_VIEJAS = 15;
+    static final int DIAS_CATALOGO = 180;
 
     private final AjustesVentas ajustes;
     private final VentasDAO dao;
     private final FilasDAO filasDao;
     private final VistaFilas vistaFilas;
     private final Volcador volcador;
+    private final AltaPedidos alta;
     private final RegistroIdempotencia idempotencia;
     private final Clock clock;
 
     @Autowired
     public VentasSimuladorController(AjustesVentas ajustes, VentasDAO dao, FilasDAO filasDao, VistaFilas vistaFilas, Volcador volcador,
-                                     RegistroIdempotencia idempotencia) {
-        this(ajustes, dao, filasDao, vistaFilas, volcador, idempotencia, Clock.system(ImportadorNsys.MADRID));
+                                     RegistroIdempotencia idempotencia, AltaPedidos alta) {
+        this(ajustes, dao, filasDao, vistaFilas, volcador, idempotencia, alta, Clock.system(ImportadorNsys.MADRID));
     }
 
     VentasSimuladorController(AjustesVentas ajustes, VentasDAO dao, FilasDAO filasDao, VistaFilas vistaFilas, Volcador volcador,
-                              RegistroIdempotencia idempotencia, Clock clock) {
+                              RegistroIdempotencia idempotencia, AltaPedidos alta, Clock clock) {
         this.ajustes = ajustes;
         this.dao = dao;
         this.filasDao = filasDao;
         this.vistaFilas = vistaFilas;
         this.volcador = volcador;
         this.idempotencia = idempotencia;
+        this.alta = alta;
         this.clock = clock;
     }
 
@@ -298,9 +304,93 @@ public class VentasSimuladorController {
         }
     }
 
+    // ---------------------------------------------------------------- entrega 2: pedidos del ERP
+
+    /** Lo que ofrece el formulario: los SKUs de movil de las filas del Simulador de los ultimos 180 dias, los complementos fijos y los
+     *  clientes (sin los excluidos, cuyos pedidos llegan solos de su hoja). */
+    @ApiResponses({
+        @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = CatalogoVentas.class))),
+        @ApiResponse(responseCode = "409", content = @Content)
+    })
+    @GetMapping("/catalogo")
+    public CatalogoVentas catalogo() {
+        exigirFase2();
+        LocalDate hoy = LocalDateTime.now(clock).toLocalDate();
+        return new CatalogoVentas(dao.skusRecientes(hoy.minusDays(DIAS_CATALOGO)), SincroVentas.COMPLEMENTOS_FIJOS,
+                dao.clientes(ajustes.excluidos()));
+    }
+
+    /** Crea un pedido del ERP (cliente y lineas); devuelve el pedido nuevo. Sin transaccion propia: {@code AltaPedidos.crear} abre la
+     *  suya en cada intento de numerarlo. Con la misma clave de idempotencia, un reintento no crea otro. */
+    @ApiResponses({
+        @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = PedidoVentaVista.class))),
+        @ApiResponse(responseCode = "400", content = @Content),
+        @ApiResponse(responseCode = "409", content = @Content)
+    })
+    @PostMapping("/pedidos")
+    public PedidoVentaVista crear(@RequestBody PeticionPedidoVenta req, @AuthenticationPrincipal UsuarioPrincipal principal,
+                                  @RequestHeader(value = RegistroIdempotencia.CABECERA, required = false) String claveIdempotencia) {
+        exigirFase2();
+        return idempotencia.ejecutar(principal.getIdUsu(), "ventas-crear", claveIdempotencia, new CambioCrear(req.cliente(), req.lineas()),
+                () -> pedidoVista(alta.crear(req.cliente(), req.lineas(), principal.getIdUsu())));
+    }
+
+    /** Deja el pedido del ERP con las lineas del formulario (las que no vienen se quitan, las nuevas se crean); el cliente se ignora. */
+    @ApiResponses({
+        @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = PedidoVentaVista.class))),
+        @ApiResponse(responseCode = "400", content = @Content),
+        @ApiResponse(responseCode = "404", content = @Content),
+        @ApiResponse(responseCode = "409", content = @Content)
+    })
+    @PutMapping("/pedidos/{orderId}/lineas")
+    public PedidoVentaVista editar(@PathVariable String orderId, @RequestBody PeticionPedidoVenta req,
+                                   @AuthenticationPrincipal UsuarioPrincipal principal,
+                                   @RequestHeader(value = RegistroIdempotencia.CABECERA, required = false) String claveIdempotencia) {
+        exigirFase2();
+        return idempotencia.ejecutar(principal.getIdUsu(), "ventas-editar", claveIdempotencia, new CambioEditar(orderId, req.lineas()), () -> {
+            alta.editar(orderId, req.lineas(), principal.getIdUsu());
+            return pedidoVista(orderId);
+        });
+    }
+
+    /** Quita una linea del pedido del ERP (sin OK ni IMEI): queda por borrar hasta que el volcador la quite de la hoja. */
+    @ApiResponses({
+        @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = PedidoVentaVista.class))),
+        @ApiResponse(responseCode = "404", content = @Content),
+        @ApiResponse(responseCode = "409", content = @Content)
+    })
+    @DeleteMapping("/pedidos/{orderId}/lineas/{idVFila}")
+    public PedidoVentaVista quitar(@PathVariable String orderId, @PathVariable int idVFila,
+                                   @AuthenticationPrincipal UsuarioPrincipal principal,
+                                   @RequestHeader(value = RegistroIdempotencia.CABECERA, required = false) String claveIdempotencia) {
+        exigirFase2();
+        return idempotencia.ejecutar(principal.getIdUsu(), "ventas-quitar", claveIdempotencia, new CambioQuitar(orderId, idVFila), () -> {
+            alta.quitar(orderId, idVFila, principal.getIdUsu());
+            return pedidoVista(orderId);
+        });
+    }
+
+    /** Cancela el pedido del ERP: quita las lineas sin OK ni IMEI. 204 si no queda ninguna (el pedido ya no se ve); si quedan lineas
+     *  con el OK o un IMEI, 200 con el pedido (no se canceló: las lineas que quedan son las que no estan por borrar). */
+    @ApiResponses({
+        @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = PedidoVentaVista.class))),
+        @ApiResponse(responseCode = "204", content = @Content),
+        @ApiResponse(responseCode = "404", content = @Content),
+        @ApiResponse(responseCode = "409", content = @Content)
+    })
+    @PostMapping("/pedidos/{orderId}/cancelar")
+    public ResponseEntity<PedidoVentaVista> cancelar(@PathVariable String orderId, @AuthenticationPrincipal UsuarioPrincipal principal,
+                                                     @RequestHeader(value = RegistroIdempotencia.CABECERA, required = false) String claveIdempotencia) {
+        exigirFase2();
+        return idempotencia.ejecutar(principal.getIdUsu(), "ventas-cancelar", claveIdempotencia, new CambioCancelar(orderId), () -> {
+            int quedan = alta.cancelar(orderId, principal.getIdUsu());
+            return quedan == 0 ? ResponseEntity.<PedidoVentaVista>noContent().build() : ResponseEntity.ok(pedidoVista(orderId));
+        });
+    }
+
     // ---------------------------------------------------------------- vistas
 
-    private PedidoVentaVista pedidoVista(String orderId) {
+    PedidoVentaVista pedidoVista(String orderId) {
         List<PedidoVentaVista> p = vistas(dao.pedido(orderId));
         if (p.isEmpty()) throw pedidoNoExiste(orderId);
         return p.get(0);
@@ -314,17 +404,55 @@ public class VentasSimuladorController {
         if (!ids.isEmpty()) for (FilaVista v : vistaFilas.vistasDe(filasDao.porIds(ids))) filas.put(v.idFila(), v);
         List<PedidoVentaVista> r = new ArrayList<>();
         for (VentasDAO.PedidoAbierto p : a.pedidos()) {
+            boolean erp = AltaPedidos.ORIGEN_ERP.equals(p.origen());
+            // las Venta_fila solo las tienen los pedidos del ERP
+            List<VentaFila> vfilas = erp ? dao.filasDeVenta(p.idVenta()) : List.of();
+            Map<Integer, VentaFila> porFila = new HashMap<>();
+            for (VentaFila vf : vfilas) if (vf.idFila() != null) porFila.put(vf.idFila(), vf);
             List<LineaVentaVista> lineas = new ArrayList<>();
             for (VentasDAO.LineaAbierta l : a.lineas().getOrDefault(p.idVenta(), List.of())) {
                 FilaVista f = filas.get(l.estado().idFila());
-                if (f != null) lineas.add(linea(f, l));
+                if (f == null) continue;
+                VentaFila vf = porFila.get(l.estado().idFila());
+                if (vf != null && vf.estado() == VentaFila.EstadoFila.BORRADA) continue;
+                lineas.add(linea(f, l, vf));
             }
-            List<ComplementoVista> complementos = a.complementos().getOrDefault(p.idVenta(), List.of()).stream()
-                    .map(c -> new ComplementoVista(c.sku(), c.cantidad(), c.precio())).toList();
+            List<ComplementoVista> complementos = complementos(a.complementos().getOrDefault(p.idVenta(), List.of()), vfilas);
+            boolean editable = erp && p.facturadoEn() == null && !p.cancelado();
             r.add(new PedidoVentaVista(p.orderId(), p.cliente(), p.fecha(), p.origen(), p.idMarketplace(), p.lineaFact(), p.formaPago(),
-                    p.facturadoEn() != null, p.enEsperaEn() != null, p.nota(), lineas, complementos));
+                    p.facturadoEn() != null, p.enEsperaEn() != null, p.nota(), lineas, complementos, editable, p.numeroCambiadoDe()));
         }
         r.sort(POR_NUMERO_DESC);
+        return r;
+    }
+
+    /** Los complementos que lee la hoja y los del ERP aun por escribir. Cada Venta_fila de complemento ya en la hoja (EN_HOJA o por
+     *  borrar) se empareja con el leido de su SKU y cantidad de la hoja (se ve una vez, con su ID_VFILA; por borrar no se ve); una
+     *  en CREAR sale con {@code porCrear}; una en la hoja que la lectura aun no trae sale con lo del ERP. Los leidos sin pareja salen tal cual. */
+    static List<ComplementoVista> complementos(List<VentasDAO.Complemento> leidos, List<VentaFila> vfilas) {
+        List<VentasDAO.Complemento> libres = new ArrayList<>(leidos);
+        List<ComplementoVista> propios = new ArrayList<>();
+        Map<VentasDAO.Complemento, ComplementoVista> emparejados = new java.util.IdentityHashMap<>();
+        for (VentaFila vf : vfilas) {
+            if (vf.esMovil() || vf.estado() == VentaFila.EstadoFila.BORRADA) continue;
+            if (vf.estado() == VentaFila.EstadoFila.CREAR) {
+                propios.add(new ComplementoVista(vf.sku(), vf.cantidad(), null, vf.idVFila(), true));
+                continue;
+            }
+            String skuHoja = (vf.skuHoja() != null ? vf.skuHoja() : vf.sku()).strip().toUpperCase(Locale.ROOT);
+            int cantidadHoja = vf.cantidadHoja() != null ? vf.cantidadHoja() : vf.cantidad();
+            VentasDAO.Complemento par = null;
+            for (VentasDAO.Complemento c : libres)
+                if (c.sku() != null && c.sku().strip().toUpperCase(Locale.ROOT).equals(skuHoja)
+                        && c.cantidad() != null && c.cantidad() == cantidadHoja) { par = c; break; }
+            if (par != null) libres.remove(par);
+            if (vf.estado() == VentaFila.EstadoFila.BORRAR) continue;
+            propios.add(new ComplementoVista(vf.sku(), vf.cantidad(), par == null ? null : par.precio(), vf.idVFila(), false));
+        }
+        List<ComplementoVista> r = new ArrayList<>();
+        for (VentasDAO.Complemento c : leidos)
+            if (libres.contains(c)) r.add(new ComplementoVista(c.sku(), c.cantidad(), c.precio(), null, false));
+        r.addAll(propios);
         return r;
     }
 
@@ -337,13 +465,18 @@ public class VentasSimuladorController {
     };
 
     static LineaVentaVista linea(FilaVista f, VentasDAO.LineaAbierta l) {
+        return linea(f, l, null);
+    }
+
+    static LineaVentaVista linea(FilaVista f, VentasDAO.LineaAbierta l, VentaFila vf) {
         EstadoLinea e = l.estado();
         String conflictoErp = null;
         if (e.enConflicto())
             conflictoErp = "M".equals(e.conflictoCol()) ? (ok(e) ? "OK" : "") : (e.lErp() != null ? e.lErp() : e.lHoja());
         return new LineaVentaVista(f, nota(e), ok(e), e.okEn(), e.pendiente(), e.pendienteDesde(), e.intentos(), l.ultimoError(),
                 e.enConflicto() ? e.conflictoCol() : null, e.enConflicto() ? e.conflictoHoja() : null, conflictoErp,
-                l.avisoPrecio(), l.precio(), errorFinal(e));
+                l.avisoPrecio(), l.precio(), errorFinal(e), vf == null ? null : vf.idVFila(),
+                vf != null && vf.estado() == VentaFila.EstadoFila.CREAR, vf != null && vf.estado() == VentaFila.EstadoFila.BORRAR);
     }
 
     /** Lo que hay en la L si no es un IMEI: la del ERP si la ha tocado; si no, la de la hoja. */
@@ -404,4 +537,12 @@ public class VentasSimuladorController {
     private record CambioNotaPedido(String orderId, String nota) {}
 
     private record CambioConflicto(int idFila, boolean hoja) {}
+
+    private record CambioCrear(String cliente, List<LineaPedidoVenta> lineas) {}
+
+    private record CambioEditar(String orderId, List<LineaPedidoVenta> lineas) {}
+
+    private record CambioQuitar(String orderId, int idVFila) {}
+
+    private record CambioCancelar(String orderId) {}
 }

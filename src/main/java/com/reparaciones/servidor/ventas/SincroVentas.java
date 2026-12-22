@@ -42,6 +42,8 @@ public class SincroVentas implements ParticipanteSimulador {
     static final String ORIGEN_HOJA = "HOJA";
     /** Columna S (solicitud web): sin cabecera, se lee por posicion. */
     static final int COLUMNA_S = 18;
+    /** Los complementos fijos que ofrece el formulario de un pedido del ERP (con su escritura habitual). */
+    public static final List<String> COMPLEMENTOS_FIJOS = List.of("GLS24", "GLS72", "12M10", "BoxIphoneSmall");
     private static final Set<String> COMPLEMENTOS = Set.of("GLS24", "GLS72", "12M10", "BOXIPHONESMALL");
 
     private final AjustesVentas ajustes;

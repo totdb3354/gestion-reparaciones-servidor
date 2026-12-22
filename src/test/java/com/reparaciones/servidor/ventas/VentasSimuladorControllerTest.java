@@ -12,6 +12,7 @@ import com.reparaciones.servidor.pedidos.Reservas;
 import com.reparaciones.servidor.pedidos.VistaFilas;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
@@ -42,12 +43,13 @@ class VentasSimuladorControllerTest {
     private final FilasDAO filasDao = mock(FilasDAO.class);
     private final VistaFilas vista = mock(VistaFilas.class);
     private final Volcador volcador = mock(Volcador.class);
+    private final AltaPedidos alta = mock(AltaPedidos.class);
     private final Clock clock = Clock.fixed(AHORA.atZone(MADRID).toInstant(), MADRID);
     private final UsuarioPrincipal logistica = new UsuarioPrincipal(1, "logistica", "", "SUPERTECNICO", 3);
 
     private VentasSimuladorController controller(boolean escribir) {
         return new VentasSimuladorController(new AjustesVentas(escribir, "", "Marketplace B2B SL", "hoja", "Registro actividad"),
-                dao, filasDao, vista, volcador, new RegistroIdempotencia(), clock);
+                dao, filasDao, vista, volcador, new RegistroIdempotencia(), alta, clock);
     }
 
     private final VentasSimuladorController controller = controller(true);
@@ -108,12 +110,12 @@ class VentasSimuladorControllerTest {
 
     private void filas(FilaPedido... f) {
         for (FilaPedido x : f) when(filasDao.porId(x.id())).thenReturn(Optional.of(x));
-        when(filasDao.porIds(any())).thenAnswer(inv -> {
+        doAnswer(inv -> {
             List<FilaPedido> r = new ArrayList<>();
             for (Integer id : inv.<Collection<Integer>>getArgument(0))
                 for (FilaPedido x : f) if (x.id() == id) r.add(x);
             return r;
-        });
+        }).when(filasDao).porIds(any());
     }
 
     // ---------------------------------------------------------------- fase 2 apagada
@@ -468,5 +470,179 @@ class VentasSimuladorControllerTest {
         assertEquals("M", l9.conflictoColumna());
         assertEquals("OK", l9.conflictoHoja());
         assertEquals("", l9.conflictoErp());
+    }
+
+    // ---------------------------------------------------------------- entrega 2: crear, editar, quitar, cancelar, catalogo
+
+    private static VentaFila vfila(int idVFila, Integer idFila, String sku, int cantidad, VentaFila.EstadoFila estado, String skuHoja,
+                                   Integer cantidadHoja) {
+        return new VentaFila(idVFila, 4, PEDIDO, idFila, sku, cantidad, idVFila, estado, skuHoja, cantidadHoja, null, 0, null);
+    }
+
+    private static VentasDAO.PedidoAbierto cabeceraErp(LocalDate facturadoEn, boolean cancelado) {
+        return new VentasDAO.PedidoAbierto(4, PEDIDO, "Cliente Uno SL", HOY, "ERP", null, null, null, facturadoEn, null, null, "6604", cancelado);
+    }
+
+    /** Un pedido del ERP con una linea por cada Pedido_fila 7, 8 y 9 y las filas de la hoja y complementos dados. */
+    private void pedidoErp(VentasDAO.PedidoAbierto cab, List<VentaFila> vfilas, List<VentasDAO.Complemento> leidos, EstadoLinea... lineas) {
+        List<VentasDAO.LineaAbierta> l = new ArrayList<>();
+        for (EstadoLinea e : lineas) l.add(new VentasDAO.LineaAbierta(e, null, null, null));
+        when(dao.pedido(PEDIDO)).thenReturn(new VentasDAO.Abiertos(List.of(cab), Map.of(4, l), Map.of(4, leidos)));
+        when(dao.filasDeVenta(4)).thenReturn(vfilas);
+        when(vista.vistasDe(anyList())).thenAnswer(inv -> inv.<List<FilaPedido>>getArgument(0).stream()
+                .map(f -> vistaDe(f.id(), f.imei())).toList());
+        filas(fila(7, null, null, null, null), fila(8, null, null, null, null), fila(9, null, null, null, null), fila(10, null, null, null, null));
+    }
+
+    private static final List<LineaPedidoVenta> LINEAS = List.of(new LineaPedidoVenta(null, "i13128AzulA", 2), new LineaPedidoVenta(null, "GLS24", 1));
+
+    @Test void crearLlamaAlServicioConLoRecibidoYDevuelveElPedidoNuevo() {
+        when(alta.crear("Cliente Uno SL", LINEAS, 1)).thenReturn(PEDIDO);
+        pedidoErp(cabeceraErp(null, false), List.of(vfila(1, 7, "i13128AzulA", 1, VentaFila.EstadoFila.CREAR, null, null)), List.of(), linea(7, null, false, null, null));
+        PedidoVentaVista v = controller.crear(new PeticionPedidoVenta("Cliente Uno SL", LINEAS), logistica, null);
+        assertEquals(PEDIDO, v.orderId());
+        verify(alta).crear("Cliente Uno SL", LINEAS, 1);
+    }
+
+    @Test void crearConLaMismaClaveNoCreaDosPedidos() {
+        when(alta.crear(any(), any(), any())).thenReturn(PEDIDO);
+        pedidoErp(cabeceraErp(null, false), List.of(vfila(1, 7, "i13128AzulA", 1, VentaFila.EstadoFila.CREAR, null, null)), List.of(), linea(7, null, false, null, null));
+        PeticionPedidoVenta req = new PeticionPedidoVenta("Cliente Uno SL", LINEAS);
+        PedidoVentaVista a = controller.crear(req, logistica, "clave-1");
+        PedidoVentaVista b = controller.crear(req, logistica, "clave-1");
+        assertSame(a, b);
+        verify(alta, times(1)).crear(any(), any(), any());
+        assertEquals(422, estado(() -> controller.crear(new PeticionPedidoVenta("Otro", LINEAS), logistica, "clave-1")));
+    }
+
+    @Test void editarLlamaAlServicioConLoRecibidoSinElCliente() {
+        pedidoErp(cabeceraErp(null, false), List.of(), List.of(), linea(7, null, false, null, null));
+        controller.editar(PEDIDO, new PeticionPedidoVenta("ignorado", LINEAS), logistica, null);
+        verify(alta).editar(PEDIDO, LINEAS, 1);
+    }
+
+    @Test void editarConLaMismaClaveEditaUnaVez() {
+        pedidoErp(cabeceraErp(null, false), List.of(), List.of(), linea(7, null, false, null, null));
+        PeticionPedidoVenta req = new PeticionPedidoVenta(null, LINEAS);
+        controller.editar(PEDIDO, req, logistica, "k");
+        controller.editar(PEDIDO, req, logistica, "k");
+        verify(alta, times(1)).editar(PEDIDO, LINEAS, 1);
+    }
+
+    @Test void quitarLlamaAlServicioYUnaRepeticionNoLoRepite() {
+        pedidoErp(cabeceraErp(null, false), List.of(), List.of(), linea(7, null, false, null, null));
+        controller.quitar(PEDIDO, 12, logistica, "k");
+        controller.quitar(PEDIDO, 12, logistica, "k");
+        verify(alta, times(1)).quitar(PEDIDO, 12, 1);
+    }
+
+    @Test void cancelarSinLineasQueQuedenDa204() {
+        when(alta.cancelar(PEDIDO, 1)).thenReturn(0);
+        ResponseEntity<PedidoVentaVista> r = controller.cancelar(PEDIDO, logistica, null);
+        assertEquals(204, r.getStatusCode().value());
+        assertNull(r.getBody());
+    }
+
+    @Test void cancelarConLineasConOkOImeiDa200ConElPedido() {
+        when(alta.cancelar(PEDIDO, 1)).thenReturn(1);
+        pedidoErp(cabeceraErp(null, false), List.of(vfila(1, 7, "i13128AzulA", 1, VentaFila.EstadoFila.EN_HOJA, "i13128AzulA", 1)), List.of(),
+                linea(7, null, false, null, null));
+        ResponseEntity<PedidoVentaVista> r = controller.cancelar(PEDIDO, logistica, null);
+        assertEquals(200, r.getStatusCode().value());
+        assertEquals(PEDIDO, r.getBody().orderId());
+    }
+
+    @Test void cancelarConLaMismaClaveCancelaUnaVez() {
+        when(alta.cancelar(PEDIDO, 1)).thenReturn(0);
+        controller.cancelar(PEDIDO, logistica, "k");
+        controller.cancelar(PEDIDO, logistica, "k");
+        verify(alta, times(1)).cancelar(PEDIDO, 1);
+    }
+
+    @Test void conLaFase2ApagadaLasEscriturasNuevasSon409SinTocarElServicio() {
+        VentasSimuladorController apagado = controller(false);
+        PeticionPedidoVenta req = new PeticionPedidoVenta("Cliente Uno SL", LINEAS);
+        assertEquals(409, estado(() -> apagado.crear(req, logistica, null)));
+        assertEquals(409, estado(() -> apagado.editar(PEDIDO, req, logistica, null)));
+        assertEquals(409, estado(() -> apagado.quitar(PEDIDO, 1, logistica, null)));
+        assertEquals(409, estado(() -> apagado.cancelar(PEDIDO, logistica, null)));
+        assertEquals(409, estado(() -> apagado.catalogo()));
+        verifyNoInteractions(alta, dao);
+    }
+
+    @Test void laVistaDeUnPedidoDelErpEsEditableYLlevaIdVFila() {
+        pedidoErp(cabeceraErp(null, false), List.of(
+                        vfila(11, 7, "i13128AzulA", 1, VentaFila.EstadoFila.EN_HOJA, "i13128AzulA", 1),
+                        vfila(12, 8, "i13128AzulA", 1, VentaFila.EstadoFila.CREAR, null, null),
+                        vfila(13, 9, "i13128AzulA", 1, VentaFila.EstadoFila.BORRAR, "i13128AzulA", 1),
+                        vfila(14, 10, "i13128AzulA", 1, VentaFila.EstadoFila.BORRADA, "i13128AzulA", 1)), List.of(),
+                linea(7, null, false, null, null), linea(8, null, false, null, null), linea(9, null, false, null, null),
+                linea(10, null, false, null, null));
+        PedidoVentaVista v = controller.pedidoVista(PEDIDO);
+        assertTrue(v.editable());
+        assertEquals("6604", v.numeroCambiadoDe());
+        assertEquals(3, v.lineas().size(), "la BORRADA no sale");
+        LineaVentaVista a = v.lineas().get(0), b = v.lineas().get(1), c = v.lineas().get(2);
+        assertEquals(11, a.idVFila());
+        assertFalse(a.porCrear());
+        assertFalse(a.porBorrar());
+        assertEquals(12, b.idVFila());
+        assertTrue(b.porCrear());
+        assertEquals(13, c.idVFila());
+        assertTrue(c.porBorrar());
+    }
+
+    @Test void unPedidoQueNoEsDelErpOEstaFacturadoNoEsEditableYSusLineasNoTienenIdVFila() {
+        pedidoConLineas(null, linea(7, null, false, null, null));
+        filas(fila(7, null, null, null, null));
+        PedidoVentaVista hoja = controller.pedidoVista(PEDIDO);
+        assertFalse(hoja.editable());
+        assertNull(hoja.lineas().get(0).idVFila());
+        verify(dao, never()).filasDeVenta(anyInt());
+
+        pedidoErp(cabeceraErp(HOY, false), List.of(vfila(11, 7, "i13128AzulA", 1, VentaFila.EstadoFila.EN_HOJA, null, null)), List.of(),
+                linea(7, null, false, null, null));
+        assertFalse(controller.pedidoVista(PEDIDO).editable(), "facturado");
+        pedidoErp(cabeceraErp(null, true), List.of(), List.of(), linea(7, null, false, null, null));
+        assertFalse(controller.pedidoVista(PEDIDO).editable(), "cancelado");
+    }
+
+    @Test void unComplementoPorCrearSaleEnLaVista() {
+        pedidoErp(cabeceraErp(null, false), List.of(vfila(11, 7, "i13128AzulA", 1, VentaFila.EstadoFila.CREAR, null, null),
+                        vfila(12, null, "GLS24", 2, VentaFila.EstadoFila.CREAR, null, null)), List.of(), linea(7, null, false, null, null));
+        List<ComplementoVista> c = controller.pedidoVista(PEDIDO).complementos();
+        assertEquals(1, c.size());
+        assertEquals("GLS24", c.get(0).sku());
+        assertEquals(2, c.get(0).cantidad());
+        assertEquals(12, c.get(0).idVFila());
+        assertTrue(c.get(0).porCrear());
+    }
+
+    @Test void unComplementoYaEnLaHojaQueLaLecturaTraeNoSaleDosVecesYLlevaSuIdVFila() {
+        VentasDAO.Complemento leido = new VentasDAO.Complemento(30, "GLS24", 2, new BigDecimal("5"));
+        VentasDAO.Complemento ajeno = new VentasDAO.Complemento(31, "Envio", 1, null);
+        pedidoErp(cabeceraErp(null, false), List.of(vfila(12, null, "GLS24", 2, VentaFila.EstadoFila.EN_HOJA, "gls24", 2),
+                        vfila(13, null, "12M10", 1, VentaFila.EstadoFila.EN_HOJA, "12M10", 1),
+                        vfila(14, null, "GLS72", 1, VentaFila.EstadoFila.BORRAR, "GLS72", 1)), List.of(leido, ajeno), linea(7, null, false, null, null));
+        List<ComplementoVista> c = controller.pedidoVista(PEDIDO).complementos();
+        assertEquals(3, c.size(), "GLS24, el 12M10 aun sin leer y el ajeno; el GLS72 por borrar no sale");
+        ComplementoVista gls = c.stream().filter(x -> x.sku().equals("GLS24")).findFirst().orElseThrow();
+        assertEquals(12, gls.idVFila());
+        assertFalse(gls.porCrear());
+        assertEquals(new BigDecimal("5"), gls.precio());
+        assertEquals(13, c.stream().filter(x -> x.sku().equals("12M10")).findFirst().orElseThrow().idVFila());
+        assertNull(c.stream().filter(x -> x.sku().equals("Envio")).findFirst().orElseThrow().idVFila());
+    }
+
+    @Test void elCatalogoTraeMovilesComplementosYClientesSinExcluidos() {
+        when(dao.skusRecientes(HOY.minusDays(180))).thenReturn(List.of("i13128AzulA", "i14128NegroA"));
+        when(dao.clientes(List.of("Cliente Excluido SL"))).thenReturn(List.of("Cliente Uno SL", "Cliente Dos SL"));
+        VentasSimuladorController conExcluidos = new VentasSimuladorController(
+                new AjustesVentas(true, "Cliente Excluido SL", "Marketplace B2B SL", "hoja", "Registro actividad"),
+                dao, filasDao, vista, volcador, new RegistroIdempotencia(), alta, clock);
+        CatalogoVentas c = conExcluidos.catalogo();
+        assertEquals(List.of("i13128AzulA", "i14128NegroA"), c.moviles());
+        assertEquals(List.of("GLS24", "GLS72", "12M10", "BoxIphoneSmall"), c.complementos());
+        assertEquals(List.of("Cliente Uno SL", "Cliente Dos SL"), c.clientes());
     }
 }
