@@ -52,8 +52,8 @@ public class ValoresDificultadService {
         nuevos.forEach((clave, nuevo) -> {
             BigDecimal antes = tresDecimales(actuales.get(clave));
             if (antes.compareTo(nuevo) == 0) return;
-            // Las que calcula el ERP (glass, marco y láser, igualadas) quedan a mano: si no, el día 1 pisaría el cambio.
-            // Las demás se cambian sin marca: nada las recalcula (calibración por tiempo apagada desde el 22/12).
+            // Las que calcula el ERP (glass, marco y láser, igualadas, y las calibrables) quedan a mano: si no, el día 1
+            // pisaría el cambio. Las demás (batería, abrir, cerrar, revisión, reglas) se cambian sin marca.
             if (IgualacionGlass.calculaElErp(clave)) dao.fijarAMano(clave, nuevo.doubleValue());
             else dao.actualizar(clave, nuevo.doubleValue());
             if (detalle.length() > 0) detalle.append(", ");

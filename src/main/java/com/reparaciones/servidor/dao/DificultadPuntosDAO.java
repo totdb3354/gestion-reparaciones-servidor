@@ -62,12 +62,6 @@ public class DificultadPuntosDAO {
                 });
     }
 
-    /** Cálculo del ERP del día 1: se guarda siempre y pasa a vigente si nadie lo fijó a mano. */
-    public void guardarErp(String clave, double puntos, double minutos, int casos) {
-        jdbc.update("UPDATE Dificultad_puntos SET PUNTOS_ERP = ?, MINUTOS = ?, CASOS = ?, CALCULADO_AT = NOW(),"
-                + " PUNTOS = IF(A_MANO, PUNTOS, ?) WHERE CLAVE = ?", puntos, minutos, casos, puntos, clave);
-    }
-
     /** La medida de la calibración por días mezclados (spec 2026-12-22-calibracion-dias-mezclados §4): se guarda siempre,
      *  aunque no se aplique. No toca PUNTOS ni PUNTOS_ERP. */
     public void guardarMedida(String clave, Double medido, Double margen, Double minutos, int casos) {

@@ -45,8 +45,8 @@ class RendimientoCambiosTest {
         s = new RendimientoService(dao, puntosDao, horarioDao, calendario, tecnicoDao, logDao, ausenciaDao, estadisticas,
                 Clock.fixed(HOY.atTime(10, 0).atZone(Jornada.MADRID).toInstant(), Jornada.MADRID));
         when(puntosDao.getValores()).thenReturn(Valores.v7().mapa());
-        when(puntosDao.getFilas()).thenReturn(List.of(fila("pantalla", 1.5, null, false), fila("marco", 0.75, 0.679, true),
-                fila("glass", 0.625, null, false), fila("comb_segunda", 0.5, null, false)));
+        when(puntosDao.getFilas()).thenReturn(List.of(fila("pantalla", 1.5, 1.5, false), fila("marco", 0.75, 0.679, true),
+                fila("glass", 0.625, null, false), fila("comb_segunda", 0.5, null, false), fila("abrir", 0.375, null, false)));
         when(horarioDao.todos()).thenReturn(Map.of());
         when(calendario.festivos()).thenReturn(Set.of());
         when(tecnicoDao.getAllActivos()).thenReturn(List.of(new Tecnico(1, "Técnico A", true, false),
@@ -79,25 +79,33 @@ class RendimientoCambiosTest {
         // el mes queda por rehacer: la siguiente tarea de cada hora lo rehace aunque ya haya niveles
         when(dao.hayNiveles(DIC)).thenReturn(true);
         when(dao.hayIgualacion(DIC)).thenReturn(true);
+        when(dao.calibracionIntentada(DIC)).thenReturn(true);
         when(dao.estimacionCalculadaEl()).thenReturn(HOY);
         s.tareaHoraria();
         verify(dao).guardarNiveles(eq(DIC), anyList(), anyMap());
     }
 
     @Test void loQueNoCalculaElErpSeCambiaSinMarcaYNoSePuedeDevolverAlErp() {
-        // pantalla, como batería u otro, ya no se mide por tiempo (22/12): va como las reglas
+        // abrir, cerrar, batería, revisión y las reglas: solo a mano (ni calibración ni igualación)
         s.cambiarPuntos(List.of(new VistasRendimiento.CambioValor("comb_segunda", 0.6),
-                new VistasRendimiento.CambioValor("pantalla", 1.6)), 7);
+                new VistasRendimiento.CambioValor("abrir", 0.4)), 7);
         verify(puntosDao).actualizar("comb_segunda", 0.6);
-        verify(puntosDao).actualizar("pantalla", 1.6);
+        verify(puntosDao).actualizar("abrir", 0.4);
         verify(puntosDao, never()).fijarAMano(any(), anyDouble());
-        verify(logDao).insertar(7, "PUNTOS_FILA", "comb_segunda: 0,5 -> 0,6, pantalla: 1,5 -> 1,6");
-        for (String clave : List.of("comb_segunda", "pantalla")) {
+        verify(logDao).insertar(7, "PUNTOS_FILA", "comb_segunda: 0,5 -> 0,6, abrir: 0,375 -> 0,4");
+        for (String clave : List.of("comb_segunda", "abrir")) {
             var e = assertThrows(ResponseStatusException.class,
                     () -> s.cambiarPuntos(List.of(new VistasRendimiento.CambioValor(clave, null)), 7));
             assertEquals(422, e.getStatusCode().value());
             assertTrue(e.getReason().contains("solo se cambia a mano"), e.getReason());
         }
+    }
+
+    @Test void unaFilaCalibrableCambiadaQuedaAManoParaQueLaCalibracionNoLaPise() {
+        s.cambiarPuntos(List.of(new VistasRendimiento.CambioValor("pantalla", 1.6)), 7);
+        verify(puntosDao).fijarAMano("pantalla", 1.6);
+        verify(puntosDao, never()).actualizar(any(), anyDouble());
+        verify(logDao).insertar(7, "PUNTOS_FILA", "pantalla: 1,5 -> 1,6 (a mano)");
     }
 
     @Test void elGlassSePuedeQuitarDeAManoPorqueElErpLoCalcula() {
