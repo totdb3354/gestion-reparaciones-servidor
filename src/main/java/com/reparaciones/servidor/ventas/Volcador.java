@@ -70,6 +70,7 @@ public class Volcador {
     static final String MSG_GOOGLE_RECHAZA = "Google rechazó lo que el ERP quería escribir en el Simulador (código %d)";
     static final String MSG_GOOGLE_FALLA = "Google Sheets falló al escribir (código %d): se reintenta";
     static final String MSG_GOOGLE_SIN_RESPUESTA = "Google Sheets no respondió al escribir: se reintenta";
+    static final String MSG_CONFIGURACION = "Falta configuración para escribir en el Simulador (credenciales o pestaña): revisar los ajustes";
     /** Cabecera que tiene que estar en cada columna que escribe {@link HojaEstructura} (letra de {@code COLUMNAS_FILA_NUEVA}). */
     static final Map<String, String> CABECERA_DE_COLUMNA = Map.of("A", PlanEstructura.COL_A, "B", PlanEstructura.COL_B,
             "C", PlanEstructura.COL_C, "D", "Fecha", "F", PlanEstructura.COL_F, "G", PlanEstructura.COL_G, "H", PlanEstructura.COL_H);
@@ -372,12 +373,22 @@ public class Volcador {
     }
 
     /** Lo que se guarda y se enseña de un fallo de Google (ULTIMO_ERROR de las filas y líneas, estado del volcador): un texto fijo
-     *  en castellano con solo el código HTTP; nunca el texto del error, que puede llevar la URL y el id de la hoja. */
+     *  en castellano con solo el código HTTP; nunca el texto del error, que puede llevar la URL y el id de la hoja. Un fallo de
+     *  configuración (sin el ajuste de credenciales, sin su fichero o sin la pestaña) no es «Google no respondió»: otro texto fijo. */
     static String mensaje(IOException e) {
         int c = codigo(e);
         if (c >= 400 && c < 500) return String.format(MSG_GOOGLE_RECHAZA, c);
         if (c >= 500) return String.format(MSG_GOOGLE_FALLA, c);
+        if (deConfiguracion(e)) return MSG_CONFIGURACION;
         return MSG_GOOGLE_SIN_RESPUESTA;
+    }
+
+    /** Los fallos de configuración conocidos: el ajuste de credenciales vacío, su fichero que no se puede abrir y la pestaña que no
+     *  existe (los textos de {@code ClienteSheets}, {@code ClienteSheetsEscritura} y {@link HojaEscritura#idPestana}). */
+    private static boolean deConfiguracion(IOException e) {
+        if (e instanceof java.nio.file.FileSystemException) return true;
+        String m = e.getMessage();
+        return m != null && (m.startsWith("Falta el ajuste ") || m.startsWith("No existe la pestaña "));
     }
 
     /** Fallo de Google o de la hoja entera: pausa creciente (1 min, 2 min... hasta 30 min), sin intento en las lineas. */

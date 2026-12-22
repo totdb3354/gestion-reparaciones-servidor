@@ -634,6 +634,13 @@ class VolcadorTest {
                 Volcador.mensaje(new IOException("Google Sheets respondió 503" + crudo)));
         assertEquals("Google Sheets no respondió al escribir: se reintenta", Volcador.mensaje(new IOException("otra cosa" + crudo)));
         assertEquals("Google Sheets no respondió al escribir: se reintenta", Volcador.mensaje(new IOException()));
+        assertEquals("Google Sheets no respondió al escribir: se reintenta",
+                Volcador.mensaje(new IOException("Google Sheets no respondió a tiempo")));
+        // m-B: un fallo de configuración no es «Google no respondió», y tampoco lleva el texto crudo (ruta o nombre de pestaña)
+        String config = "Falta configuración para escribir en el Simulador (credenciales o pestaña): revisar los ajustes";
+        assertEquals(config, Volcador.mensaje(new IOException("Falta el ajuste nsys.drive.credenciales")));
+        assertEquals(config, Volcador.mensaje(new IOException("No existe la pestaña «Pestaña de prueba»")));
+        assertEquals(config, Volcador.mensaje(new java.nio.file.NoSuchFileException("/ruta/de/prueba/credenciales.json")));
 
         VentaFila c1 = crear(31, 9, "6610", SKU, 1);
         when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(c1));
