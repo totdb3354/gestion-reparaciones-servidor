@@ -1648,4 +1648,35 @@ class VolcadorTest {
 
         verify(dao).adoptarHoja(43, "GLS72", 2, "GLS24", 1);
     }
+
+    // ---- m-4: un fallo inesperado en la estructura no para las celdas ----
+
+    @Test void unFalloInesperadoEnLaEstructuraNoParaLasCeldas() throws Exception {
+        VentaFila c1 = crear(31, 9, "6610", SKU, 1);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(c1));
+        when(dao.filasDeVenta(9)).thenReturn(List.of(c1));
+        pedidoErp(9, "6610");
+        EstadoLinea e = linea(7, "6606", 1, "", false, IMEI, null);
+        when(dao.pendientes(eq(200), any())).thenReturn(List.of(e));
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        TablaHoja antes = tablaE(filaE(2, "6606", SKU, 1, ""));
+        leer(antes, antes, tablaE(filaE(2, "6606", SKU, 1, 359000000000009L)));
+        doThrow(new IllegalStateException("fallo de la base")).when(estructura).aplicar(any(), anyInt(), anyList());
+        Volcador v = volcador(true);
+
+        v.pasada(AHORA_T);
+
+        verify(hoja).escribir(HOJA, 55, List.of(new PlanVolcado.Celda(2, "L", IMEI, null)));
+        verify(dao).volcada(7, IMEI, false, IMEI, null);
+        assertEquals(Volcador.MSG_FALLO_ESTRUCTURA, v.estado().ultimoError());
+    }
+
+    /** m-4: la traza del log lleva la clase y dónde, nunca el mensaje (puede llevar datos de la hoja). */
+    @Test void laTrazaDelLogNoLlevaElMensaje() {
+        String t = Volcador.traza(new IllegalStateException("359000000000009 Cliente Uno SL", new java.sql.SQLException("x")));
+        assertTrue(t.startsWith("java.lang.IllegalStateException | "), t);
+        assertTrue(t.contains("VolcadorTest"), t);
+        assertTrue(t.contains("causa: java.sql.SQLException"), t);
+        assertFalse(t.contains("359000000000009") || t.contains("Cliente"), t);
+    }
 }

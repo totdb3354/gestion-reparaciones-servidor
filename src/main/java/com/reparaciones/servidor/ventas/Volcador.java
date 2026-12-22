@@ -57,6 +57,7 @@ public class Volcador {
     static final String MSG_COLUMNAS = "Las columnas del Simulador no están donde se esperan (L = IMEI, M = Rectifica)";
     static final String MSG_IMEI_EN_OTRA_FILA = "El IMEI ya está en otra fila del Simulador: no se escribe";
     static final String MSG_MAL_COLOCADA = "La fila nueva no quedó junto a su pedido: se reintenta";
+    static final String MSG_FALLO_ESTRUCTURA = "Fallo inesperado al crear o quitar filas en el Simulador";
     static final String MSG_MOVIDA_ANTES = "La fila se movió en el Simulador antes de escribir: se reintenta";
     static final String MSG_MARCA_PERDIDA = "No se encuentra la marca de esta fila en el Simulador (¿copiada o movida a mano?)";
     static final String MSG_FUERA_DE_VENTANA = "El pedido está más arriba de las filas que lee el ERP: no se puede tocar esta línea";
@@ -138,16 +139,29 @@ public class Volcador {
             }
             int idPestana = google(() -> hoja.idPestana(ajustes.hoja(), ajustes.pestana()), true);
             FaseEstructura.Lectura l = leerTodo(idPestana, conEstructura);
+            String falloEstructura = null;
             if (conEstructura) {
-                FaseEstructura.Resultado r = fase.pasar(idPestana, datos, l, ahora, () -> leerTodo(idPestana, true));
-                l = r.lectura();
-                // las lineas llevan el Order id del pedido: tras renumerar, se vuelven a pedir
-                if (r.renumerado() && !p.isEmpty()) p = dao.pendientes(TOPE, ahora);
+                try {
+                    FaseEstructura.Resultado r = fase.pasar(idPestana, datos, l, ahora, () -> leerTodo(idPestana, true));
+                    l = r.lectura();
+                    // las lineas llevan el Order id del pedido: tras renumerar, se vuelven a pedir
+                    if (r.renumerado() && !p.isEmpty()) p = dao.pendientes(TOPE, ahora);
+                } catch (RuntimeException e) {
+                    // un fallo inesperado de la estructura no para las celdas: se sigue con la hoja releída (pudo escribirse algo)
+                    // y las líneas pedidas de nuevo (pudo renumerarse algo)
+                    falloEstructura = MSG_FALLO_ESTRUCTURA;
+                    log.warn("Ventas: fallo inesperado en la estructura del Simulador; se sigue con las celdas ({})", traza(e));
+                    if (!p.isEmpty()) {
+                        l = leerTodo(idPestana, false);
+                        p = dao.pendientes(TOPE, ahora);
+                    }
+                }
             }
             String movida = p.isEmpty() ? null : celdas(idPestana, p, l, ahora);
             paradasSeguidas = 0;
             pausaHasta = null;
             if (movida != null) mal(ahora, movida);
+            else if (falloEstructura != null) mal(ahora, falloEstructura);
             else bien(ahora);
         } catch (Parada e) {
             parar(ahora, e.getMessage());
@@ -157,6 +171,16 @@ public class Volcador {
             mal(ahora, "Fallo inesperado al volcar al Simulador");
             log.warn("Ventas: volcado al Simulador con error inesperado ({})", e.getClass().getSimpleName());
         }
+    }
+
+    /** La clase y los primeros puntos de la traza, sin el mensaje (puede llevar datos de la hoja o de la base: en el log solo van
+     *  ids y cantidades). */
+    static String traza(Throwable e) {
+        StringBuilder b = new StringBuilder(e.getClass().getName());
+        StackTraceElement[] pila = e.getStackTrace();
+        for (int i = 0; i < Math.min(8, pila.length); i++) b.append(" | ").append(pila[i]);
+        if (e.getCause() != null && e.getCause() != e) b.append(" | causa: ").append(e.getCause().getClass().getName());
+        return b.toString();
     }
 
     /** Nada que intentar: no se lee la hoja, y se olvida la pausa acumulada. */
