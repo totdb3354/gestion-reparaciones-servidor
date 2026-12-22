@@ -119,8 +119,8 @@ public class AltaPedidos {
      *  Venta_fila en CREAR (móviles primero en el orden del formulario, complementos al final). Order id = el mayor numérico de la
      *  hoja, de Venta_pedido o de los PEDIDO del Simulador en Pedido_fila, más uno, saltando los que ya tenga otro pedido. Cada
      *  intento va en su transacción (READ_COMMITTED): si otro se queda a la vez con el número, se deshace entero y se prueba con
-     *  el siguiente (hasta {@link #INTENTOS_NUMERO} veces). Devuelve el orderId. */
-    public String crear(String cliente, List<LineaPedidoVenta> lineas, Integer idUsu) {
+     *  el siguiente (hasta {@link #INTENTOS_NUMERO} veces). Devuelve su ID_VENTA y su orderId. */
+    public Creado crear(String cliente, List<LineaPedidoVenta> lineas, Integer idUsu) {
         String c = cliente(cliente);
         List<Pedida> pedidas = validar(lineas);
         LocalDateTime ahora = LocalDateTime.now(clock);
@@ -138,7 +138,10 @@ public class AltaPedidos {
         }
     }
 
-    private String crearCon(String cliente, List<Pedida> pedidas, Integer idUsu, LocalDateTime ahora, int[] ultimoProbado) {
+    /** El pedido creado: su ID_VENTA (no cambia) y el Order id con el que se creó (el volcador lo puede renumerar). */
+    public record Creado(int idVenta, String orderId) {}
+
+    private Creado crearCon(String cliente, List<Pedida> pedidas, Integer idUsu, LocalDateTime ahora, int[] ultimoProbado) {
         int numero = siguienteNumero(ultimoProbado[0] + 1);
         ultimoProbado[0] = numero;
         String orderId = String.valueOf(numero);
@@ -147,7 +150,7 @@ public class AltaPedidos {
         int moviles = anadir(idVenta, orderId, cliente, pedidas, 1, 1, Map.of(), idUsu, ahora);
         log.info("Ventas: pedido del ERP creado (ID_VENTA {}, {} móvil(es), {} fila(s) de complemento)", idVenta, moviles,
                 pedidas.stream().filter(p -> !p.movil()).count());
-        return orderId;
+        return new Creado(idVenta, orderId);
     }
 
     /** El primer número libre desde max(hoja, Venta_pedido, Pedido_fila del Simulador) + 1 (y nunca por debajo de {@code minimo}). */

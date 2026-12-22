@@ -331,10 +331,13 @@ public class VentasSimuladorController {
     public PedidoVentaVista crear(@RequestBody PeticionPedidoVenta req, @AuthenticationPrincipal UsuarioPrincipal principal,
                                   @RequestHeader(value = RegistroIdempotencia.CABECERA, required = false) String claveIdempotencia) {
         exigirFase2();
-        // solo la escritura va dentro: ya confirmada, un fallo al releer no debe soltar la clave (el reintento crearia otro pedido)
-        String orderId = idempotencia.ejecutar(principal.getIdUsu(), "ventas-crear", claveIdempotencia,
+        // solo la escritura va dentro: ya confirmada, un fallo al releer no debe soltar la clave (el reintento crearia otro pedido).
+        // La vista se lee por su ID_VENTA: si el volcador lo ha renumerado entre medias, una repeticion devuelve su numero nuevo.
+        AltaPedidos.Creado creado = idempotencia.ejecutar(principal.getIdUsu(), "ventas-crear", claveIdempotencia,
                 new CambioCrear(req.cliente(), req.lineas()), () -> alta.crear(req.cliente(), req.lineas(), principal.getIdUsu()));
-        return pedidoVista(orderId);
+        List<PedidoVentaVista> p = vistas(dao.pedidoPorId(creado.idVenta()));
+        if (p.isEmpty()) throw pedidoNoExiste(creado.orderId());
+        return p.get(0);
     }
 
     /** Deja el pedido del ERP con las lineas del formulario (las que no vienen se quitan, las nuevas se crean); el cliente se ignora. */

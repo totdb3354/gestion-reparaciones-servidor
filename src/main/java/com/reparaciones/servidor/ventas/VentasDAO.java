@@ -405,6 +405,11 @@ public class VentasDAO {
         return cargar(SQL_PEDIDOS + "ORDER_ID = ?", orderId);
     }
 
+    /** Un pedido por su ID_VENTA (no cambia al renumerar), con sus lineas y complementos; sin pedidos si no existe. */
+    public Abiertos pedidoPorId(int idVenta) {
+        return cargar(SQL_PEDIDOS + "ID_VENTA = ?", idVenta);
+    }
+
     /** Lineas pendientes de volcar (sin conflicto) desde antes de {@code limite}. */
     public int pendientesViejas(LocalDateTime limite) {
         Integer n = jdbc.queryForObject(SQL_PENDIENTES_VIEJAS, Integer.class, ts(limite));

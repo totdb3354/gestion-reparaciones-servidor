@@ -488,6 +488,7 @@ class VentasSimuladorControllerTest {
         List<VentasDAO.LineaAbierta> l = new ArrayList<>();
         for (EstadoLinea e : lineas) l.add(new VentasDAO.LineaAbierta(e, null, null, null));
         when(dao.pedido(PEDIDO)).thenReturn(new VentasDAO.Abiertos(List.of(cab), Map.of(4, l), Map.of(4, leidos)));
+        when(dao.pedidoPorId(4)).thenReturn(new VentasDAO.Abiertos(List.of(cab), Map.of(4, l), Map.of(4, leidos)));
         when(dao.filasDeVenta(4)).thenReturn(vfilas);
         when(vista.vistasDe(anyList())).thenAnswer(inv -> inv.<List<FilaPedido>>getArgument(0).stream()
                 .map(f -> vistaDe(f.id(), f.imei())).toList());
@@ -497,7 +498,7 @@ class VentasSimuladorControllerTest {
     private static final List<LineaPedidoVenta> LINEAS = List.of(new LineaPedidoVenta(null, "i13128AzulA", 2), new LineaPedidoVenta(null, "GLS24", 1));
 
     @Test void crearLlamaAlServicioConLoRecibidoYDevuelveElPedidoNuevo() {
-        when(alta.crear("Cliente Uno SL", LINEAS, 1)).thenReturn(PEDIDO);
+        when(alta.crear("Cliente Uno SL", LINEAS, 1)).thenReturn(new AltaPedidos.Creado(4, PEDIDO));
         pedidoErp(cabeceraErp(null, false), List.of(vfila(1, 7, "i13128AzulA", 1, VentaFila.EstadoFila.CREAR, null, null)), List.of(), linea(7, null, false, null, null));
         PedidoVentaVista v = controller.crear(new PeticionPedidoVenta("Cliente Uno SL", LINEAS), logistica, null);
         assertEquals(PEDIDO, v.orderId());
@@ -505,7 +506,7 @@ class VentasSimuladorControllerTest {
     }
 
     @Test void crearConLaMismaClaveNoCreaDosPedidos() {
-        when(alta.crear(any(), any(), any())).thenReturn(PEDIDO);
+        when(alta.crear(any(), any(), any())).thenReturn(new AltaPedidos.Creado(4, PEDIDO));
         pedidoErp(cabeceraErp(null, false), List.of(vfila(1, 7, "i13128AzulA", 1, VentaFila.EstadoFila.CREAR, null, null)), List.of(), linea(7, null, false, null, null));
         PeticionPedidoVenta req = new PeticionPedidoVenta("Cliente Uno SL", LINEAS);
         PedidoVentaVista a = controller.crear(req, logistica, "clave-1");
@@ -647,10 +648,10 @@ class VentasSimuladorControllerTest {
     }
 
     @Test void siLaVistaFallaTrasCrearElReintentoConLaMismaClaveNoCreaOtroPedido() {
-        when(alta.crear(any(), any(), any())).thenReturn(PEDIDO);
+        when(alta.crear(any(), any(), any())).thenReturn(new AltaPedidos.Creado(4, PEDIDO));
         pedidoErp(cabeceraErp(null, false), List.of(vfila(1, 7, "i13128AzulA", 1, VentaFila.EstadoFila.CREAR, null, null)), List.of(), linea(7, null, false, null, null));
         VentasDAO.Abiertos ok = dao.pedido(PEDIDO);
-        when(dao.pedido(PEDIDO)).thenThrow(new IllegalStateException("fallo de la base")).thenReturn(ok);
+        when(dao.pedidoPorId(4)).thenThrow(new IllegalStateException("fallo de la base")).thenReturn(ok);
         PeticionPedidoVenta req = new PeticionPedidoVenta("Cliente Uno SL", LINEAS);
         assertThrows(IllegalStateException.class, () -> controller.crear(req, logistica, "k"));
         PedidoVentaVista v = controller.crear(req, logistica, "k");
@@ -748,5 +749,23 @@ class VentasSimuladorControllerTest {
         assertEquals(List.of("GLS24", "12M10"), c.stream().map(ComplementoVista::sku).toList());
         assertTrue(c.get(0).avisoHoja().contains("columna H"), c.get(0).avisoHoja());
         assertTrue(c.get(1).avisoHoja().contains("columna G"), c.get(1).avisoHoja());
+    }
+
+    /** m-5: la repetición de crear con la misma clave tras renumerar el pedido devuelve el pedido creado con su número nuevo (se
+     *  lee por su ID_VENTA, no por el número que tenía al crearlo). */
+    @Test void crearRepetidoTrasRenumerarDevuelveElPedidoConSuNumeroNuevo() {
+        when(alta.crear(any(), any(), any())).thenReturn(new AltaPedidos.Creado(4, PEDIDO));
+        pedidoErp(cabeceraErp(null, false), List.of(vfila(1, 7, "i13128AzulA", 1, VentaFila.EstadoFila.CREAR, null, null)), List.of(),
+                linea(7, null, false, null, null));
+        PeticionPedidoVenta req = new PeticionPedidoVenta("Cliente Uno SL", LINEAS);
+        assertEquals(PEDIDO, controller.crear(req, logistica, "k").orderId());
+        // el volcador lo renumera a 6699; el número viejo ya no es suyo
+        VentasDAO.PedidoAbierto renumerado = new VentasDAO.PedidoAbierto(4, "6699", "Cliente Uno SL", HOY, "ERP", null, null, null, null,
+                null, null, PEDIDO, false);
+        when(dao.pedidoPorId(4)).thenReturn(new VentasDAO.Abiertos(List.of(renumerado), Map.of(), Map.of()));
+        when(dao.pedido(PEDIDO)).thenReturn(new VentasDAO.Abiertos(List.of(), Map.of(), Map.of()));
+
+        assertEquals("6699", controller.crear(req, logistica, "k").orderId());
+        verify(alta, times(1)).crear(any(), any(), any());
     }
 }

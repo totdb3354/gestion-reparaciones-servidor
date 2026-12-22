@@ -111,9 +111,11 @@ class AltaPedidosTest {
     // ---------------------------------------------------------------- crear
 
     @Test void crearUnMovilPorDosYUnaGlsHaceDosPedidoFilaYTresVentaFila() {
-        String orderId = alta.crear("  " + CLIENTE + " ", List.of(nueva(" " + MOVIL + " ", 2), nueva("GLS24", 1)), 3);
+        AltaPedidos.Creado creado = alta.crear("  " + CLIENTE + " ", List.of(nueva(" " + MOVIL + " ", 2), nueva("GLS24", 1)), 3);
 
-        assertEquals("6606", orderId);
+        assertEquals("6606", creado.orderId());
+        // m-5: también su ID_VENTA (la vista de una repetición se lee por él: el número puede cambiar al renumerar)
+        assertEquals(40, creado.idVenta());
         verify(dao).crearPedidoErp("6606", CLIENTE, HOY, 3, AHORA);
         List<FilaPedido> filas = insertadas();
         assertEquals(2, filas.size());
@@ -150,7 +152,7 @@ class AltaPedidosTest {
     }
 
     @Test void crearUnComplementoPorTresEsUnaFilaConCantidadTres() {
-        assertEquals("6606", alta.crear(CLIENTE, List.of(nueva("GLS24", 3)), 3));
+        assertEquals("6606", alta.crear(CLIENTE, List.of(nueva("GLS24", 3)), 3).orderId());
 
         verify(dao).crearFila(40, null, "GLS24", 3, 1, 3, AHORA);
         verify(filasDao, never()).insertar(anyList());
@@ -174,21 +176,21 @@ class AltaPedidosTest {
     }
 
     @Test void elOrderIdEsElMayorDeLaHojaODeLaBaseMasUno() {
-        assertEquals("6606", alta.crear(CLIENTE, List.of(nueva("GLS24", 1)), 3));
+        assertEquals("6606", alta.crear(CLIENTE, List.of(nueva("GLS24", 1)), 3).orderId());
 
         when(sincro.ultimoMayorOrderId()).thenReturn(OptionalInt.of(6600));
-        assertEquals("6604", alta.crear(CLIENTE, List.of(nueva("GLS24", 1)), 3));
+        assertEquals("6604", alta.crear(CLIENTE, List.of(nueva("GLS24", 1)), 3).orderId());
     }
 
     @Test void elOrderIdTieneEnCuentaElMayorPedidoDelSimuladorEnPedidoFila() {
         when(dao.mayorPedidoSimuladorNumerico()).thenReturn(OptionalInt.of(6610));
-        assertEquals("6611", alta.crear(CLIENTE, List.of(nueva("GLS24", 1)), 3));
+        assertEquals("6611", alta.crear(CLIENTE, List.of(nueva("GLS24", 1)), 3).orderId());
     }
 
     @Test void elOrderIdSaltaLosNumerosYaTomados() {
         when(dao.idVentaDe("6606")).thenReturn(Optional.of(77));
         when(dao.pedidoSimuladorDeOtro("6607", 0)).thenReturn(true);
-        assertEquals("6608", alta.crear(CLIENTE, List.of(nueva("GLS24", 1)), 3));
+        assertEquals("6608", alta.crear(CLIENTE, List.of(nueva("GLS24", 1)), 3).orderId());
         verify(dao).crearPedidoErp("6608", CLIENTE, HOY, 3, AHORA);
     }
 
@@ -202,7 +204,7 @@ class AltaPedidosTest {
         when(dao.crearPedidoErp(eq("6606"), anyString(), any(), any(), any())).thenThrow(new DuplicateKeyException("uk_venta_pedido_order"));
         when(dao.crearPedidoErp(eq("6607"), anyString(), any(), any(), any())).thenReturn(41);
 
-        assertEquals("6607", alta.crear(CLIENTE, List.of(nueva(MOVIL, 1)), 3));
+        assertEquals("6607", alta.crear(CLIENTE, List.of(nueva(MOVIL, 1)), 3).orderId());
         verify(tm).rollback(any());
         verify(tm).commit(any());
         verify(dao).crearFila(41, 500, MOVIL, 1, 1, 3, AHORA);
@@ -214,7 +216,7 @@ class AltaPedidosTest {
             return null;
         }).when(filasDao).insertar(anyList());
 
-        assertEquals("6607", alta.crear(CLIENTE, List.of(nueva(MOVIL, 1)), 3));
+        assertEquals("6607", alta.crear(CLIENTE, List.of(nueva(MOVIL, 1)), 3).orderId());
         verify(dao).crearPedidoErp("6606", CLIENTE, HOY, 3, AHORA);
         verify(dao).crearPedidoErp("6607", CLIENTE, HOY, 3, AHORA);
         verify(tm).rollback(any());
@@ -251,7 +253,7 @@ class AltaPedidosTest {
     @Test void cantidadFueraDeRangoSeRechaza() {
         for (Integer c : Arrays.asList(0, 51, -1, null))
             esError(400, AltaPedidos.MSG_CANTIDAD, () -> alta.crear(CLIENTE, List.of(nueva(MOVIL, c)), 3));
-        assertEquals("6606", alta.crear(CLIENTE, List.of(nueva("GLS24", 50)), 3));
+        assertEquals("6606", alta.crear(CLIENTE, List.of(nueva("GLS24", 50)), 3).orderId());
     }
 
     @Test void sinLineasSeRechaza() {
