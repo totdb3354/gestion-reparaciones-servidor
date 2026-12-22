@@ -165,6 +165,9 @@ public class VentasDAO {
     static final String SQL_MOVIL_CON_IMEI = "SELECT COUNT(*) FROM Pedido_fila WHERE ID_FILA = ? AND IMEI IS NOT NULL AND IMEI <> ''";
     /** La linea de un movil borrado sale de la cola de volcado: su fila ya no esta en la hoja. */
     static final String SQL_LINEA_SIN_PENDIENTE = "UPDATE Venta_linea SET PENDIENTE_DESDE = NULL WHERE ID_FILA = ?";
+    /** Lo que dice el ERP de unos móviles por borrar: el IMEI de su Pedido_fila y la L y el OK que quiere su Venta_linea. */
+    static final String SQL_BLOQUEOS_DE_BORRAR = "SELECT p.ID_FILA, p.IMEI, l.L_ERP, l.OK_ERP FROM Pedido_fila p LEFT JOIN Venta_linea l"
+            + " ON l.ID_FILA = p.ID_FILA WHERE p.ID_FILA IN (%s)";
     static final String SQL_IDFILAS_QUITADAS = "SELECT ID_FILA FROM Venta_fila WHERE ESTADO IN ('BORRAR', 'BORRADA') AND ID_FILA IN (%s)";
     static final String SQL_VFILAS_BORRADAS = "SELECT ID_VFILA FROM Venta_fila WHERE ESTADO = 'BORRADA' AND ID_VFILA IN (%s)";
     // Lo que pide una persona (quitar, cambiar) vuelve a intentarse desde cero: sin conflicto ni ultimo error.
@@ -538,6 +541,33 @@ public class VentasDAO {
         for (List<Integer> tanda : FilasDAO.trozos(new ArrayList<>(new LinkedHashSet<>(idsVFila))))
             r.addAll(jdbc.queryForList(String.format(SQL_VFILAS_BORRADAS, FilasDAO.marcas(tanda.size())), Integer.class, tanda.toArray()));
         return r;
+    }
+
+    /** De esos ID_FILA (móviles por borrar), los que no se pueden quitar de la hoja por lo que dice el ERP: «L» si tienen IMEI
+     *  (picado en su Pedido_fila o pedido en la L de su Venta_linea), «M» si solo tienen el OK pedido en el ERP. Sin ids, sin
+     *  consulta. */
+    public Map<Integer, String> bloqueosDeBorrar(Collection<Integer> idFilas) {
+        Map<Integer, String> r = new LinkedHashMap<>();
+        if (idFilas == null || idFilas.isEmpty()) return r;
+        for (List<Integer> tanda : FilasDAO.trozos(new ArrayList<>(new LinkedHashSet<>(idFilas)))) {
+            for (Map<String, Object> f : jdbc.queryForList(String.format(SQL_BLOQUEOS_DE_BORRAR, FilasDAO.marcas(tanda.size())),
+                    tanda.toArray())) {
+                int idFila = ((Number) f.get("ID_FILA")).intValue();
+                Object imei = f.get("IMEI");
+                Object lErp = f.get("L_ERP");
+                Object okErp = f.get("OK_ERP");
+                boolean picado = imei != null && !imei.toString().isBlank();
+                if (picado || SincroSimulador.esImei(lErp == null ? null : lErp.toString())) r.put(idFila, "L");
+                else if (verdadero(okErp)) r.put(idFila, "M");
+            }
+        }
+        return r;
+    }
+
+    /** TINYINT(1) leído como Boolean o como número. */
+    private static boolean verdadero(Object o) {
+        if (o instanceof Boolean b) return b;
+        return o instanceof Number n && n.intValue() != 0;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)

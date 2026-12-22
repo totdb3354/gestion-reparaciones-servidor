@@ -30,8 +30,14 @@ final class FaseEstructura {
     record Lectura(TablaHoja t, Marcas marcas) {}
 
     /** Lo que hace falta de la base, cargado antes de leer la hoja: las pendientes (sin las de pedidos que ya no están), todas
-     *  las filas de sus pedidos y la cabecera de los que tienen filas por crear. */
-    record Datos(List<VentaFila> pendientes, List<VentaFila> delPedido, Map<Integer, PlanEstructura.CabeceraAlta> cabeceras) {}
+     *  las filas de sus pedidos, la cabecera de los que tienen filas por crear y los móviles por borrar que el ERP no deja quitar
+     *  ({@code bloqueadas}: ID_VFILA → «L» o «M», Important-3). */
+    record Datos(List<VentaFila> pendientes, List<VentaFila> delPedido, Map<Integer, PlanEstructura.CabeceraAlta> cabeceras,
+                 Map<Integer, String> bloqueadas) {
+        Datos(List<VentaFila> pendientes, List<VentaFila> delPedido, Map<Integer, PlanEstructura.CabeceraAlta> cabeceras) {
+            this(pendientes, delPedido, cabeceras, Map.of());
+        }
+    }
 
     /** La hoja tal como queda tras la fase y si se ha renumerado algún pedido en la base (las líneas pendientes llevan el Order id). */
     record Resultado(Lectura lectura, boolean renumerado) {}
@@ -80,7 +86,20 @@ final class FaseEstructura {
         }
         List<VentaFila> delPedido = new ArrayList<>();
         for (int idVenta : ventas) delPedido.addAll(dao.filasDeVenta(idVenta));
-        return new Datos(pendientes, delPedido, cabeceras);
+        return new Datos(pendientes, delPedido, cabeceras, bloqueadas(pendientes));
+    }
+
+    /** Los móviles por borrar con IMEI u OK puestos en el ERP (después de quitarlos): no se quitan de la hoja (Important-3). */
+    private Map<Integer, String> bloqueadas(List<VentaFila> pendientes) {
+        Map<Integer, Integer> vfilaDe = new HashMap<>();
+        for (VentaFila f : pendientes) if (f.estado() == VentaFila.EstadoFila.BORRAR && f.esMovil()) vfilaDe.put(f.idFila(), f.idVFila());
+        if (vfilaDe.isEmpty()) return Map.of();
+        Map<Integer, String> r = new HashMap<>();
+        for (Map.Entry<Integer, String> e : dao.bloqueosDeBorrar(vfilaDe.keySet()).entrySet()) {
+            Integer id = vfilaDe.get(e.getKey());
+            if (id != null) r.put(id, e.getValue());
+        }
+        return r;
     }
 
     private PlanEstructura.CabeceraAlta cabecera(VentaFila f) {
@@ -107,7 +126,7 @@ final class FaseEstructura {
         Map<Integer, String> renumerados = new HashMap<>();
         PlanEstructura.Plan plan;
         while (true) {
-            plan = PlanEstructura.de(d.pendientes(), d.delPedido(), m, l.t(), d.cabeceras(), tomado);
+            plan = PlanEstructura.de(d.pendientes(), d.delPedido(), m, l.t(), d.cabeceras(), tomado, d.bloqueadas());
             Integer fallido = null;
             for (PlanEstructura.Renumeracion r : plan.renumerar()) {
                 if (!renumerar(r.idVenta(), r.nuevo(), r.anterior())) {
@@ -122,7 +141,7 @@ final class FaseEstructura {
                 if (f.idVenta() == fallido) dao.falloFila(f.idVFila(), Volcador.MSG_NUMERO_NO_GUARDADO, ahora);
                 else resto.add(f);
             }
-            d = conNumeros(new Datos(resto, d.delPedido(), d.cabeceras()), renumerados);
+            d = conNumeros(new Datos(resto, d.delPedido(), d.cabeceras(), d.bloqueadas()), renumerados);
             if (d.pendientes().isEmpty()) return new Resultado(l, !renumerados.isEmpty() || !adoptados.isEmpty());
         }
         // Una fila por crear que ya tiene marca la insertó una pasada que no llegó a confirmarla: si está fuera de su pedido, no
@@ -229,7 +248,7 @@ final class FaseEstructura {
                 dao.falloFila(f.idVFila(), Volcador.MSG_ORDER_ID_DISTINTO, ahora);
             }
         }
-        return conNumeros(new Datos(pendientes, d.delPedido(), d.cabeceras()), adoptados);
+        return conNumeros(new Datos(pendientes, d.delPedido(), d.cabeceras(), d.bloqueadas()), adoptados);
     }
 
     /** Renumera en la base. Si la base no lo deja (p. ej. uq_fila_pedido), no ha cambiado nada (una transacción) y devuelve false:
@@ -254,7 +273,7 @@ final class FaseEstructura {
             PlanEstructura.CabeceraAlta c = cabeceras.get(e.getKey());
             if (c != null) cabeceras.put(e.getKey(), new PlanEstructura.CabeceraAlta(e.getValue(), c.cliente(), c.fecha()));
         }
-        return new Datos(pendientes, delPedido, cabeceras);
+        return new Datos(pendientes, delPedido, cabeceras, d.bloqueadas());
     }
 
     private static VentaFila conNumero(VentaFila f, Map<Integer, String> numeros) {

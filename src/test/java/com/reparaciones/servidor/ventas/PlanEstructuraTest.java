@@ -672,6 +672,28 @@ class PlanEstructuraTest {
         assertEquals(new OpHoja.Borrar(102), nota.op());
     }
 
+    /** Important-3 (2.ª ronda): un móvil quitado con el IMEI o el OK puesto en el ERP después de quitarlo (lo dice quien llama,
+     *  {@code bloqueadas}: ID_VFILA → «L» o «M») no se borra aunque la hoja aún no lo tenga: conflicto en esa columna, sin
+     *  operación. Sin bloqueo se borra como siempre. */
+    @Test void borrarUnMovilBloqueadoEnElErpEsConflictoSinOperacion() {
+        VentaFila f = vf(3, 7, "6606", MOVIL, 1, 3, EstadoFila.BORRAR, MOVIL, 1, true);
+        TablaHoja t = tablaLM(suyaLM(102, MOVIL, "", ""));
+        Paso l = uno(PlanEstructura.de(List.of(f), List.of(f), Marcas.unicas(Map.of(3, 102)), t, cab(7, "6606"),
+                PlanEstructura.NumeroTomado.NINGUNO, Map.of(3, "L")));
+        assertEquals(Motivo.CONFLICTO, l.motivo());
+        assertNull(l.op());
+        assertEquals("L", l.columna());
+
+        Paso m = uno(PlanEstructura.de(List.of(f), List.of(f), Marcas.unicas(Map.of(3, 102)), t, cab(7, "6606"),
+                PlanEstructura.NumeroTomado.NINGUNO, Map.of(3, "M")));
+        assertEquals(Motivo.CONFLICTO, m.motivo());
+        assertEquals("M", m.columna());
+
+        Paso libre = uno(PlanEstructura.de(List.of(f), List.of(f), Marcas.unicas(Map.of(3, 102)), t, cab(7, "6606"),
+                PlanEstructura.NumeroTomado.NINGUNO, Map.of()));
+        assertEquals(new OpHoja.Borrar(102), libre.op());
+    }
+
     /** T7-1: una fila por borrar sin marca no se da por borrada si en la ventana queda una fila sin marca de su pedido y su SKU
      *  (la marca se pudo perder con la fila aún ahí): no se encuentra. Una fila marcada (de otra línea del ERP) o de otro pedido no
      *  cuenta. */

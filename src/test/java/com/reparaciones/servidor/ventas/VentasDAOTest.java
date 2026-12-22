@@ -479,6 +479,30 @@ class VentasDAOTest {
         assertTrue(dao.vfilasBorradas(List.of()).isEmpty());
     }
 
+    /** Important-3 (2.ª ronda): de los móviles por borrar, los que tienen IMEI (picado en su Pedido_fila o pedido en la L de su
+     *  Venta_linea) van a «L»; los que solo tienen el OK pedido en el ERP, a «M»; una nota en la L no cuenta. */
+    @Test void bloqueosDeBorrarDiceLOMPorIdFila() {
+        java.util.List<java.util.Map<String, Object>> filas = new ArrayList<>();
+        filas.add(fila(901, "359000000000001", null, null));
+        filas.add(fila(902, null, "359000000000002", null));
+        filas.add(fila(903, "", "Llega 29", 1));
+        filas.add(fila(904, null, "", 0));
+        filas.add(fila(905, " ", null, null));
+        when(jdbc.queryForList(and(contains("FROM Pedido_fila p LEFT JOIN Venta_linea l ON l.ID_FILA = p.ID_FILA"),
+                contains("p.ID_FILA IN (?, ?, ?, ?, ?)")), eq(901), eq(902), eq(903), eq(904), eq(905))).thenReturn(filas);
+        assertEquals(java.util.Map.of(901, "L", 902, "L", 903, "M"), dao.bloqueosDeBorrar(List.of(901, 902, 903, 904, 905)));
+        assertTrue(dao.bloqueosDeBorrar(List.of()).isEmpty());
+    }
+
+    private static java.util.Map<String, Object> fila(int idFila, String imei, String lErp, Integer okErp) {
+        java.util.Map<String, Object> m = new java.util.HashMap<>();
+        m.put("ID_FILA", idFila);
+        m.put("IMEI", imei);
+        m.put("L_ERP", lErp);
+        m.put("OK_ERP", okErp);
+        return m;
+    }
+
     @Test void quererBorrarConservaElPendienteMasAntiguo() {
         dao.quererBorrar(3, AHORA);
         verify(jdbc).update(and(startsWith("UPDATE Venta_fila SET ESTADO = 'BORRAR'"), contains("COALESCE(PENDIENTE_DESDE, ?)")),

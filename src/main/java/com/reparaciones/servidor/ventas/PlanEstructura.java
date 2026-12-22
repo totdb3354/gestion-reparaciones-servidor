@@ -126,6 +126,15 @@ public final class PlanEstructura {
      *  {@code tomado} dice que no se le pueden dar. */
     public static Plan de(List<VentaFila> pendientes, List<VentaFila> delPedido, Marcas m, TablaHoja t,
                           Map<Integer, CabeceraAlta> cabeceras, NumeroTomado tomado) {
+        return de(pendientes, delPedido, m, t, cabeceras, tomado, Map.of());
+    }
+
+    /** Como {@link #de(List, List, Marcas, TablaHoja, Map, NumeroTomado)}; {@code bloqueadas} (ID_VFILA → «L» o «M»): móviles por
+     *  borrar que el ERP no deja quitar de la hoja (IMEI u OK puestos en el ERP después de quitarlos, aún sin escribir en la hoja):
+     *  con su fila marcada son CONFLICTO en esa columna, sin operación (Important-3). */
+    public static Plan de(List<VentaFila> pendientes, List<VentaFila> delPedido, Marcas m, TablaHoja t,
+                          Map<Integer, CabeceraAlta> cabeceras, NumeroTomado tomado, Map<Integer, String> bloqueadas) {
+        Map<Integer, String> bloqueos = bloqueadas == null ? Map.of() : bloqueadas;
         Map<Integer, Integer> marcas = m.filas();
         Ventana v = new Ventana(t, m);
         Map<Integer, Paso> decididos = new HashMap<>();
@@ -143,7 +152,7 @@ public final class PlanEstructura {
             } else if (p.estado() == VentaFila.EstadoFila.BORRADA) {
                 decididos.put(p.idVFila(), new Paso(p, fila == null ? Motivo.YA_NO_ESTA : Motivo.ESPERAR, null, null, null));
             } else {
-                decididos.put(p.idVFila(), marcada(p, fila, v));
+                decididos.put(p.idVFila(), marcada(p, fila, v, bloqueos.get(p.idVFila())));
             }
         }
 
@@ -244,8 +253,9 @@ public final class PlanEstructura {
         return new Plan(pasos, renumerar, nuevos);
     }
 
-    /** Una fila BORRAR o EN_HOJA, con o sin marca. */
-    private static Paso marcada(VentaFila p, Integer fila, Ventana v) {
+    /** Una fila BORRAR o EN_HOJA, con o sin marca. {@code bloqueo}: «L» o «M» si el ERP no deja quitar este móvil (ver
+     *  {@link #de(List, List, Marcas, TablaHoja, Map, NumeroTomado, Map)}); null si nada lo impide. */
+    private static Paso marcada(VentaFila p, Integer fila, Ventana v, String bloqueo) {
         if (fila == null) {
             if (p.estado() != VentaFila.EstadoFila.BORRAR) return new Paso(p, Motivo.NO_ENCONTRADA, null, null, null);
             // Sin marca solo se da por borrada si no queda una fila sin marca de su pedido y su SKU: la marca se pudo perder
@@ -268,6 +278,9 @@ public final class PlanEstructura {
                 if (SincroSimulador.esImei(l)) return new Paso(p, Motivo.CONFLICTO, null, "L", l);
                 String m = v.texto(fila, LecturaSimulador.COLUMNA_M);
                 if (ComparadorHoja.esOk(m)) return new Paso(p, Motivo.CONFLICTO, null, "M", m);
+                // la hoja aún no lo tiene pero el ERP sí (picado o con el OK después de quitarlo): tampoco se borra
+                if ("L".equals(bloqueo)) return new Paso(p, Motivo.CONFLICTO, null, "L", l == null ? "" : l);
+                if ("M".equals(bloqueo)) return new Paso(p, Motivo.CONFLICTO, null, "M", m == null ? "" : m);
             }
             return new Paso(p, Motivo.BORRAR, new OpHoja.Borrar(fila), null, null);
         }
