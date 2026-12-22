@@ -32,7 +32,7 @@ public final class CalibracionDias {
             "digitalizador", "otro", "pulido");
     static final int BATERIA = 0;
 
-    /** Lo que cabe en Dificultad_puntos.MEDIDO DECIMAL(5,3) y MARGEN DECIMAL(5,1). */
+    /** Topes que se guardan: MEDIDO es DECIMAL(5,3) y MARGEN DECIMAL(5,1) (cabría hasta 9999,9); el margen se corta en 999,9. */
     static final double MAX_MEDIDO = 99.99, MAX_MARGEN_GUARDADO = 999.9;
 
     private static final Map<Tarea, int[]> INDICES = new EnumMap<>(Tarea.class);
@@ -48,8 +48,9 @@ public final class CalibracionDias {
     /** La medida de una fila. Sin minutos, medido ni margen: pocas unidades (o la batería, que solo guarda minutos). */
     public record Medida(String clave, int casos, Double minutos, Double medido, Double margen) {}
 
-    /** motivo = por qué no se calibra (null si se calibra). medidas: la batería y las calibrables, en ese orden. */
-    public record Resultado(int diasAntesDelRecorte, int dias, Double minutosBateria, Map<String, Medida> medidas,
+    /** dias y tecnicos: los días que entran en el ajuste tras el recorte y los técnicos distintos que los aportan.
+     *  motivo = por qué no se calibra (null si se calibra). medidas: la batería y las calibrables, en ese orden. */
+    public record Resultado(int diasAntesDelRecorte, int dias, int tecnicos, Double minutosBateria, Map<String, Medida> medidas,
                             String motivo, int vueltas) {
         public boolean calibra() { return motivo == null; }
     }
@@ -249,12 +250,13 @@ public final class CalibracionDias {
     /** Ajuste y margen de unos días ya recortados (§3.3-§3.5). Las unidades se cuentan en esos días. */
     static Resultado calcular(List<Dia> dias, int diasAntes, YearMonth mes, double valorBateria) {
         int nv = VARIABLES.size(), n = dias.size();
+        int nt = (int) dias.stream().map(Dia::idTec).distinct().count();
         int[] casos = new int[nv];
         for (Dia d : dias) for (int v = 0; v < nv; v++) casos[v] += d.unidades()[v];
         if (n < MIN_DIAS)
-            return new Resultado(diasAntes, n, null, Map.of(), "pocos días (" + n + "; hacen falta " + MIN_DIAS + ")", 0);
+            return new Resultado(diasAntes, n, nt, null, Map.of(), "pocos días (" + n + "; hacen falta " + MIN_DIAS + ")", 0);
         if (casos[BATERIA] < MIN_CASOS)
-            return new Resultado(diasAntes, n, null, Map.of(),
+            return new Resultado(diasAntes, n, nt, null, Map.of(),
                     "pocas baterías (" + casos[BATERIA] + "; hacen falta " + MIN_CASOS + ")", 0);
 
         // Columnas: cada variable con MIN_CASOS o más; las demás con alguna unidad, juntas en una sola («pocas»).
@@ -283,7 +285,7 @@ public final class CalibracionDias {
         int cb = columna[BATERIA];
         double mBat = completo.minutos()[cb];
         if (mBat <= 0)
-            return new Resultado(diasAntes, n, null, Map.of(), "la batería no se pudo medir", completo.vueltas());
+            return new Resultado(diasAntes, n, nt, null, Map.of(), "la batería no se pudo medir", completo.vueltas());
 
         // Margen (§3.5): días sorteados con reposición, con la semilla del mes, empezando desde el ajuste completo.
         List<String> medibles = new ArrayList<>();
@@ -311,7 +313,7 @@ public final class CalibracionDias {
             double medido = Math.min(MAX_MEDIDO, redondear(cociente * valorBateria, 2));
             medidas.put(c, new Medida(c, casos[v], redondear(m, 1), medido, redondear(margen, 1)));
         }
-        return new Resultado(diasAntes, n, redondear(mBat, 1), medidas, null, completo.vueltas());
+        return new Resultado(diasAntes, n, nt, redondear(mBat, 1), medidas, null, completo.vueltas());
     }
 
     /** Qué hacer con una fila (§4), en este orden: pocas unidades, margen de más de ±20 %, puesta a mano (solo se guarda el

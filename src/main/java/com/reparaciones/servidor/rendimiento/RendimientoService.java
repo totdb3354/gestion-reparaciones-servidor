@@ -62,6 +62,8 @@ public class RendimientoService {
     private final AtomicLong gen = new AtomicLong();
     /** Un rehacerMes falló o se dejó para luego: la tarea de cada hora rehace el mes (spec §4 y §7). */
     private final AtomicBoolean rehacerPendiente = new AtomicBoolean();
+    /** Último día en que se anotó en el Log que la calibración falló (una anotación al día, aunque se reintente cada hora). */
+    private volatile LocalDate falloCalibracionAnotado;
     /** Un solo rehacerMes a la vez (una sola JVM): si se solapan, el que calculó con datos más viejos podría escribir el último y
      *  dejar Objetivo_mes desfasado. Este servicio no es {@code @Transactional}: la transacción de {@code guardarNiveles} se
      *  confirma dentro de {@code rehacerMes}, así que el cerrojo la envuelve entera. Reentrante (la tarea de cada hora lo llama). */
@@ -213,8 +215,8 @@ public class RendimientoService {
             case A_MANO -> clave + ": a mano";
             case IGUAL -> clave + ": igual";
         }));
-        return String.format(new Locale("es"), "Calibración por días mezclados: %d días, batería %.1f min. ", r.dias(),
-                r.minutosBateria()) + (partes.isEmpty() ? "Sin filas que calibrar" : String.join("; ", partes));
+        return String.format(new Locale("es"), "Calibración por días mezclados: %d días de %d técnicos, batería %.1f min. ", r.dias(),
+                r.tecnicos(), r.minutosBateria()) + (partes.isEmpty() ? "Sin filas que calibrar" : String.join("; ", partes));
     }
 
     /** Técnicos del grupo Taller, activos o no (§3.1): uno que se fue sigue aportando sus días a la calibración. */
@@ -329,6 +331,7 @@ public class RendimientoService {
             }
         } catch (RuntimeException e) {
             log.warn("Rendimiento: la calibración falló; se reintenta en una hora", e);
+            anotarFalloCalibracion(e);
         }
         if (calibrado) {
             try {
@@ -354,6 +357,21 @@ public class RendimientoService {
             if (ultima == null || ultima.isBefore(hoy())) recalcularEstimacion();
         } catch (RuntimeException e) {
             log.warn("Rendimiento: la estimación falló; se reintenta en una hora", e);
+        }
+    }
+
+    /** Una fila en el Log por día cuando la calibración falla (la igualación de glass espera). Nunca lanza. */
+    private void anotarFalloCalibracion(RuntimeException e) {
+        LocalDate hoy = hoy();
+        if (hoy.equals(falloCalibracionAnotado)) return;
+        try {
+            String m = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            if (m.length() > 150) m = m.substring(0, 150);
+            logDao.insertarIntento(ACTOR, "CALIBRACION_PUNTOS", "Calibración por días mezclados: falló: " + m
+                    + "; se reintenta cada hora y la igualación de glass espera");
+            falloCalibracionAnotado = hoy;
+        } catch (RuntimeException ex) {
+            log.warn("Rendimiento: no se pudo anotar en el Log el fallo de la calibración", ex);
         }
     }
 
@@ -628,7 +646,7 @@ public class RendimientoService {
             return medido + " · " + margen + " · " + miles(f.casos()) + " casos · poco preciso, no se aplica";
         if (f.aMano()) return medido + " · " + margen + " · manda el valor a mano";
         boolean aplicado = f.puntosErp() != null && Math.abs(f.puntosErp() - f.medido()) < 0.0005 && f.calculadoAt() != null;
-        return medido + " · " + String.format(es, "%.1f min", f.minutos()) + " · " + margen + " · " + miles(f.casos())
+        return medido + (f.minutos() == null ? "" : " · " + String.format(es, "%.1f min", f.minutos())) + " · " + margen + " · " + miles(f.casos())
                 + " casos · " + (aplicado ? "aplicado el " + f.calculadoAt().format(java.time.format.DateTimeFormatter.ofPattern("dd/MM"))
                 : "igual");
     }

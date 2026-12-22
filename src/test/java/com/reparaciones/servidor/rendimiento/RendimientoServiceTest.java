@@ -297,15 +297,15 @@ class RendimientoServiceTest {
         medidas.put("chasis", new CalibracionDias.Medida("chasis", 896, 66.6, 3.26, 7.2));
         medidas.put("pantalla", new CalibracionDias.Medida("pantalla", 258, 25.6, 1.25, 35.0));
         medidas.put("otro", new CalibracionDias.Medida("otro", 293, 16.8, 0.82, 9.0));
-        var r = new CalibracionDias.Resultado(320, 288, 20.5, medidas, null, 12);
+        var r = new CalibracionDias.Resultado(320, 288, 4, 20.5, medidas, null, 12);
         var acciones = new LinkedHashMap<String, CalibracionDias.Accion>();
         acciones.put("chasis", CalibracionDias.Accion.APLICAR);
         acciones.put("pantalla", CalibracionDias.Accion.MARGEN);
         acciones.put("otro", CalibracionDias.Accion.IGUAL);
         var antes = List.of(new DificultadPuntosDAO.FilaPuntos("chasis", 3.0, 3.0, false, null, null, null));
-        assertEquals("Calibración por días mezclados: 288 días, batería 20,5 min. chasis 3,0 → 3,26; pantalla: margen; otro: igual",
+        assertEquals("Calibración por días mezclados: 288 días de 4 técnicos, batería 20,5 min. chasis 3,0 → 3,26; pantalla: margen; otro: igual",
                 RendimientoService.detalleCalibracion(r, acciones, antes));
-        var sin = new CalibracionDias.Resultado(150, 135, null, Map.of(), "pocos días (135; hacen falta 200)", 0);
+        var sin = new CalibracionDias.Resultado(150, 135, 3, null, Map.of(), "pocos días (135; hacen falta 200)", 0);
         assertEquals("Calibración por días mezclados: pocos días (135; hacen falta 200). Se quedan los valores de antes",
                 RendimientoService.detalleCalibracion(sin, Map.of(), antes));
     }
@@ -495,6 +495,29 @@ class RendimientoServiceTest {
         assertEquals("igualado: día de glass 15,1 → día de reparación 16,4 (factor 1,09; 184 y 412 días)", f.medido());
     }
 
+    @Test void siLaCalibracionFallaDejaUnaFilaEnElLogPorDiaYLaIgualacionEspera() {
+        mesYaHecho();
+        when(dao.calibracionIntentada(any())).thenReturn(false);
+        when(dao.hayIgualacion(any())).thenReturn(false);
+        when(puntosDao.getFilas()).thenThrow(new RuntimeException("sin base"));
+        Instant[] ahora = {HOY.atTime(10, 0).atZone(Jornada.MADRID).toInstant()};
+        Clock cambiante = new Clock() {
+            @Override public ZoneId getZone() { return Jornada.MADRID; }
+            @Override public Clock withZone(ZoneId z) { return this; }
+            @Override public Instant instant() { return ahora[0]; }
+        };
+        s = new RendimientoService(dao, puntosDao, horarioDao, calendario, tecnicoDao, logDao, ausenciaDao, estadisticas, cambiante);
+        s.tareaHoraria();
+        s.tareaHoraria();
+        verify(logDao, times(1)).insertarIntento(eq("ERP"), eq("CALIBRACION_PUNTOS"),
+                contains("falló: sin base; se reintenta cada hora y la igualación de glass espera"));
+        ahora[0] = HOY.plusDays(1).atTime(10, 0).atZone(Jornada.MADRID).toInstant();
+        s.tareaHoraria();
+        verify(logDao, times(2)).insertarIntento(eq("ERP"), eq("CALIBRACION_PUNTOS"), contains("falló"));
+        verify(dao, never()).guardarIgualacion(any(), any());          // la igualación espera a la calibración
+        verify(dao, never()).apuntarCalibracion(any());
+    }
+
     @Test void laColumnaMedidoExplicaCadaFila() {
         var dia1 = LocalDateTime.of(2027, 1, 1, 7, 0);
         assertEquals("referencia · 1 punto = 20,5 min · 3.175 casos", RendimientoService.textoMedido("bateria",
@@ -505,6 +528,8 @@ class RendimientoServiceTest {
                 new DificultadPuntosDAO.FilaPuntos("otro", 0.8, 0.8, false, 16.8, 293, dia1, 0.82, 9.0), null));
         assertEquals("medido 1,25 · ±35 % · 258 casos · poco preciso, no se aplica", RendimientoService.textoMedido("pantalla",
                 new DificultadPuntosDAO.FilaPuntos("pantalla", 1.5, 1.5, false, 25.6, 258, dia1, 1.25, 35.0), null));
+        assertEquals("medido 0,82 · ±9 % · 293 casos · igual", RendimientoService.textoMedido("otro",
+                new DificultadPuntosDAO.FilaPuntos("otro", 0.8, 0.8, false, null, 293, dia1, 0.82, 9.0), null));
         assertEquals("pocos casos (12; hacen falta 40)", RendimientoService.textoMedido("face_id",
                 new DificultadPuntosDAO.FilaPuntos("face_id", 1.0, 1.0, false, null, 12, dia1, null, null), null));
         assertEquals("medido 0,92 · ±12 % · manda el valor a mano", RendimientoService.textoMedido("tapa",
@@ -650,7 +675,7 @@ class RendimientoServiceTest {
         verify(puntosDao, never()).guardarErp(eq("pantalla"), anyDouble());
         verify(puntosDao, never()).guardarErp(eq("bateria"), anyDouble());
         verify(logDao).insertarIntento("ERP", "CALIBRACION_PUNTOS",
-                "Calibración por días mezclados: 288 días, batería 20,0 min. chasis 3,0 → 3,3; pantalla: pocas; otro: a mano");
+                "Calibración por días mezclados: 288 días de 3 técnicos, batería 20,0 min. chasis 3,0 → 3,3; pantalla: pocas; otro: a mano");
         verifyNoInteractions(estadisticas);                  // el aviso y el rehacer los hace la tarea de cada hora
         verify(dao, never()).guardarNiveles(any(), any(), any());
     }
