@@ -21,7 +21,7 @@ import java.util.function.Supplier;
 public record Foto(LocalDateTime calculadoA, Valores valores, Map<Integer, TecnicoEst> tecnicos, Map<LocalDate, String> festivos,
                    Jornadas.Horarios horarios, Calendario calendario, NavigableMap<LocalDate, List<Evento>> porDia,
                    Map<Integer, NavigableMap<LocalDate, List<Evento>>> porTecnico,
-                   Tareas.Resultado limpieza, List<FilaTrabajo> deNoCuenta, Map<String, Object> memo,
+                   Tareas.Resultado limpieza, Map<String, Object> memo,
                    AtomicBoolean retirada) {
 
     private static final NavigableMap<LocalDate, List<Evento>> SIN_EVENTOS = Collections.emptyNavigableMap();
@@ -32,11 +32,10 @@ public record Foto(LocalDateTime calculadoA, Valores valores, Map<Integer, Tecni
                                  Map<LocalDate, String> festivos, Map<Integer, Periodos> periodos, Valores v) {
         Map<Integer, TecnicoEst> tec = new LinkedHashMap<>();
         for (TecnicoEst t : tecnicos) tec.put(t.idTec(), t);
-        List<FilaTrabajo> validas = new ArrayList<>(), noCuenta = new ArrayList<>();
+        List<FilaTrabajo> validas = new ArrayList<>(filas.size());
         for (FilaTrabajo f : filas) {
-            TecnicoEst t = tec.get(f.idTec());
-            if (t == null || t.papel() == Papel.NO_CUENTA) noCuenta.add(f);
-            else validas.add(f);
+            if (!tec.containsKey(f.idTec())) continue;      // un técnico que no está en Tecnico (hoy no puede pasar)
+            validas.add(f);
         }
         Tareas.Resultado r = Tareas.eventos(validas);
         Jornadas.Horarios h = Jornadas.desde(periodos);
@@ -56,7 +55,7 @@ public record Foto(LocalDateTime calculadoA, Valores valores, Map<Integer, Tecni
         });
         Calendario cal = new Calendario(ahora.toLocalDate(), porDia.keySet());
         return new Foto(ahora, v, Collections.unmodifiableMap(tec), Map.copyOf(festivos), h, cal,
-                Collections.unmodifiableNavigableMap(porDia), Collections.unmodifiableMap(porTecnico), r, List.copyOf(noCuenta),
+                Collections.unmodifiableNavigableMap(porDia), Collections.unmodifiableMap(porTecnico), r,
                 new ConcurrentHashMap<>(), new AtomicBoolean());
     }
 
@@ -72,9 +71,10 @@ public record Foto(LocalDateTime calculadoA, Valores valores, Map<Integer, Tecni
 
     public LocalDate hoy() { return calculadoA.toLocalDate(); }
 
+    /** Su grupo; Apoyo si no lo conoce (nunca cuenta en el equipo). */
     public Papel papel(int idTec) {
         TecnicoEst t = tecnicos.get(idTec);
-        return t == null ? Papel.NO_CUENTA : t.papel();
+        return t == null ? Papel.APOYO : t.papel();
     }
 
     public String nombre(int idTec) {

@@ -5,6 +5,9 @@ import com.reparaciones.servidor.dao.ReparacionDAO;
 import com.reparaciones.servidor.dao.TelefonoDAO;
 import com.reparaciones.servidor.nsys.DescripcionMovil;
 import com.reparaciones.servidor.nsys.ModeloNsys;
+import com.reparaciones.servidor.nsys.TallerReparaciones;
+import com.reparaciones.servidor.service.AusenciaAlRegistrar;
+import com.reparaciones.servidor.service.GuardadoReparacion;
 import com.reparaciones.servidor.security.PropiedadAsignacion;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
 import org.junit.jupiter.api.Test;
@@ -28,7 +31,7 @@ class PulidoControllerCompletarLoteTest {
     private final ReparacionDAO dao = mock(ReparacionDAO.class);
     private final LogDAO logDao = mock(LogDAO.class);
     private final PulidoController ctl = new PulidoController(dao, logDao, mock(TelefonoDAO.class), mock(ModeloNsys.class),
-            mock(DescripcionMovil.class));
+            mock(DescripcionMovil.class), new GuardadoReparacion(dao, mock(TallerReparaciones.class), mock(AusenciaAlRegistrar.class)));
 
     @Test void elTecnicoYElSupertecnicoCompletanConSuFicha() {
         ctl.completarLote(new PulidoController.LoteRequest(IDS), new UsuarioPrincipal(8, "tecnico_n", "x", "TECNICO", 4));

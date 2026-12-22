@@ -26,8 +26,8 @@ public final class Referencias {
                 Indicadores.Seleccion.de(f.calendario().seisMeses())));
     }
 
-    /** Guardado en la foto, y también sus dos piezas pesadas: los 6 meses del técnico y los puntos por jornada del resto
-     *  de su papel. */
+    /** Guardado en la foto, y también los 6 meses de cada técnico, de los que sale el resto del Taller (un solo equipo:
+     *  spec 2026-12-17-carga-por-puntos D12). */
     public static Optional<Objetivo> objetivo(Foto f, int idTec) {
         return f.memo(claveObjetivo(idTec), () -> calcularObjetivo(f, idTec));
     }
@@ -37,17 +37,25 @@ public final class Referencias {
 
     private static Optional<Objetivo> calcularObjetivo(Foto f, int idTec) {
         TecnicoEst t = f.tecnicos().get(idTec);
-        if (t == null || !t.papel().cuentaEnRitmo()) return Optional.empty();
+        if (t == null || !t.papel().cuentaEnEquipo()) return Optional.empty();
         Kpi yo = seisMeses(f, idTec);
         if (yo.puntosPorJornada() == null || yo.jornadas() < Calendario.minJornadas(Calendario.Tipo.ULT6M)) return Optional.empty();
         Set<Integer> resto = f.tecnicos().values().stream()
-                .filter(x -> x.idTec() != idTec && x.papel() == t.papel())
+                .filter(x -> x.idTec() != idTec && x.papel().cuentaEnEquipo())
                 .map(TecnicoEst::idTec).collect(Collectors.toSet());
         if (resto.isEmpty()) return Optional.empty();
-        Optional<Double> r = f.memo("resto6:" + idTec, () -> Optional.ofNullable(Indicadores.puntosPorJornada(f,
-                new Ambito("resto", "", Ambito.Tipo.GRUPO, resto, t.papel().grupo()), Indicadores.Seleccion.de(f.calendario().seisMeses()))));
-        if (r.isEmpty()) return Optional.empty();
-        double nivel = yo.puntosPorJornada(), media = r.get();
+        // Puntos por jornada del resto en 6 meses: lo mismo que Indicadores.puntosPorJornada de su ámbito (los puntos y las
+        // horas de jornada son sumas por técnico y día), sumando los 6 meses de cada uno, que ya están en la foto. Con un
+        // solo equipo el resto es casi todo el taller: recorrerlo entero por cada técnico se pasaba del tiempo de la foto.
+        double pts = 0, horas = 0;
+        for (int otro : resto) {
+            Kpi k = seisMeses(f, otro);
+            pts += k.puntos();
+            horas += k.horasOrdinarias();
+        }
+        double jor = horas / Jornadas.HORAS_JORNADA;
+        if (jor <= 0) return Optional.empty();
+        double nivel = yo.puntosPorJornada(), media = pts / jor;
         boolean peor = nivel < media;
         return Optional.of(new Objetivo(nivel, media, peor ? (nivel + media) / 2 : nivel, !peor));
     }
@@ -75,7 +83,7 @@ public final class Referencias {
         record Caso(TecnicoEst t, double r, double ppj, double ppj6) {}
         List<Caso> malos = new ArrayList<>(), buenos = new ArrayList<>();
         for (TecnicoEst t : f.tecnicos().values()) {
-            if (!t.papel().cuentaEnRitmo()) continue;
+            if (!t.papel().cuentaEnEquipo()) continue;
             Kpi k = Indicadores.kpi(f, Indicadores.tecnico(f, t.idTec()), Indicadores.Seleccion.de(p));
             Kpi k6 = seisMeses(f, t.idTec());
             if (k.jornadas() < MIN_JORNADAS_DESTACABLE || k.puntosPorJornada() == null || k6.puntosPorJornada() == null) continue;

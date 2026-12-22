@@ -1,5 +1,7 @@
 package com.reparaciones.servidor;
 
+import org.springframework.boot.test.mock.mockito.MockBean;
+import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -27,8 +29,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 /**
  * Hace de red de seguridad del arranque (el proyecto no tenía test de contexto) y del contrato
  * que consume la app web: levanta el contexto completo de Spring sin tocar la BD —nada consulta
- * al arrancar: el único @Scheduled siempre activo corre a medianoche y las tareas de NSYS (0.9.17) solo
- * existen con nsys.importacion.activa o nsys.historico.activo— y comprueba que /v3/api-docs exige sesión
+ * al arrancar: el único @Scheduled siempre activo corre a medianoche, las tareas de NSYS (0.9.17) solo
+ * existen con nsys.importacion.activa o nsys.historico.activo y la de rendimiento se apaga en los tests con
+ * rendimiento.tarea.activa=false (src/test/resources/config/application.properties)— y comprueba que /v3/api-docs exige sesión
  * y publica las rutas y esquemas de la Task 4. Deja el documento en target/openapi.json para que
  * la web genere de ahí sus tipos TypeScript.
  */
@@ -48,6 +51,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
         "springdoc.api-docs.enabled=true"
 })
 class OpenApiContractTest {
+
+    /** Días que no viene (carga por puntos): sin él, lo que lo use esperaría 30 s a la base. */
+    @MockBean AusenciaDAO ausenciaDao;
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -168,6 +174,19 @@ class OpenApiContractTest {
         assertTrue(paths.has("/api/reparaciones/imei/{imei}/cerrados"), "falta GET /imei/{imei}/cerrados (0.9.8)");
         assertTrue(paths.path("/api/reparaciones/cliente").has("patch"), "falta PATCH /api/reparaciones/cliente (0.9.8)");
         assertTrue(esquemas.has("TrabajoCerrado"), "falta el esquema TrabajoCerrado (0.9.8)");
+        assertTrue(paths.path("/api/usuarios/{idUsu}/papel-estadistica").has("put"), "falta PUT …/papel-estadistica");
+        assertTrue(paths.path("/api/rendimiento/tecnicos").has("get"), "falta GET /api/rendimiento/tecnicos");
+        assertTrue(paths.path("/api/rendimiento/puntos-fila").has("put"), "falta PUT /api/rendimiento/puntos-fila");
+        assertFalse(paths.has("/api/reparaciones/estadisticas/puntos"), "sigue el endpoint de puntos antiguo");
+        assertTrue(esquemas.path("UsuarioVista").path("properties").has("papelEstadistica"));
+        // Días que no viene (spec 2026-12-17-carga-por-puntos §17): GET y PUT, y tres campos sueltos al final de UsuarioVista.
+        assertTrue(paths.path("/api/usuarios/{idUsu}/ausencias").has("get"), "falta GET …/ausencias");
+        assertTrue(paths.path("/api/usuarios/{idUsu}/ausencias").has("put"), "falta PUT …/ausencias");
+        assertCodigos(paths, "/api/usuarios/{idUsu}/ausencias", "get", "200", "404", "409", "422");
+        assertCodigos(paths, "/api/usuarios/{idUsu}/ausencias", "put", "204", "404", "409", "422");
+        assertNoNullable(esquemas, "UsuarioVista", "ausenteHoy");
+        assertNullable(esquemas, "UsuarioVista", "ausenciaDesde", "ausenciaHasta");
+        assertTrue(esquemas.path("CargaTecnicosRespuestaFilaCarga").path("properties").has("puntosCien"));
 
         // Fix tras revisión (spec §5.3): comentario/motivo genuinamente opcionales en los cuerpos
         // de petición, verificado contra el DAO caso a caso (ver task-3-report.md).
@@ -808,6 +827,9 @@ class OpenApiContractTest {
         JsonNode vista = esquemas.path("UsuarioVista").path("properties");
         assertTrue(vista.has("papelEstadistica"));
         assertFalse(vista.has("esEstadistica"));
+        // un solo equipo (carga por puntos, D12): el grupo es TALLER o APOYO en la vista y en el PUT
+        assertEquals("[\"TALLER\",\"APOYO\"]", vista.path("papelEstadistica").path("enum").toString());
+        assertEquals("[\"TALLER\",\"APOYO\"]", esquemas.path("UsuariosPapelRequest").path("properties").path("papel").path("enum").toString());
     }
 
     /** Captura en el taller: «Pantalla rota» del formulario de glass (spec 2026-12-21). */

@@ -1,5 +1,6 @@
 package com.reparaciones.servidor.service;
 
+import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.reparaciones.servidor.dao.HorarioDAO;
 import com.reparaciones.servidor.dao.ReparacionDAO;
 import com.reparaciones.servidor.job.UrgenteAutomaticoJob;
@@ -18,6 +19,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Carga las asignaciones abiertas (las tres categorías) y las completadas hoy, tal y como las
@@ -31,17 +33,20 @@ public class CargaAsignacionesService {
 
     private final ReparacionDAO dao;
     private final HorarioDAO horarioDao;
+    private final AusenciaDAO ausenciaDao;
 
-    public CargaAsignacionesService(ReparacionDAO dao, HorarioDAO horarioDao) {
+    public CargaAsignacionesService(ReparacionDAO dao, HorarioDAO horarioDao, AusenciaDAO ausenciaDao) {
         this.dao = dao;
         this.horarioDao = horarioDao;
+        this.ausenciaDao = ausenciaDao;
     }
 
     /** Abiertas (las tres categorías) + completadas hoy; cerradasHoy vacío si esa consulta falla. inicioHoy: el corte
      *  de las completadas hoy en la zona de la JVM, para saber qué «por cerrar» se marcó hoy (spec 2026-11-16 §2).
-     *  horarios: el de hoy de cada técnico con periodos (1.11.0); vacío si esa consulta falla (todos con el del taller). */
+     *  horarios: el de hoy de cada técnico con periodos (1.11.0); vacío si esa consulta falla (todos con el del taller).
+     *  ausentes: quién no viene hoy (spec §17); vacío si esa consulta falla. */
     public record Estado(List<ReparacionResumen> abiertas, List<ReparacionResumen> cerradasHoy, LocalDateTime inicioHoy,
-                         Map<Integer, Horario> horarios) {
+                         Map<Integer, Horario> horarios, Set<Integer> ausentes) {
         public Horario horarioDe(int idTec) {
             return horarios.getOrDefault(idTec, Horario.TALLER);
         }
@@ -76,6 +81,14 @@ public class CargaAsignacionesService {
             log.warn("HorarioDAO.vigentes() falló; la carga usa el horario del taller para todos", e);
             horarios = Map.of();
         }
-        return new Estado(abiertas, cerradasHoy, corte.toLocalDateTime(), horarios);
+        Set<Integer> ausentes;
+        try {
+            ausentes = ausenciaDao.ausentesEl(LocalDate.now(Jornada.MADRID));
+        } catch (RuntimeException e) {
+            // degradación deliberada: sin los días que no viene, el panel y la glass siguen como antes
+            log.warn("AusenciaDAO.ausentesEl() falló; la carga sale sin los días que no viene", e);
+            ausentes = Set.of();
+        }
+        return new Estado(abiertas, cerradasHoy, corte.toLocalDateTime(), horarios, ausentes);
     }
 }

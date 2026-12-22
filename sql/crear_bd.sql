@@ -12,6 +12,10 @@ SET NAMES utf8mb4;
 
 SET FOREIGN_KEY_CHECKS = 0;
 
+DROP TABLE IF EXISTS Igualacion_glass;
+DROP TABLE IF EXISTS Ausencia;
+DROP TABLE IF EXISTS Objetivo_mes;
+DROP TABLE IF EXISTS Carga_estimacion;
 DROP TABLE IF EXISTS Horario_Dia;
 DROP TABLE IF EXISTS Horario_Periodo;
 DROP TABLE IF EXISTS Pedido_asociacion_revisar;
@@ -78,7 +82,8 @@ CREATE TABLE Tecnico (
     ACTIVO         BOOLEAN      NOT NULL DEFAULT TRUE,
     ES_ESTADISTICA BOOLEAN      NOT NULL DEFAULT TRUE,
     ES_GLASS       BOOLEAN      NOT NULL DEFAULT FALSE,
-    PAPEL_ESTADISTICA ENUM('REPARACION','CRISTAL','POSVENTA','APOYO','NO_CUENTA') NOT NULL DEFAULT 'REPARACION',
+    -- Grupo (spec 2026-12-17-carga-por-puntos §9.3): un solo equipo, Taller, y el apoyo aparte (como las horas extra).
+    PAPEL_ESTADISTICA ENUM('TALLER','APOYO') NOT NULL DEFAULT 'TALLER',
     PRIMARY KEY (ID_TEC)
 );
 
@@ -155,7 +160,7 @@ CREATE TABLE Usuario (
 -- Roles que se suman (1.4.0): los marcados de cada usuario. ADMIN incluye LOGISTICA en el servidor, no aquí.
 CREATE TABLE Usuario_Rol (
     ID_USU INT NOT NULL,
-    ROL    ENUM('TECNICO','LOGISTICA','ADMIN') NOT NULL,
+    ROL    ENUM('TECNICO','LOGISTICA','ADMIN','RENDIMIENTO') NOT NULL,
     PRIMARY KEY (ID_USU, ROL),
     CONSTRAINT fk_usuario_rol_usuario FOREIGN KEY (ID_USU) REFERENCES Usuario (ID_USU) ON DELETE CASCADE
 );
@@ -295,9 +300,14 @@ CREATE TABLE TipoCambio (
 );
 
 CREATE TABLE Dificultad_puntos (
-    CLAVE      VARCHAR(20)  NOT NULL,
-    PUNTOS     DECIMAL(5,3) NOT NULL,
-    UPDATED_AT TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CLAVE        VARCHAR(20)  NOT NULL,
+    PUNTOS       DECIMAL(5,3) NOT NULL,
+    PUNTOS_ERP   DECIMAL(5,3) NULL,
+    A_MANO       BOOLEAN      NOT NULL DEFAULT FALSE,
+    MINUTOS      DECIMAL(5,1) NULL,
+    CASOS        INT          NULL,
+    CALCULADO_AT DATETIME     NULL,
+    UPDATED_AT   TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (CLAVE)
 );
 
@@ -335,6 +345,12 @@ INSERT INTO Parametro (CLAVE, VALOR) VALUES
     ('PREVISION_PESO_1', 50),
     ('PREVISION_PESO_2', 30),
     ('PREVISION_PESO_3', 20);
+
+INSERT INTO Parametro (CLAVE, VALOR) VALUES
+    ('OBJ_PESO_MEDIA', 10),
+    ('OBJ_PESO_MEJOR', 20),
+    ('OBJ_MIN_EQUIPO', 60),
+    ('OBJ_MIN_OBJETIVO', 20);
 
 CREATE TABLE Bloque_compra (
     ID_BLOQUE    INT          NOT NULL AUTO_INCREMENT,
@@ -841,4 +857,56 @@ CREATE TABLE Pedido_lectura (
     MENSAJE          VARCHAR(1000) NULL,
     PRIMARY KEY (ID_LECTURA),
     KEY idx_lectura_inicio (INICIO)
+);
+
+-- Carga por puntos: estimación por asignación (PUNTOS es el vigente; PUNTOS_ERP, el último cálculo de la noche).
+CREATE TABLE Carga_estimacion (
+    TIPO         ENUM('NORMAL','CHASIS','GLASS','PULIDO') NOT NULL,
+    PUNTOS       DECIMAL(5,3) NOT NULL,
+    PUNTOS_ERP   DECIMAL(5,3) NULL,
+    A_MANO       BOOLEAN      NOT NULL DEFAULT FALSE,
+    CASOS        INT          NULL,
+    CALCULADO_AT DATETIME     NULL,
+    PRIMARY KEY (TIPO)
+);
+INSERT INTO Carga_estimacion (TIPO, PUNTOS) VALUES ('NORMAL', 1.140), ('CHASIS', 3.380), ('GLASS', 1.430), ('PULIDO', 0.750);
+
+-- Nivel y objetivo de cada técnico, fijados el día 1 de cada mes. PUNTOS y JORNADAS son los de la ventana
+-- (en horario laboral): con ellos se rehace la vista previa de los objetivos sin volver a leer 6 meses.
+CREATE TABLE Objetivo_mes (
+    MES          CHAR(7)      NOT NULL,              -- '2026-12'
+    ID_TEC       INT          NOT NULL,
+    PAPEL        VARCHAR(12)  NOT NULL,
+    PUNTOS       DECIMAL(8,2) NOT NULL,
+    JORNADAS     DECIMAL(6,2) NOT NULL,
+    NIVEL        DECIMAL(5,2) NOT NULL,              -- el suyo o, si USA_MEDIANA, la mediana del taller
+    USA_MEDIANA  BOOLEAN      NOT NULL,
+    MEDIA_GRUPO  DECIMAL(5,2) NULL,
+    MEJOR_GRUPO  DECIMAL(5,2) NULL,
+    OBJETIVO     DECIMAL(5,2) NULL,
+    CALCULADO_AT DATETIME     NOT NULL,
+    PRIMARY KEY (MES, ID_TEC),
+    CONSTRAINT FK_OBJETIVO_MES_TEC FOREIGN KEY (ID_TEC) REFERENCES Tecnico (ID_TEC) ON DELETE CASCADE
+);
+
+-- Días enteros que no viene un técnico (spec §17). Se marcan a mano en Gestión › Usuarios › ⏱.
+CREATE TABLE Ausencia (
+    ID_TEC     INT      NOT NULL,
+    FECHA      DATE     NOT NULL,
+    CREADO_POR INT      NULL,                              -- ID_USU de quien lo marcó
+    CREADO_AT  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (ID_TEC, FECHA),
+    KEY idx_ausencia_fecha (FECHA),
+    CONSTRAINT FK_AUSENCIA_TEC FOREIGN KEY (ID_TEC) REFERENCES Tecnico (ID_TEC) ON DELETE CASCADE
+);
+
+-- Igualación de glass, marco y láser del día 1 (spec §10.3): la medida de cada mes, para la pestaña «Puntos por fila».
+CREATE TABLE Igualacion_glass (
+    MES          CHAR(7)      NOT NULL PRIMARY KEY,   -- '2026-12'
+    R            DECIMAL(6,3) NULL,                   -- puntos por jornada de los días de reparación
+    G            DECIMAL(6,3) NULL,                   -- lo mismo en los días de glass (con la v7)
+    DIAS_R       INT          NOT NULL,
+    DIAS_G       INT          NOT NULL,
+    FACTOR       DECIMAL(6,4) NULL,                   -- NULL: pocos días; se quedó el valor anterior
+    CALCULADO_AT DATETIME     NOT NULL
 );

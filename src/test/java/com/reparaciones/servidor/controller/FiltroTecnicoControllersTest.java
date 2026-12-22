@@ -29,12 +29,12 @@ class FiltroTecnicoControllersTest {
     private final ReparacionController rep = new ReparacionController(
             dao, mock(ReparacionComponenteDAO.class), mock(LogDAO.class), mock(BorradorDAO.class),
             mock(ComponenteDAO.class), mock(TecnicoDAO.class), new RegistroIdempotencia(),
-            mock(CargaAsignacionesService.class), mock(EntregaGlassService.class), new GuardadoReparacion(dao, mock(TallerReparaciones.class)),
-            descripcion);
+            mock(CargaAsignacionesService.class), mock(EntregaGlassService.class), new GuardadoReparacion(dao, mock(TallerReparaciones.class), mock(com.reparaciones.servidor.service.AusenciaAlRegistrar.class)),
+            descripcion, mock(com.reparaciones.servidor.rendimiento.RendimientoService.class));
     private final GlassController glass = new GlassController(dao, mock(LogDAO.class), mock(TelefonoDAO.class),
             mock(ModeloNsys.class), mock(TecnicoDAO.class), mock(CargaAsignacionesService.class), descripcion);
     private final PulidoController pulido = new PulidoController(dao, mock(LogDAO.class), mock(TelefonoDAO.class), mock(ModeloNsys.class),
-            descripcion);
+            descripcion, mock(GuardadoReparacion.class));
 
     private final UsuarioPrincipal tecnico = new UsuarioPrincipal(8, "tecnico_n", "x", "TECNICO", 4);
     private final UsuarioPrincipal supertecnico = new UsuarioPrincipal(7, "tecnico_f", "x", "SUPERTECNICO", 3);
