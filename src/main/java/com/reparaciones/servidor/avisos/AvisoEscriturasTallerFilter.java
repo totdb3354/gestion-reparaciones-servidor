@@ -12,14 +12,18 @@ import java.util.List;
 import java.util.Set;
 
 /** Spec avisos en directo §3.3: toda escritura que termina bien en una ruta del taller avisa a los canales abiertos. Un
- *  único punto, así ni hay que tocar cada endpoint ni acordarse en los nuevos. Las escrituras que solo calculan (p. ej.
- *  POST /api/glass/prediccion) avisan de más: es una recarga de más, sin efecto visible. */
+ *  único punto, así ni hay que tocar cada endpoint ni acordarse en los nuevos. No avisan las que no cambian nada que vean
+ *  los demás: el borrador del formulario (se guarda solo cada pocos segundos) y las que solo calculan. Cada aviso hace que todas
+ *  las pestañas vuelvan a pedir sus listas, historiales incluidos. */
 @Component
 public class AvisoEscriturasTallerFilter extends OncePerRequestFilter {
 
     static final Set<String> METODOS = Set.of("POST", "PUT", "PATCH", "DELETE");
     static final List<String> RUTAS = List.of("/api/reparaciones", "/api/glass", "/api/pulidos", "/api/asignaciones",
             "/api/solicitudes", "/api/solicitudes-stock", "/api/reparacion-componentes", "/api/telefonos", "/api/tecnicos");
+
+    private static final String BORRADOR = "/borrador";
+    private static final String PREDICCION_GLASS = "/api/glass/prediccion";
 
     private final AvisosTaller avisos;
 
@@ -28,6 +32,7 @@ public class AvisoEscriturasTallerFilter extends OncePerRequestFilter {
     }
 
     static boolean esEscrituraDelTaller(String metodo, String ruta) {
+        if (ruta.endsWith(BORRADOR) || ruta.equals(PREDICCION_GLASS)) return false;
         return METODOS.contains(metodo) && RUTAS.stream().anyMatch(r -> ruta.equals(r) || ruta.startsWith(r + "/"));
     }
 

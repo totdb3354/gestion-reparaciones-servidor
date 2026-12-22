@@ -123,7 +123,6 @@ public final class ReglaDevoluciones {
         for (FilaConImei f : d.filas()) {
             Salida otra = null;
             if (f.cancelada() && !f.historico()) {
-                if (f.impresaEn() != null) return Veredicto.NADA; // salio con etiqueta
                 if (f.canceladaEn() != null)
                     otra = new Salida(f.idFila(), f.canceladaEn(), f.canceladaPor() == null ? UN_PROCESO : f.canceladaPor(), SALIDA_CANCELADO);
             } else if (f.cerradaEn() == null) {
