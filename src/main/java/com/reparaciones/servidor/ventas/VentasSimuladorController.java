@@ -331,8 +331,10 @@ public class VentasSimuladorController {
     public PedidoVentaVista crear(@RequestBody PeticionPedidoVenta req, @AuthenticationPrincipal UsuarioPrincipal principal,
                                   @RequestHeader(value = RegistroIdempotencia.CABECERA, required = false) String claveIdempotencia) {
         exigirFase2();
-        return idempotencia.ejecutar(principal.getIdUsu(), "ventas-crear", claveIdempotencia, new CambioCrear(req.cliente(), req.lineas()),
-                () -> pedidoVista(alta.crear(req.cliente(), req.lineas(), principal.getIdUsu())));
+        // solo la escritura va dentro: ya confirmada, un fallo al releer no debe soltar la clave (el reintento crearia otro pedido)
+        String orderId = idempotencia.ejecutar(principal.getIdUsu(), "ventas-crear", claveIdempotencia,
+                new CambioCrear(req.cliente(), req.lineas()), () -> alta.crear(req.cliente(), req.lineas(), principal.getIdUsu()));
+        return pedidoVista(orderId);
     }
 
     /** Deja el pedido del ERP con las lineas del formulario (las que no vienen se quitan, las nuevas se crean); el cliente se ignora. */
@@ -347,10 +349,11 @@ public class VentasSimuladorController {
                                    @AuthenticationPrincipal UsuarioPrincipal principal,
                                    @RequestHeader(value = RegistroIdempotencia.CABECERA, required = false) String claveIdempotencia) {
         exigirFase2();
-        return idempotencia.ejecutar(principal.getIdUsu(), "ventas-editar", claveIdempotencia, new CambioEditar(orderId, req.lineas()), () -> {
+        idempotencia.ejecutar(principal.getIdUsu(), "ventas-editar", claveIdempotencia, new CambioEditar(orderId, req.lineas()), () -> {
             alta.editar(orderId, req.lineas(), principal.getIdUsu());
-            return pedidoVista(orderId);
+            return Boolean.TRUE;
         });
+        return pedidoVista(orderId);
     }
 
     /** Quita una linea del pedido del ERP (sin OK ni IMEI): queda por borrar hasta que el volcador la quite de la hoja. */
@@ -364,10 +367,11 @@ public class VentasSimuladorController {
                                    @AuthenticationPrincipal UsuarioPrincipal principal,
                                    @RequestHeader(value = RegistroIdempotencia.CABECERA, required = false) String claveIdempotencia) {
         exigirFase2();
-        return idempotencia.ejecutar(principal.getIdUsu(), "ventas-quitar", claveIdempotencia, new CambioQuitar(orderId, idVFila), () -> {
+        idempotencia.ejecutar(principal.getIdUsu(), "ventas-quitar", claveIdempotencia, new CambioQuitar(orderId, idVFila), () -> {
             alta.quitar(orderId, idVFila, principal.getIdUsu());
-            return pedidoVista(orderId);
+            return Boolean.TRUE;
         });
+        return pedidoVista(orderId);
     }
 
     /** Cancela el pedido del ERP: quita las lineas sin OK ni IMEI. 204 si no queda ninguna (el pedido ya no se ve); si quedan lineas
@@ -382,10 +386,9 @@ public class VentasSimuladorController {
     public ResponseEntity<PedidoVentaVista> cancelar(@PathVariable String orderId, @AuthenticationPrincipal UsuarioPrincipal principal,
                                                      @RequestHeader(value = RegistroIdempotencia.CABECERA, required = false) String claveIdempotencia) {
         exigirFase2();
-        return idempotencia.ejecutar(principal.getIdUsu(), "ventas-cancelar", claveIdempotencia, new CambioCancelar(orderId), () -> {
-            int quedan = alta.cancelar(orderId, principal.getIdUsu());
-            return quedan == 0 ? ResponseEntity.<PedidoVentaVista>noContent().build() : ResponseEntity.ok(pedidoVista(orderId));
-        });
+        int quedan = idempotencia.ejecutar(principal.getIdUsu(), "ventas-cancelar", claveIdempotencia, new CambioCancelar(orderId),
+                () -> alta.cancelar(orderId, principal.getIdUsu()));
+        return quedan == 0 ? ResponseEntity.<PedidoVentaVista>noContent().build() : ResponseEntity.ok(pedidoVista(orderId));
     }
 
     // ---------------------------------------------------------------- vistas
@@ -427,14 +430,13 @@ public class VentasSimuladorController {
     }
 
     /** Los complementos que lee la hoja y los del ERP aun por escribir. Cada Venta_fila de complemento ya en la hoja (EN_HOJA o por
-     *  borrar) se empareja con el leido de su SKU y cantidad de la hoja (se ve una vez, con su ID_VFILA; por borrar no se ve); una
+     *  borrar) se empareja con el leido de su SKU y cantidad de la hoja (se ve una vez, con su ID_VFILA; por borrar o borrada no se ve, pero consume su pareja); una
      *  en CREAR sale con {@code porCrear}; una en la hoja que la lectura aun no trae sale con lo del ERP. Los leidos sin pareja salen tal cual. */
     static List<ComplementoVista> complementos(List<VentasDAO.Complemento> leidos, List<VentaFila> vfilas) {
         List<VentasDAO.Complemento> libres = new ArrayList<>(leidos);
         List<ComplementoVista> propios = new ArrayList<>();
-        Map<VentasDAO.Complemento, ComplementoVista> emparejados = new java.util.IdentityHashMap<>();
         for (VentaFila vf : vfilas) {
-            if (vf.esMovil() || vf.estado() == VentaFila.EstadoFila.BORRADA) continue;
+            if (vf.esMovil()) continue;
             if (vf.estado() == VentaFila.EstadoFila.CREAR) {
                 propios.add(new ComplementoVista(vf.sku(), vf.cantidad(), null, vf.idVFila(), true));
                 continue;
@@ -446,7 +448,7 @@ public class VentasSimuladorController {
                 if (c.sku() != null && c.sku().strip().toUpperCase(Locale.ROOT).equals(skuHoja)
                         && c.cantidad() != null && c.cantidad() == cantidadHoja) { par = c; break; }
             if (par != null) libres.remove(par);
-            if (vf.estado() == VentaFila.EstadoFila.BORRAR) continue;
+            if (vf.estado() == VentaFila.EstadoFila.BORRAR || vf.estado() == VentaFila.EstadoFila.BORRADA) continue;
             propios.add(new ComplementoVista(vf.sku(), vf.cantidad(), par == null ? null : par.precio(), vf.idVFila(), false));
         }
         List<ComplementoVista> r = new ArrayList<>();

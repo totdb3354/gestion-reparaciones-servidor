@@ -510,7 +510,7 @@ class VentasSimuladorControllerTest {
         PeticionPedidoVenta req = new PeticionPedidoVenta("Cliente Uno SL", LINEAS);
         PedidoVentaVista a = controller.crear(req, logistica, "clave-1");
         PedidoVentaVista b = controller.crear(req, logistica, "clave-1");
-        assertSame(a, b);
+        assertEquals(a, b);
         verify(alta, times(1)).crear(any(), any(), any());
         assertEquals(422, estado(() -> controller.crear(new PeticionPedidoVenta("Otro", LINEAS), logistica, "clave-1")));
     }
@@ -644,5 +644,48 @@ class VentasSimuladorControllerTest {
         assertEquals(List.of("i13128AzulA", "i14128NegroA"), c.moviles());
         assertEquals(List.of("GLS24", "GLS72", "12M10", "BoxIphoneSmall"), c.complementos());
         assertEquals(List.of("Cliente Uno SL", "Cliente Dos SL"), c.clientes());
+    }
+
+    @Test void siLaVistaFallaTrasCrearElReintentoConLaMismaClaveNoCreaOtroPedido() {
+        when(alta.crear(any(), any(), any())).thenReturn(PEDIDO);
+        pedidoErp(cabeceraErp(null, false), List.of(vfila(1, 7, "i13128AzulA", 1, VentaFila.EstadoFila.CREAR, null, null)), List.of(), linea(7, null, false, null, null));
+        VentasDAO.Abiertos ok = dao.pedido(PEDIDO);
+        when(dao.pedido(PEDIDO)).thenThrow(new IllegalStateException("fallo de la base")).thenReturn(ok);
+        PeticionPedidoVenta req = new PeticionPedidoVenta("Cliente Uno SL", LINEAS);
+        assertThrows(IllegalStateException.class, () -> controller.crear(req, logistica, "k"));
+        PedidoVentaVista v = controller.crear(req, logistica, "k");
+        assertEquals(PEDIDO, v.orderId());
+        verify(alta, times(1)).crear(any(), any(), any());
+    }
+
+    @Test void siLaVistaFallaTrasEditarElReintentoConLaMismaClaveNoEditaDeNuevo() {
+        pedidoErp(cabeceraErp(null, false), List.of(), List.of(), linea(7, null, false, null, null));
+        VentasDAO.Abiertos ok = dao.pedido(PEDIDO);
+        when(dao.pedido(PEDIDO)).thenThrow(new IllegalStateException("fallo de la base")).thenReturn(ok);
+        PeticionPedidoVenta req = new PeticionPedidoVenta(null, LINEAS);
+        assertThrows(IllegalStateException.class, () -> controller.editar(PEDIDO, req, logistica, "k"));
+        assertEquals(PEDIDO, controller.editar(PEDIDO, req, logistica, "k").orderId());
+        verify(alta, times(1)).editar(PEDIDO, LINEAS, 1);
+    }
+
+    @Test void siLaVistaFallaTrasQuitarOCancelarElReintentoNoRepiteLaEscritura() {
+        when(alta.cancelar(PEDIDO, 1)).thenReturn(1);
+        pedidoErp(cabeceraErp(null, false), List.of(), List.of(), linea(7, null, false, null, null));
+        VentasDAO.Abiertos ok = dao.pedido(PEDIDO);
+        when(dao.pedido(PEDIDO)).thenThrow(new IllegalStateException("x")).thenReturn(ok);
+        assertThrows(IllegalStateException.class, () -> controller.quitar(PEDIDO, 12, logistica, "q"));
+        controller.quitar(PEDIDO, 12, logistica, "q");
+        verify(alta, times(1)).quitar(PEDIDO, 12, 1);
+        when(dao.pedido(PEDIDO)).thenThrow(new IllegalStateException("x")).thenReturn(ok);
+        assertThrows(IllegalStateException.class, () -> controller.cancelar(PEDIDO, logistica, "c"));
+        assertEquals(200, controller.cancelar(PEDIDO, logistica, "c").getStatusCode().value());
+        verify(alta, times(1)).cancelar(PEDIDO, 1);
+    }
+
+    @Test void unComplementoBorradaConsumeSuParejaLeidaYNoSale() {
+        VentasDAO.Complemento leido = new VentasDAO.Complemento(30, "GLS24", 2, new BigDecimal("5"));
+        pedidoErp(cabeceraErp(null, false), List.of(vfila(12, null, "GLS24", 2, VentaFila.EstadoFila.BORRADA, "GLS24", 2)), List.of(leido),
+                linea(7, null, false, null, null));
+        assertEquals(List.of(), controller.pedidoVista(PEDIDO).complementos());
     }
 }
