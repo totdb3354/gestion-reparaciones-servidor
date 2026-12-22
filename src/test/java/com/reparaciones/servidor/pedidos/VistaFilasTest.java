@@ -646,6 +646,25 @@ class VistaFilasTest {
         assertNull(vista.fuentes().get(1).aviso(), "NSYS no lleva aviso");
     }
 
+    @Test void losFallosDeLaVueltaSalenConSuTextoFijo() {
+        Map<String, String> casos = Map.of(
+                LecturaFilas.AVISO_SIN_PENDIENTES + " y hay 12 filas vivas", VistaFilas.AVISO_SIN_PENDIENTES,
+                LecturaFilas.AVISO_RESERVAS, VistaFilas.AVISO_RESERVAS,
+                LecturaFilas.AVISO_SALIDA, VistaFilas.AVISO_SALIDA,
+                LecturaSimulador.AVISO, VistaFilas.AVISO_SIMULADOR,
+                LecturaSimulador.AVISO_ALTA, VistaFilas.AVISO_SIMULADOR_ALTA,
+                LecturaSimulador.AVISO_IMEI_REPETIDO, VistaFilas.AVISO_SIMULADOR_REPETIDO);
+        casos.forEach((guardado, texto) -> {
+            ultimaLectura("OK", "2 filas reabiertas; " + guardado);
+            assertEquals(texto, vista.fuentes().get(0).aviso());
+        });
+    }
+
+    @Test void variosAvisosDeLaMismaVueltaSalenTodos() {
+        ultimaLectura("OK", LecturaSimulador.AVISO + "; " + LecturaFilas.AVISO_RESERVAS + "; 2 filas reabiertas");
+        assertEquals(VistaFilas.AVISO_RESERVAS + "; " + VistaFilas.AVISO_SIMULADOR, vista.fuentes().get(0).aviso());
+    }
+
     @Test void conErrorHablaElMotivoYNoElAvisoDeUnaLecturaAnterior() {
         ultimaLectura("ERROR", LecturaFilas.AVISO_DESCARTADOS + " (no se cierra nada): 402-0000000-0000099");
 

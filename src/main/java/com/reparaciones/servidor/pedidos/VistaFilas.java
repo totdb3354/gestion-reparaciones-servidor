@@ -17,6 +17,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +36,15 @@ public class VistaFilas {
     static final String MOTIVO_RECHAZADA = "La lectura de pedidos no está configurada";
     static final String AVISO_DESCARTADOS = "Hay pedidos de ShippyPro sin fecha válida: no se cierra ninguna fila ni se marca ningún envío hasta que se resuelvan";
     static final String AVISO_SIN_ENVIOS = "No se pudieron leer los envíos de ShippyPro: por ahora no se marcan envíos ni etiquetas";
+    static final String AVISO_SIN_PENDIENTES = "ShippyPro no trae ningún pedido pendiente y aquí quedan filas abiertas: comprueba en ShippyPro si es verdad";
+    static final String AVISO_SALIDA = "No se pudo poner la fecha de salida: «Sale hoy» puede no estar al día";
+    static final String AVISO_SIMULADOR = "No se pudo leer el Simulador: sus líneas pueden no estar al día";
+    static final String AVISO_SIMULADOR_ALTA = "Un pedido del Simulador no se pudo dar de alta";
+    static final String AVISO_SIMULADOR_REPETIDO = "Hay un IMEI repetido en el Simulador: corrígelo en la hoja";
+    static final String AVISO_RESERVAS = "No se pudieron hacer las reservas de IMEI: puede haber filas sin móvil reservado";
+    /** Lo que la lectura deja en su mensaje y pide hacer algo o es un fallo → el texto fijo de la pildora, en este orden. Lo normal
+     *  («N filas reabiertas») no esta, para que la pildora no se quede en ambar. */
+    private static final Map<String, String> AVISOS_LECTURA = avisosLectura();
     static final String MOTIVO_NSYS_RECHAZADO = "La última exportación de NSYS no se pudo aceptar";
     static final String MOTIVO_NSYS_ERROR = "No se pudo leer la última exportación de NSYS";
     static final String SHIPPYPRO = "SHIPPYPRO";
@@ -275,14 +285,27 @@ public class VistaFilas {
         return List.of(shippyPro, nsys(ahora));
     }
 
-    /** Un texto fijo si la ultima lectura fue buena pero salto el cierre y el marcado de envios (pedidos sin fecha valida o envios que no
-     *  se pudieron leer); el mensaje guardado lleva numeros de pedido y no sale. Con ERROR o RECHAZADA ya habla el motivo. */
+    private static Map<String, String> avisosLectura() {
+        Map<String, String> avisos = new LinkedHashMap<>();
+        avisos.put(LecturaFilas.AVISO_DESCARTADOS, AVISO_DESCARTADOS);
+        avisos.put(LecturaFilas.AVISO_SIN_ENVIOS, AVISO_SIN_ENVIOS);
+        avisos.put(LecturaFilas.AVISO_SIN_PENDIENTES, AVISO_SIN_PENDIENTES);
+        avisos.put(LecturaFilas.AVISO_RESERVAS, AVISO_RESERVAS);
+        avisos.put(LecturaFilas.AVISO_SALIDA, AVISO_SALIDA);
+        avisos.put(LecturaSimulador.AVISO, AVISO_SIMULADOR);
+        avisos.put(LecturaSimulador.AVISO_ALTA, AVISO_SIMULADOR_ALTA);
+        avisos.put(LecturaSimulador.AVISO_IMEI_REPETIDO, AVISO_SIMULADOR_REPETIDO);
+        return avisos;
+    }
+
+    /** Los textos fijos ({@link #AVISOS_LECTURA}) de lo que fallo o hay que mirar aunque la ultima lectura fuera buena, separados por
+     *  «; », o null si no hay ninguno; el mensaje guardado lleva numeros de pedido y no sale. Con ERROR o RECHAZADA ya habla el motivo. */
     private static String avisoDeLectura(Optional<LecturaGuardada> ultima) {
         if (ultima.isEmpty() || !LecturaFilas.OK.equals(ultima.get().resultado()) || ultima.get().mensaje() == null) return null;
         String m = ultima.get().mensaje();
-        if (m.contains(LecturaFilas.AVISO_DESCARTADOS)) return AVISO_DESCARTADOS;
-        if (m.contains(LecturaFilas.AVISO_SIN_ENVIOS)) return AVISO_SIN_ENVIOS;
-        return null;
+        List<String> avisos = new ArrayList<>();
+        AVISOS_LECTURA.forEach((guardado, texto) -> { if (m.contains(guardado)) avisos.add(texto); });
+        return avisos.isEmpty() ? null : String.join("; ", avisos);
     }
 
     /** NSYS con la regla de {@code StockTelefonosController.estado()}: la ultima buena y el fallo posterior, si lo hay; aqui con motivos fijos. */
