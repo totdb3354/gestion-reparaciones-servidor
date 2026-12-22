@@ -18,16 +18,12 @@ public final class ReglasRoles {
     public static final String MSG_ADMIN_FUERA = "El rol de administrador no se da desde la aplicación.";
     public static final String MSG_ADMIN_FIJO  = "Un administrador se gestiona fuera de la aplicación.";
 
-    public static final String MSG_RENDIMIENTO_CON_TECNICO =
-            "Rendimiento no se puede dar a un técnico: los técnicos no ven los puntos.";
-
     private ReglasRoles() {}
 
-    /** Alta: al menos un rol, ninguno ADMIN y nunca TECNICO con RENDIMIENTO. */
+    /** Alta: al menos un rol, ninguno ADMIN. Un técnico puede llevar también RENDIMIENTO (desde el 22/12/2026). */
     public static String validarAlta(Set<Rol> roles) {
         if (roles.isEmpty()) return MSG_SIN_ROLES;
         if (roles.contains(Rol.ADMIN)) return MSG_ADMIN_FUERA;
-        if (roles.contains(Rol.TECNICO) && roles.contains(Rol.RENDIMIENTO)) return MSG_RENDIMIENTO_CON_TECNICO;
         return null;
     }
 
@@ -38,7 +34,6 @@ public final class ReglasRoles {
         if (antes.contains(Rol.ADMIN)) return MSG_ADMIN_FIJO;
         if (despues.isEmpty()) return MSG_SIN_ROLES;
         if (despues.contains(Rol.ADMIN)) return MSG_ADMIN_FUERA;
-        if (despues.contains(Rol.TECNICO) && despues.contains(Rol.RENDIMIENTO)) return MSG_RENDIMIENTO_CON_TECNICO;
         if (antes.contains(Rol.TECNICO) && !despues.contains(Rol.TECNICO) && pendientes > 0) {
             return pendientes == 1
                     ? "Tiene 1 trabajo sin terminar: reasígnalo antes de quitarle Técnico."

@@ -296,6 +296,19 @@ class CargaTecnicosControllerTest {
                 .andExpect(jsonPath("$.total[?(@.idTec == 1)].puntosHecho").value(org.hamcrest.Matchers.contains((Object) null)));
     }
 
+    /** Desde el 22/12/2026 un técnico puede llevar también RENDIMIENTO: ve la carga y los puntos como cualquier RENDIMIENTO. */
+    @Test void tecnicoConRendimientoVeLosPuntos() throws Exception {
+        mockearTecnicosActivos();
+        when(dao.getAsignaciones(any())).thenReturn(List.of());
+        mockearPuntos();
+        String quien = "Bearer " + jwtUtil.generateToken(new UsuarioPrincipal(10, "tecnico_r", "",
+                java.util.Set.of(com.reparaciones.servidor.security.Rol.TECNICO, com.reparaciones.servidor.security.Rol.RENDIMIENTO), 4, 0));
+        mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", quien))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total[?(@.idTec == 1)].puntosHecho").value(9.0))
+                .andExpect(jsonPath("$.total[?(@.idTec == 1)].puntosCien").value(18.0));
+    }
+
     @Test void rendimientoYAdminVenLosPuntos() throws Exception {
         mockearTecnicosActivos();
         when(dao.getAsignaciones(any())).thenReturn(List.of());
