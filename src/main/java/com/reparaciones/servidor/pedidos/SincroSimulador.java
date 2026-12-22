@@ -262,15 +262,18 @@ public final class SincroSimulador {
             List<FilaPedido> erp = erpPorPedido.get(pedido);
 
             if (erp == null || erp.isEmpty()) {
-                // 2. Pedido nuevo: entra si alguna linea esta pendiente y es reciente (sin fecha cuenta como de hoy).
-                boolean entra = porSku.values().stream().flatMap(List::stream).anyMatch(l -> {
+                // 2. Pedido nuevo: entra si alguna linea esta pendiente y es reciente (sin fecha cuenta como de hoy). Una linea con
+                // marca del ERP es de una fila del ERP que ya existe (p. ej. la de un pedido cancelado que soltó su número, aún en la
+                // hoja hasta que el volcador la borre): nunca abre ni se une a un pedido nuevo; aqui no se mira.
+                List<Linea> sinMarca = porSku.values().stream().flatMap(List::stream)
+                        .filter(l -> !marcadas.containsKey(l.fila())).toList();
+                boolean entra = sinMarca.stream().anyMatch(l -> {
                     LocalDate f = l.fecha() != null ? l.fecha() : hoy;
                     return pendiente(texto(l)) && !f.isBefore(hoy.minusDays(diasEntrada));
                 });
                 if (!entra) continue;
                 // POSICION en el orden del Sheet entre todas las lineas del pedido.
-                List<Linea> enOrden = porSku.values().stream().flatMap(List::stream)
-                        .sorted(Comparator.comparingInt(Linea::fila)).toList();
+                List<Linea> enOrden = sinMarca.stream().sorted(Comparator.comparingInt(Linea::fila)).toList();
                 int pos = 1;
                 for (Linea l : enOrden) {
                     insertar.add(nueva(l, pedido, pos, hoy));

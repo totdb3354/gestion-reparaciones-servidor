@@ -405,10 +405,15 @@ public class SincroVentas implements ParticipanteSimulador {
             if (conPedido(orderId) && sku != null)
                 ordenSku.put(f.numero(), cuenta.merge(orderId.strip() + "#" + sku.strip().toUpperCase(Locale.ROOT), 1, Integer::sum));
         }
+        // I-A: una fila de movil con marca del ERP que el plan no ha emparejado (p. ej. la de un pedido cancelado que soltó su
+        // número, aún en la hoja hasta que el volcador la borre) no es del pedido que hoy tiene ese número: no le da la cabecera
+        MarcasDePasada marcas = pasada;
+        Map<Integer, Integer> marcadas = marcas != null && marcas.tabla() == tabla && !marcas.fallo() ? marcas.marcadas() : Map.of();
         for (TablaHoja.Fila f : filas) {
             String orderId = TablaHoja.texto(tabla.celda(f, "Order id"));
             String cliente = TablaHoja.texto(tabla.celda(f, "Cliente"));
             if (!conPedido(orderId) || !filtro.incluye(cliente)) continue;
+            if (marcadas.containsKey(f.numero()) && !filaAId.containsKey(f.numero())) continue;
             porPedido.computeIfAbsent(orderId.strip(), k -> new ArrayList<>())
                     .add(new Leida(f, orderId.strip(), cliente, TablaHoja.texto(tabla.celda(f, "SKU"))));
         }

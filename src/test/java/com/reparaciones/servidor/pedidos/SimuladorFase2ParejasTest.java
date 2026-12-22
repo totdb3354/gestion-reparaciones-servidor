@@ -96,6 +96,23 @@ class SimuladorFase2ParejasTest {
             return erpNumero;
         }
 
+        @Override public Map<Integer, Integer> idFilaDeVFila(Collection<Integer> idsVFila) {
+            Map<Integer, Integer> r = new LinkedHashMap<>();
+            for (Integer v : idsVFila) {
+                VentaFila f = erpFilas.get(v);
+                if (f != null && f.idFila() != null) r.put(v, f.idFila());
+            }
+            return r;
+        }
+        @Override public java.util.Set<Integer> vfilasBorradas(Collection<Integer> idsVFila) {
+            java.util.Set<Integer> r = new java.util.LinkedHashSet<>();
+            for (Integer v : idsVFila) {
+                VentaFila f = erpFilas.get(v);
+                if (f != null && f.estado() == VentaFila.EstadoFila.BORRADA) r.add(v);
+            }
+            return r;
+        }
+
         @Override public java.util.Set<String> pedidosErpPorEscribir() { return java.util.Set.copyOf(porEscribir); }
         @Override public java.util.Set<Integer> filasPorCrear() { return java.util.Set.copyOf(porCrear); }
 
@@ -352,5 +369,91 @@ class SimuladorFase2ParejasTest {
         assertEquals(1, delScript.get(0).posicion(), "un pedido nuevo, no una línea más del pedido del ERP");
         assertEquals("Cliente Dos SL", ventas.cabeceras.get("6605"));
         assertTrue(filas.get(1).viva(), "la del ERP la cierra el volcador al darla por borrada");
+    }
+
+    /** I-A: el pedido 6605 del ERP con dos móviles ya insertados en la hoja (filas 2 y 3, con su marca) pero sin confirmar (CREAR, sin
+     *  SKU_HOJA: p. ej. la relectura dio un 5xx). Una persona lo cancela: lápida en el pedido y en su Pedido_fila, sus Venta_fila a
+     *  BORRAR. Si el lector pasa antes que el volcador, las filas marcadas siguen en la hoja con la A = 6605. {@code conScript}: un
+     *  script escribe además su propio 6605 en la fila 4. */
+    private LecturaSimulador canceladoConFilasMarcadasEnLaHoja(boolean conScript, String otroSku) throws Exception {
+        filas.put(1, filaDe(1, "6605", CLIENTE, SKU, 1));
+        filas.put(2, filaDe(2, "6605", CLIENTE, SKU, 2));
+        ventas.erpNumero = "6605";
+        ventas.erpCliente = CLIENTE;
+        ventas.erpFilas.put(31, new VentaFila(31, 9, "6605", 1, SKU, 1, 1, VentaFila.EstadoFila.CREAR, null, null, AHORA, 0, null));
+        ventas.erpFilas.put(32, new VentaFila(32, 9, "6605", 2, SKU, 1, 2, VentaFila.EstadoFila.CREAR, null, null, AHORA, 0, null));
+        ventas.porEscribir.add("6605");
+        ventas.porCrear.add(1);
+        ventas.porCrear.add(2);
+        ventas.renombrarFilas = (antes, despues) -> filas.replaceAll((id, f) -> antes.equals(f.pedido())
+                ? filaDe(id, despues, f.plataforma(), f.sku(), f.posicion()) : f);
+        fila(2, "");
+        fila(3, "");
+        if (conScript) {
+            Object[] v = new Object[19];
+            v[0] = "6605"; v[1] = "X"; v[2] = "Transferencia"; v[3] = "14/12/2026"; v[5] = "Cliente Dos SL"; v[6] = otroSku; v[7] = 1;
+            v[11] = "";
+            hoja.put(4, v);
+        }
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenAnswer(i -> tabla());
+        when(filasDao.deSimulador(any())).thenAnswer(i -> {
+            Collection<String> pedidos = i.getArgument(0);
+            return filas.values().stream().filter(f -> pedidos.contains(f.pedido())).collect(java.util.stream.Collectors.toList());
+        });
+        when(filasDao.porIds(any())).thenAnswer(i -> {
+            Collection<Integer> ids = i.getArgument(0);
+            return filas.values().stream().filter(f -> ids.contains(f.id())).collect(java.util.stream.Collectors.toList());
+        });
+        int[] siguiente = {100};
+        doAnswer(i -> {
+            for (FilaPedido f : i.<List<FilaPedido>>getArgument(0)) {
+                int id = siguiente[0]++;
+                filas.put(id, filaDe(id, f.pedido(), f.plataforma(), f.sku(), f.posicion()));
+            }
+            return null;
+        }).when(filasDao).insertar(anyList());
+        // las marcas del ERP en la hoja: ID_VFILA 31 en la fila 2 y 32 en la 3
+        com.reparaciones.servidor.ventas.HojaEscritura escritura = mock(com.reparaciones.servidor.ventas.HojaEscritura.class);
+        com.reparaciones.servidor.ventas.HojaEstructura estructura = mock(com.reparaciones.servidor.ventas.HojaEstructura.class);
+        when(escritura.idPestana(any(), any())).thenReturn(7);
+        when(estructura.marcas(any(), anyInt())).thenReturn(new com.reparaciones.servidor.ventas.Marcas(Map.of(31, 2, 32, 3), Map.of()));
+        AjustesVentas ajustes = new AjustesVentas(true, "Reventa Dos SL", "Marketplace B2B SL", "hoja-de-prueba", "Registro actividad");
+        SincroVentas sincro = new SincroVentas(ajustes, ventas, sheets, new com.reparaciones.servidor.ventas.CerrojoSimulador(),
+                escritura, estructura, filasDao);
+
+        // Una persona cancela el pedido del ERP (el servicio real): nunca confirmado en la hoja → suelta su número.
+        AltaPedidos alta = new AltaPedidos(ventas, filasDao, mock(NsysDAO.class), sincro, ajustes, mock(PlatformTransactionManager.class));
+        assertEquals(0, alta.cancelar("6605", 3));
+        assertNotEquals("6605", ventas.erpNumero);
+        assertEquals(ventas.erpNumero, filas.get(1).pedido(), "sus Pedido_fila sueltan también el número");
+        assertTrue(ventas.porEscribir.isEmpty());
+        return new LecturaSimulador(sheets, filasDao, true, "hoja-de-prueba", "Registro actividad", "", 14, 5000, sincro);
+    }
+
+    /** I-A: las filas marcadas del pedido cancelado no crean ni se unen a un pedido nuevo: solo entra la línea del script, como la
+     *  posición 1 de un 6605 suyo, con su cliente. */
+    @Test void lasFilasMarcadasDeUnPedidoCanceladoConLapidaNoEntranEnElPedidoNuevoDelScript() throws Exception {
+        String otroSku = "i15-256-B";
+        LecturaSimulador lectura = canceladoConFilasMarcadasEnLaHoja(true, otroSku);
+
+        assertNull(lectura.pasada(AHORA.plusMinutes(2)));
+        List<FilaPedido> nuevas = filas.values().stream().filter(f -> f.id() >= 100).toList();
+        assertEquals(1, nuevas.size(), "solo la línea del script: " + nuevas);
+        assertEquals("6605", nuevas.get(0).pedido());
+        assertEquals(otroSku, nuevas.get(0).sku());
+        assertEquals(1, nuevas.get(0).posicion(), "la primera posición de un pedido suyo");
+        assertEquals("Cliente Dos SL", ventas.cabeceras.get("6605"));
+        verify(filasDao, never()).cerrarSimulador(anyInt(), any(), any());
+    }
+
+    /** I-A: sin script, las filas marcadas del pedido cancelado solas no dan de alta ningún pedido (las borra el volcador). */
+    @Test void lasFilasMarcadasDeUnPedidoCanceladoConLapidaSolasNoCreanUnPedido() throws Exception {
+        LecturaSimulador lectura = canceladoConFilasMarcadasEnLaHoja(false, null);
+
+        assertNull(lectura.pasada(AHORA.plusMinutes(2)));
+        verify(filasDao, never()).insertar(anyList());
+        verify(filasDao, never()).cerrarSimulador(anyInt(), any(), any());
+        assertTrue(ventas.cabeceras.isEmpty(), ventas.cabeceras.toString());
+        assertTrue(ventas.lineas.isEmpty(), ventas.lineas.toString());
     }
 }
