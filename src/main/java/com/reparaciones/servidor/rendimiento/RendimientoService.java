@@ -584,7 +584,7 @@ public class RendimientoService {
             if (f == null) return;
             tareas.add(new VistasRendimiento.FilaPuntosVista(clave, t.nombre(), f.puntos(), f.puntosErp(), f.aMano(),
                     IgualacionGlass.calculaElErp(clave), t.principal(), f.minutos(), f.casos(), t.reconoce(),
-                    textoIgualado(clave, ig)));
+                    textoMedido(clave, f, ig)));
         });
         List<VistasRendimiento.Regla> reglas = new ArrayList<>();
         TextosPuntos.REGLAS.forEach((clave, r) -> {
@@ -605,6 +605,43 @@ public class RendimientoService {
                     + IgualacionGlass.MIN_DIAS + " de cada)";
         return String.format(new Locale("es"), "igualado: día de glass %.1f → día de reparación %.1f (factor %.2f; %d y %d días)",
                 ig.g(), ig.r(), ig.factor(), ig.diasG(), ig.diasR());
+    }
+
+    static final String ANTES_DE_CALIBRAR = "se mide el día 1 con los días de trabajo";
+
+    /** La columna «Medido» de cada fila (spec 2026-12-22-calibracion-dias-mezclados §8). Glass, marco y láser, lo de la
+     *  igualación; la batería, la referencia; las calibrables, su última medida y qué se hizo con ella; las demás, «a mano».
+     *  «aplicado el dd/MM» = el valor del ERP es el medido (fecha de la última medida). */
+    static String textoMedido(String clave, DificultadPuntosDAO.FilaPuntos f, IgualacionGlass.Medida ig) {
+        if (IgualacionGlass.CLAVES.contains(clave)) return textoIgualado(clave, ig);
+        Locale es = new Locale("es");
+        if (clave.equals("bateria")) {
+            if (f.minutos() == null || f.casos() == null || f.puntos() <= 0) return ANTES_DE_CALIBRAR;
+            return String.format(es, "referencia · 1 punto = %.1f min · %s casos", f.minutos() / f.puntos(), miles(f.casos()));
+        }
+        if (!CalibracionDias.CALIBRABLES.contains(clave)) return "a mano";
+        if (f.casos() == null) return ANTES_DE_CALIBRAR;
+        if (f.medido() == null) return "pocos casos (" + f.casos() + "; hacen falta " + CalibracionDias.MIN_CASOS + ")";
+        String medido = String.format(es, "medido %.2f", f.medido());
+        String margen = "±" + Math.round(f.margen() == null ? 0 : f.margen()) + " %";
+        if (f.margen() == null || f.margen() > CalibracionDias.MAX_MARGEN)
+            return medido + " · " + margen + " · " + miles(f.casos()) + " casos · poco preciso, no se aplica";
+        if (f.aMano()) return medido + " · " + margen + " · manda el valor a mano";
+        boolean aplicado = f.puntosErp() != null && Math.abs(f.puntosErp() - f.medido()) < 0.0005 && f.calculadoAt() != null;
+        return medido + " · " + String.format(es, "%.1f min", f.minutos()) + " · " + margen + " · " + miles(f.casos())
+                + " casos · " + (aplicado ? "aplicado el " + f.calculadoAt().format(java.time.format.DateTimeFormatter.ofPattern("dd/MM"))
+                : "igual");
+    }
+
+    /** 3175 → «3.175». */
+    static String miles(int n) {
+        String s = Integer.toString(n);
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) {
+            if (i > 0 && (s.length() - i) % 3 == 0) out.append('.');
+            out.append(s.charAt(i));
+        }
+        return out.toString();
     }
 
     public void cambiarPuntos(List<VistasRendimiento.CambioValor> cambios, int idUsu) {

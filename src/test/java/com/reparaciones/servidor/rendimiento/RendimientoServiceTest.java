@@ -492,7 +492,34 @@ class RendimientoServiceTest {
         when(dao.ultimaIgualacion()).thenReturn(new IgualacionGlass.Medida(16.4, 15.1, 412, 184));
         var f = s.tablaPuntos().filas().stream().filter(x -> x.clave().equals("glass")).findFirst().orElseThrow();
         assertTrue(f.medible());
-        assertEquals("igualado: día de glass 15,1 → día de reparación 16,4 (factor 1,09; 184 y 412 días)", f.igualado());
+        assertEquals("igualado: día de glass 15,1 → día de reparación 16,4 (factor 1,09; 184 y 412 días)", f.medido());
+    }
+
+    @Test void laColumnaMedidoExplicaCadaFila() {
+        var dia1 = LocalDateTime.of(2027, 1, 1, 7, 0);
+        assertEquals("referencia · 1 punto = 20,5 min · 3.175 casos", RendimientoService.textoMedido("bateria",
+                new DificultadPuntosDAO.FilaPuntos("bateria", 1.0, null, false, 20.5, 3175, dia1, null, null), null));
+        assertEquals("medido 3,26 · 66,6 min · ±7 % · 896 casos · aplicado el 01/01", RendimientoService.textoMedido("chasis",
+                new DificultadPuntosDAO.FilaPuntos("chasis", 3.26, 3.26, false, 66.6, 896, dia1, 3.26, 7.2), null));
+        assertEquals("medido 0,82 · 16,8 min · ±9 % · 293 casos · igual", RendimientoService.textoMedido("otro",
+                new DificultadPuntosDAO.FilaPuntos("otro", 0.8, 0.8, false, 16.8, 293, dia1, 0.82, 9.0), null));
+        assertEquals("medido 1,25 · ±35 % · 258 casos · poco preciso, no se aplica", RendimientoService.textoMedido("pantalla",
+                new DificultadPuntosDAO.FilaPuntos("pantalla", 1.5, 1.5, false, 25.6, 258, dia1, 1.25, 35.0), null));
+        assertEquals("pocos casos (12; hacen falta 40)", RendimientoService.textoMedido("face_id",
+                new DificultadPuntosDAO.FilaPuntos("face_id", 1.0, 1.0, false, null, 12, dia1, null, null), null));
+        assertEquals("medido 0,92 · ±12 % · manda el valor a mano", RendimientoService.textoMedido("tapa",
+                new DificultadPuntosDAO.FilaPuntos("tapa", 1.1, 0.92, true, 19.0, 150, dia1, 0.92, 12.0), null));
+        assertEquals("se mide el día 1 con los días de trabajo", RendimientoService.textoMedido("camara",
+                new DificultadPuntosDAO.FilaPuntos("camara", 0.7, 0.7, false, null, null, null), null));
+        assertEquals("se mide el día 1 con los días de trabajo", RendimientoService.textoMedido("bateria",
+                new DificultadPuntosDAO.FilaPuntos("bateria", 1.0, null, false, null, null, null), null));
+        for (String c : List.of("abrir", "cerrar", "revision"))
+            assertEquals("a mano", RendimientoService.textoMedido(c, new DificultadPuntosDAO.FilaPuntos(c, 0.375, null, false, null, null, null), null));
+        assertEquals("se iguala el día 1 con la línea de reparación", RendimientoService.textoMedido("glass",
+                new DificultadPuntosDAO.FilaPuntos("glass", 0.625, null, false, null, null, null), null));
+        assertEquals("3.175", RendimientoService.miles(3175));
+        assertEquals("896", RendimientoService.miles(896));
+        assertEquals("12.345.678", RendimientoService.miles(12345678));
     }
 
     @Test void elDetalleDeLaIgualacionDiceAntesYDespuesYLoPuestoAMano() {
