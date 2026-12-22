@@ -442,7 +442,7 @@ public class VentasSimuladorController {
             // una BORRADA se queda asi para siempre: no consume pareja (taparia un complemento igual que se ponga luego a mano)
             if (vf.esMovil() || vf.estado() == VentaFila.EstadoFila.BORRADA) continue;
             if (vf.estado() == VentaFila.EstadoFila.CREAR) {
-                propios.add(new ComplementoVista(vf.sku(), vf.cantidad(), null, vf.idVFila(), true, avisoHoja(vf)));
+                propios.add(new ComplementoVista(vf.sku(), vf.cantidad(), null, vf.idVFila(), true, false, avisoHoja(vf)));
                 continue;
             }
             String skuHoja = (vf.skuHoja() != null ? vf.skuHoja() : vf.sku()).strip().toUpperCase(Locale.ROOT);
@@ -455,11 +455,12 @@ public class VentasSimuladorController {
             String aviso = avisoHoja(vf);
             // uno por borrar no sale, salvo con aviso (conflicto o error final): se ve y se puede volver a quitar
             if (vf.estado() == VentaFila.EstadoFila.BORRAR && (aviso == null || !atascada(vf))) continue;
-            propios.add(new ComplementoVista(vf.sku(), vf.cantidad(), par == null ? null : par.precio(), vf.idVFila(), false, aviso));
+            propios.add(new ComplementoVista(vf.sku(), vf.cantidad(), par == null ? null : par.precio(), vf.idVFila(), false,
+                    vf.estado() == VentaFila.EstadoFila.BORRAR, aviso));
         }
         List<ComplementoVista> r = new ArrayList<>();
         for (VentasDAO.Complemento c : leidos)
-            if (libres.contains(c)) r.add(new ComplementoVista(c.sku(), c.cantidad(), c.precio(), null, false, null));
+            if (libres.contains(c)) r.add(new ComplementoVista(c.sku(), c.cantidad(), c.precio(), null, false, false, null));
         r.addAll(propios);
         return r;
     }

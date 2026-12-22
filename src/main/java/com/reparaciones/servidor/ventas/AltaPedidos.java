@@ -171,13 +171,17 @@ public class AltaPedidos {
 
     /** Aplica la lista deseada a un pedido del ERP sin facturar: las que no vienen se quitan (solo sin OK), las nuevas se crean
      *  detrás de las que hay (ORDEN y POSICION siguientes, nunca reutilizadas), los complementos con SKU o cantidad distintos se
-     *  cambian. Un móvil existente con SKU o cantidad distintos → 400. Todo se comprueba antes de escribir nada. */
+     *  cambian. Un móvil existente con SKU o cantidad distintos → 400. Una ya quitada (BORRAR) que venga se ignora. Todo se
+     *  comprueba antes de escribir nada. */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void editar(String orderId, List<LineaPedidoVenta> lineas, Integer idUsu) {
         if (lineas == null || lineas.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, MSG_SIN_LINEAS);
         LocalDateTime ahora = LocalDateTime.now(clock);
         Editable p = editable(orderId);
         Map<Integer, VentaFila> vivas = p.vivas();
+        // Minor-4: una ya quitada (BORRAR) que la web devuelve (la vista enseña las atascadas con porBorrar) se ignora: sigue quitada
+        Set<Integer> porBorrar = new HashSet<>();
+        for (VentaFila f : p.filas()) if (f.estado() == VentaFila.EstadoFila.BORRAR) porBorrar.add(f.idVFila());
         Set<Integer> vienen = new HashSet<>();
         List<LineaPedidoVenta> nuevas = new ArrayList<>();
         Map<Integer, Pedida> cambios = new LinkedHashMap<>();
@@ -187,6 +191,7 @@ public class AltaPedidos {
                 nuevas.add(l);
                 continue;
             }
+            if (porBorrar.contains(l.idVFila())) continue;
             VentaFila f = vivas.get(l.idVFila());
             if (f == null) throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_LINEA_NO_ESTA);
             if (!vienen.add(f.idVFila())) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, MSG_LINEA_REPETIDA);

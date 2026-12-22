@@ -773,6 +773,20 @@ class VentasSimuladorControllerTest {
         assertTrue(c.get(1).avisoHoja().contains("columna G"), c.get(1).avisoHoja());
     }
 
+    /** Minor-4 (2.ª ronda): un complemento por borrar que sale en la vista (atascado) lo dice con porBorrar; los demás no. */
+    @Test void unComplementoPorBorrarSaleConPorBorrar() {
+        pedidoErp(cabeceraErp(null, false), List.of(conAviso(12, null, "GLS24", VentaFila.EstadoFila.BORRAR, true, 0, "H", "3", null),
+                conAviso(14, null, "12M10", VentaFila.EstadoFila.EN_HOJA, false, 0, null, null, null),
+                conAviso(15, null, "GLS72", VentaFila.EstadoFila.CREAR, true, 0, null, null, null)), List.of(),
+                linea(7, null, false, null, null));
+        List<ComplementoVista> c = controller.pedidoVista(PEDIDO).complementos();
+        assertEquals(List.of("GLS24", "12M10", "GLS72"), c.stream().map(ComplementoVista::sku).toList());
+        assertTrue(c.get(0).porBorrar());
+        assertFalse(c.get(1).porBorrar());
+        assertFalse(c.get(2).porBorrar());
+        assertTrue(c.get(2).porCrear());
+    }
+
     /** m-5: la repetición de crear con la misma clave tras renumerar el pedido devuelve el pedido creado con su número nuevo (se
      *  lee por su ID_VENTA, no por el número que tenía al crearlo). */
     @Test void crearRepetidoTrasRenumerarDevuelveElPedidoConSuNumeroNuevo() {

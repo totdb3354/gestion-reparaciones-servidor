@@ -374,7 +374,7 @@ class OpenApiContractTest {
                 "conflictoErp", "avisoPrecio", "precio", "idVFila", "avisoHoja");
         assertNoNullable(esquemas, "LineaVentaVista", "porCrear", "porBorrar");
         assertNullable(esquemas, "ComplementoVista", "idVFila", "avisoHoja");
-        assertNoNullable(esquemas, "ComplementoVista", "porCrear");
+        assertNoNullable(esquemas, "ComplementoVista", "porCrear", "porBorrar");
         // Línea del formulario: idVFila nulo = línea nueva (la web manda null al crear y en las añadidas al editar)
         assertNullable(esquemas, "LineaPedidoVenta", "idVFila");
         assertNoNullable(esquemas, "EstadoVolcadoVista", "escribir", "pendientes", "pendientesViejas");

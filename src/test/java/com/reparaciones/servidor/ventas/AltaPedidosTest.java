@@ -433,6 +433,24 @@ class AltaPedidosTest {
         verify(dao, never()).quererBorrar(anyInt(), any());
     }
 
+    /** Minor-4 (2.ª ronda): una línea ya quitada (BORRAR, p. ej. un complemento atascado que la vista enseña con porBorrar) que la
+     *  web devuelve en editar se ignora: ni 409 ni se vuelve a pedir ni se cambia. Una BORRADA o de otro pedido sigue siendo 409. */
+    @Test void editarIgnoraLasLineasQueYaEstanPorBorrar() {
+        pedidoDelErp();
+        when(dao.filasDeVenta(ID_VENTA)).thenReturn(List.of(
+                vfila(21, 101, MOVIL, 1, 1, VentaFila.EstadoFila.EN_HOJA),
+                vfila(22, 102, MOVIL, 1, 2, VentaFila.EstadoFila.BORRAR),
+                new VentaFila(23, ID_VENTA, PEDIDO, null, "GLS24", 1, 3, VentaFila.EstadoFila.BORRAR, "GLS24", 1, AHORA.minusHours(1),
+                        0, AHORA.minusMinutes(5), "H", "3", null)));
+
+        alta.editar(PEDIDO, List.of(new LineaPedidoVenta(21, MOVIL, 1), new LineaPedidoVenta(22, MOVIL, 1),
+                new LineaPedidoVenta(23, "GLS72", 2)), 3);
+
+        verify(dao, never()).quererBorrar(anyInt(), any());
+        verify(dao, never()).quererCambiar(anyInt(), any(), anyInt(), any());
+        verify(filasDao, never()).insertar(anyList());
+    }
+
     @Test void cambiarElSkuDeUnMovilEs400() {
         pedidoDelErp();
         esError(400, AltaPedidos.MSG_MOVIL_FIJO, () -> alta.editar(PEDIDO,
