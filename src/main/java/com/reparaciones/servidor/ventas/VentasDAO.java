@@ -142,6 +142,7 @@ public class VentasDAO {
     static final String SQL_PEDIDOS_ERP_POR_ESCRIBIR = "SELECT v.ORDER_ID FROM Venta_pedido v WHERE v.ORIGEN = 'ERP'"
             + " AND EXISTS (SELECT 1 FROM Venta_fila f WHERE f.ID_VENTA = v.ID_VENTA AND f.ESTADO = 'CREAR')"
             + " AND NOT EXISTS (SELECT 1 FROM Venta_fila f WHERE f.ID_VENTA = v.ID_VENTA AND (f.ESTADO = 'EN_HOJA' OR f.SKU_HOJA IS NOT NULL))";
+    static final String SQL_HAY_FILAS_VIVAS = "SELECT 1 FROM Venta_fila WHERE ESTADO <> 'BORRADA' LIMIT 1";
     static final String SQL_FILAS_POR_CREAR = "SELECT ID_FILA FROM Venta_fila WHERE ESTADO = 'CREAR' AND ID_FILA IS NOT NULL";
     static final String SQL_IDFILAS_DEL_ERP = "SELECT DISTINCT ID_FILA FROM Venta_fila WHERE ID_FILA IN (%s)";
     static final String SQL_IDFILA_DE_VFILA = "SELECT ID_VFILA, ID_FILA FROM Venta_fila WHERE ID_FILA IS NOT NULL AND ID_VFILA IN (%s)";
@@ -431,6 +432,12 @@ public class VentasDAO {
     /** ID_FILA de las filas que el ERP aun tiene por crear en la hoja. */
     public Set<Integer> filasPorCrear() {
         return new LinkedHashSet<>(jdbc.queryForList(SQL_FILAS_POR_CREAR, Integer.class));
+    }
+
+    /** Si queda alguna fila del ERP viva (no BORRADA): mientras la haya, la lectura respeta sus marcas y sus protegidas aunque el
+     *  interruptor de escribir este apagado (I-4). */
+    public boolean hayFilasDelErpVivas() {
+        return !jdbc.queryForList(SQL_HAY_FILAS_VIVAS, Integer.class).isEmpty();
     }
 
     /** Order id (sin espacios alrededor) de los pedidos del ERP con filas por crear y ninguna escrita todavia en la hoja: la

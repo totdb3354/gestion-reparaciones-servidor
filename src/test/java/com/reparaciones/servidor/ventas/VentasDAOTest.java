@@ -585,4 +585,12 @@ class VentasDAOTest {
         assertTrue(sql.getValue().contains("NOT EXISTS (SELECT 1 FROM Venta_fila f WHERE f.ID_VENTA = v.ID_VENTA AND (f.ESTADO = 'EN_HOJA' OR f.SKU_HOJA IS NOT NULL))"),
                 sql.getValue());
     }
+
+    /** I-4: hay filas del ERP vivas si alguna Venta_fila no esta BORRADA (una consulta que se para en la primera). */
+    @Test void hayFilasDelErpVivasMiraLasNoBorradas() {
+        when(jdbc.queryForList("SELECT 1 FROM Venta_fila WHERE ESTADO <> 'BORRADA' LIMIT 1", Integer.class)).thenReturn(List.of(1));
+        assertTrue(dao.hayFilasDelErpVivas());
+        when(jdbc.queryForList("SELECT 1 FROM Venta_fila WHERE ESTADO <> 'BORRADA' LIMIT 1", Integer.class)).thenReturn(List.of());
+        assertFalse(dao.hayFilasDelErpVivas());
+    }
 }

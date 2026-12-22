@@ -106,6 +106,16 @@ public class LecturaSimulador {
     }
 
     private String leerYAplicar(LocalDateTime ahora, boolean f2) {
+        // I-4: las filas del ERP (marcas, protegidas, pedidos por escribir) se respetan con la fase 2 y tambien con ella apagada
+        // mientras quede alguna viva; escribir (ventas, volcador) sigue solo con la fase 2.
+        boolean filasDelErp;
+        try {
+            filasDelErp = f2 || participante.respetaFilasDelErp();
+        } catch (RuntimeException e) {
+            log.warn("Pedidos: fallo de ventas al mirar si hay filas del ERP en el Simulador: {}", e.getClass().getSimpleName());
+            desaparecidasAntes = Set.of();
+            return AVISO;
+        }
         List<SincroSimulador.Linea> lineas = new ArrayList<>();
         int primeraFila = 0;
         LocalDate fechaMasAntigua = LocalDate.MIN;
@@ -128,6 +138,8 @@ public class LecturaSimulador {
                     desaparecidasAntes = Set.of();
                     return AVISO;
                 }
+            }
+            if (filasDelErp) {
                 // Las marcas del ERP, con la misma tabla y dentro de la misma exclusiva (una busqueda por pasada). Sin ellas no se
                 // sabe que fila de la hoja es cada linea del ERP: la pasada para, como el volcador.
                 try {
@@ -156,7 +168,7 @@ public class LecturaSimulador {
             return AVISO;
         }
         try {
-            return aplicar(lineas, t, f2, primeraFila, fechaMasAntigua, delErp, ahora);
+            return aplicar(lineas, t, f2, filasDelErp, primeraFila, fechaMasAntigua, delErp, ahora);
         } catch (RuntimeException e) {
             log.warn("Pedidos: no se pudo aplicar el Simulador: {}", e.getClass().getSimpleName());
             desaparecidasAntes = Set.of();
@@ -173,8 +185,8 @@ public class LecturaSimulador {
                 TablaHoja.texto(t.celda(f, "SKU")), imeiTexto, TablaHoja.texto(t.celda(f, COLUMNA_M)));
     }
 
-    private String aplicar(List<SincroSimulador.Linea> lineas, TablaHoja t, boolean f2, int primeraFila, LocalDate fechaMasAntigua,
-                           SincroSimulador.DelErp delErp, LocalDateTime ahora) {
+    private String aplicar(List<SincroSimulador.Linea> lineas, TablaHoja t, boolean f2, boolean filasDelErp, int primeraFila,
+                           LocalDate fechaMasAntigua, SincroSimulador.DelErp delErp, LocalDateTime ahora) {
         // Solo los pedidos de los clientes que entran (los demas no se planifican: no hace falta pedir sus filas).
         SincroSimulador.FiltroClientes filtro = f2 ? SincroSimulador.FiltroClientes.todosMenos(participante.excluidos())
                 : SincroSimulador.FiltroClientes.uno(cliente);
@@ -183,7 +195,7 @@ public class LecturaSimulador {
             if (l.orderId() != null && !l.orderId().isBlank() && filtro.incluye(l.cliente()))
                 pedidos.add(l.orderId().strip());
         List<FilaPedido> existentes = dao.deSimulador(pedidos);
-        if (f2) {
+        if (filasDelErp) {
             // Las lineas por crear, despues de las filas existentes (una creada entre medias sale en las dos). Sin saber cuales son,
             // el plan podria cerrarlas: mejor no planificar esta pasada.
             try {

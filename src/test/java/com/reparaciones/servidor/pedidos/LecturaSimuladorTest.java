@@ -704,4 +704,78 @@ class LecturaSimuladorTest {
         verify(dao, never()).cerrarSimulador(anyInt(), any(), any());
         verify(p, times(2)).despuesDeAplicar(anyList(), eq(Map.of()), any(), eq(AHORA));
     }
+
+    /** I-4: con el interruptor de escribir apagado pero con filas del ERP vivas (se apago con la cola sin vaciar), la lectura sigue
+     *  respetando sus marcas y sus protegidas: una fila por crear no se cierra y la linea de una fila marcada se empareja por la
+     *  marca. Sin exclusiva y sin ventas (no hay volcador). */
+    @Test void conElInterruptorApagadoYFilasDelErpVivasSeRespetanSusMarcasYProtegidas() throws Exception {
+        ParticipanteSimulador p = mock(ParticipanteSimulador.class);
+        when(p.fase2()).thenReturn(false);
+        when(p.respetaFilasDelErp()).thenReturn(true);
+        TablaHoja t = hoja(filaF2(2, "6605", "Cli", "i13128AzulA", ""), filaF2(3, "6605", "Cli", "i13128AzulA", ""));
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(t);
+        when(p.filasMarcadas(t)).thenReturn(Map.of(2, 8, 3, 7));
+        when(p.protegidas()).thenReturn(Set.of(9));
+        when(dao.deSimulador(any())).thenReturn(List.of(viva(7, "6605", 1), viva(8, "6605", 2), viva(9, "6606", 1)));
+        LecturaSimulador l = new LecturaSimulador(sheets, dao, true, "h", "Registro actividad", "Cli", 14, 5000, p);
+        assertNull(l.pasada(AHORA));
+        assertNull(l.pasada(AHORA));
+        verify(dao, never()).cerrarSimulador(anyInt(), any(), any());
+        verify(dao, never()).insertar(anyList());
+        verify(p, times(2)).filasMarcadas(t);
+        verify(p, times(2)).pedidosPorEscribir();
+        verify(p, never()).enExclusiva(any());
+        verify(p, never()).antesDePlanificar(anyList(), any(), any());
+        verify(p, never()).despuesDeAplicar(anyList(), anyMap(), any(), any());
+        // el formato y los clientes siguen siendo los de la fase 1
+        verify(sheets, times(2)).leerUltimas("h", "Registro actividad", LecturaSimulador.FORMATO, 5000);
+    }
+
+    /** I-4: si no se puede saber si hay filas del ERP vivas, no se planifica (podria cerrar una por crear). */
+    @Test void conElInterruptorApagadoSiFallaLaConsultaDeFilasDelErpNoSePlanifica() throws Exception {
+        ParticipanteSimulador p = mock(ParticipanteSimulador.class);
+        when(p.fase2()).thenReturn(false);
+        when(p.respetaFilasDelErp()).thenThrow(new IllegalStateException("base"));
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(filaF2(2, "6605", "Cli", "i13128AzulA", "")));
+        when(dao.deSimulador(any())).thenReturn(List.of(viva(9, "6606", 1)));
+        assertEquals(LecturaSimulador.AVISO,
+                new LecturaSimulador(sheets, dao, true, "h", "Registro actividad", "Cli", 14, 5000, p).pasada(AHORA));
+        verify(dao, never()).cerrarSimulador(anyInt(), any(), any());
+        verify(dao, never()).insertar(anyList());
+    }
+
+    /** I-4: con el interruptor apagado desde el principio (ninguna fila del ERP), la lectura con ventas hace exactamente lo mismo
+     *  que sin ventas (la de antes de la entrega): mismas altas y mismos cierres, y ni marcas ni nada de ventas. */
+    @Test void conElInterruptorApagadoDesdeElPrincipioTodoSigueComoAntes() throws Exception {
+        TablaHoja t = hoja(filaF2(2, "6572", "Cli", "i13128AzulA", ""), filaF2(3, "6573", "Cli", "i13128AzulA", ""),
+                filaF2(4, "6574", "Otro SL", "i13128AzulA", ""));
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(t);
+        when(dao.deSimulador(any())).thenReturn(List.of(viva(4, "6572", 1), viva(5, "6500", 1)));
+
+        List<String> sinVentas = interacciones(new LecturaSimulador(sheets, dao, true, "h", "Registro actividad", "Cli", 14, 5000));
+
+        com.reparaciones.servidor.ventas.VentasDAO ventasDao = mock(com.reparaciones.servidor.ventas.VentasDAO.class);
+        com.reparaciones.servidor.ventas.HojaEscritura hojaEscritura = mock(com.reparaciones.servidor.ventas.HojaEscritura.class);
+        com.reparaciones.servidor.ventas.HojaEstructura hojaEstructura = mock(com.reparaciones.servidor.ventas.HojaEstructura.class);
+        com.reparaciones.servidor.ventas.SincroVentas ventas = new com.reparaciones.servidor.ventas.SincroVentas(
+                new com.reparaciones.servidor.ventas.AjustesVentas(false, "", "Cli", "h", "Registro actividad"), ventasDao, sheets,
+                new com.reparaciones.servidor.ventas.CerrojoSimulador(), hojaEscritura, hojaEstructura, dao);
+        List<String> conVentas = interacciones(new LecturaSimulador(sheets, dao, true, "h", "Registro actividad", "Cli", 14, 5000, ventas));
+
+        assertEquals(sinVentas, conVentas);
+        assertTrue(sinVentas.stream().anyMatch(s -> s.startsWith("insertar")), sinVentas.toString());
+        assertTrue(sinVentas.stream().anyMatch(s -> s.startsWith("cerrarSimulador")), sinVentas.toString());
+        verifyNoInteractions(hojaEscritura, hojaEstructura);
+        verify(ventasDao, atLeastOnce()).hayFilasDelErpVivas();
+        verifyNoMoreInteractions(ventasDao);
+    }
+
+    /** Dos lecturas seguidas con la hoja y la base del test; las llamadas a FilasDAO, en orden, como texto. */
+    private List<String> interacciones(LecturaSimulador l) {
+        clearInvocations(dao, sheets);
+        l.pasada(AHORA);
+        l.pasada(AHORA);
+        return mockingDetails(dao).getInvocations().stream().map(i -> i.getMethod().getName() + i.getArguments().length
+                + java.util.Arrays.deepToString(i.getArguments())).toList();
+    }
 }

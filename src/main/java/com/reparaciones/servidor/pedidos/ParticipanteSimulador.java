@@ -34,28 +34,36 @@ public interface ParticipanteSimulador {
     Set<Integer> seguidas(Collection<Integer> idsFila);
 
     /** Fila de la hoja → ID_FILA de las filas de movil con marca del ERP (solo marcas unicas). Se busca una vez por pasada, con
-     *  la tabla leida y dentro de {@link #enExclusiva}. Vacio con la fase 2 apagada. Si falla la busqueda lanza una
+     *  la tabla leida y dentro de {@link #enExclusiva}. Vacio si no {@link #respetaFilasDelErp()}. Si falla la busqueda lanza una
      *  RuntimeException: la lectura para esa pasada (sin marcas no sabe que fila de la hoja es cada linea del ERP). */
     default Map<Integer, Integer> filasMarcadas(TablaHoja tabla) {
         return Map.of();
     }
 
     /** Filas de la hoja con una marca del ERP repetida (una fila copiada a mano la arrastra): la lectura no las empareja ni las da
-     *  de alta. De la misma busqueda que {@link #filasMarcadas} (si falla, lanza igual). Vacio con la fase 2 apagada. */
+     *  de alta. De la misma busqueda que {@link #filasMarcadas} (si falla, lanza igual). Vacio si no {@link #respetaFilasDelErp()}. */
     default Set<Integer> filasAmbiguas(TablaHoja tabla) {
         return Set.of();
     }
 
     /** ID_FILA de las lineas del ERP que aun no estan en la hoja (por crear) y de las de una marca repetida: no se emparejan por
-     *  huella ni se cierran. Se pide despues de {@link #filasMarcadas} y de leer las filas existentes, en la misma pasada. Vacio con
-     *  la fase 2 apagada. */
+     *  huella ni se cierran. Se pide despues de {@link #filasMarcadas} y de leer las filas existentes, en la misma pasada. Vacio si no
+     *  {@link #respetaFilasDelErp()}. */
     default Set<Integer> protegidas() {
         return Set.of();
     }
 
+    /** Si la lectura respeta las filas del ERP ({@link #filasMarcadas}, {@link #filasAmbiguas}, {@link #protegidas} y
+     *  {@link #pedidosPorEscribir}): con la fase 2 siempre y, con ella apagada, mientras quede alguna fila del ERP viva (se apago
+     *  con la cola sin vaciar: apagar el interruptor no debe cerrar sus filas ni dejar de emparejarlas por la marca). Si falla,
+     *  lanza una RuntimeException: la lectura para esa pasada. Por defecto (sin modulo de ventas), nunca. */
+    default boolean respetaFilasDelErp() {
+        return false;
+    }
+
     /** Order id de los pedidos del ERP que aun no tienen ninguna fila en la hoja (todas por crear): la lectura los deja en espera,
      *  como un pedido cortado (ni alta, ni cierre, ni ventas), para no fundir con ellos un pedido de la hoja con el mismo numero.
-     *  Se pide con {@link #protegidas()}. Vacio con la fase 2 apagada. */
+     *  Se pide con {@link #protegidas()}. Vacio si no {@link #respetaFilasDelErp()}. */
     default Set<String> pedidosPorEscribir() {
         return Set.of();
     }

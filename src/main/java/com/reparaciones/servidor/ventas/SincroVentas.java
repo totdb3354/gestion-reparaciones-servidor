@@ -111,22 +111,29 @@ public class SincroVentas implements ParticipanteSimulador {
     /** Las filas con linea en un pedido sin facturar; sin fase 2, ninguna. */
     @Override public Set<Integer> seguidas(Collection<Integer> idsFila) { return fase2() ? dao.seguidas(idsFila) : Set.of(); }
 
+    /** I-4: respetar las filas del ERP no depende del interruptor de escribir: con el apagado, mientras quede alguna fila del ERP
+     *  viva (no BORRADA), la lectura sigue respetando sus marcas y sus protegidas. Apagado desde el principio (sin filas del ERP),
+     *  nada cambia. Si falla la base, falla. */
+    @Override public boolean respetaFilasDelErp() {
+        return fase2() || dao.hayFilasDelErpVivas();
+    }
+
     /** Fila de la hoja → ID_FILA de las marcas unicas de filas de movil. Una fila con dos marcas no esta (es ambigua). Si la
      *  busqueda falla, lanza IllegalStateException: la lectura para esa pasada. */
     @Override public Map<Integer, Integer> filasMarcadas(TablaHoja tabla) {
-        if (!fase2()) return Map.of();
+        if (!respetaFilasDelErp()) return Map.of();
         return marcasDe(tabla).marcadas();
     }
 
     @Override public Set<Integer> filasAmbiguas(TablaHoja tabla) {
-        if (!fase2()) return Set.of();
+        if (!respetaFilasDelErp()) return Set.of();
         return marcasDe(tabla).filasAmbiguas();
     }
 
     /** Las por crear y las de una marca repetida (de las marcas de la pasada en curso: se pide despues de {@link #filasMarcadas}).
      *  Si falla la base, falla: sin ellas la lectura no planifica. */
     @Override public Set<Integer> protegidas() {
-        if (!fase2()) return Set.of();
+        if (!respetaFilasDelErp()) return Set.of();
         Set<Integer> r = new LinkedHashSet<>(dao.filasPorCrear());
         MarcasDePasada m = pasada;
         if (m != null) r.addAll(m.idFilaAmbiguas());
@@ -135,7 +142,7 @@ public class SincroVentas implements ParticipanteSimulador {
 
     /** Los pedidos del ERP sin ninguna fila en la hoja todavia: la lectura los deja en espera (C-1). Si falla la base, falla. */
     @Override public Set<String> pedidosPorEscribir() {
-        if (!fase2()) return Set.of();
+        if (!respetaFilasDelErp()) return Set.of();
         return dao.pedidosErpPorEscribir();
     }
 

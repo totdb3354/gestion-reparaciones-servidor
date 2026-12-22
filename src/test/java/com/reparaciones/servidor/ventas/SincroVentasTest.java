@@ -644,13 +644,19 @@ class SincroVentasTest {
         verify(dao, never()).conflicto(anyInt(), any(), any(), any());
     }
 
+    /** Sin fase 2 y sin filas del ERP vivas (interruptor apagado desde el principio): ni marcas ni protegidas, y de la base solo se
+     *  pregunta si hay filas del ERP (I-4). */
     @Test void sinFase2NiMarcasNiProtegidasYNadaSeConsulta() {
         SincroVentas s = conHojas(false);
         TablaHoja t = tabla(fila(2, "6605", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""));
+        assertFalse(s.respetaFilasDelErp());
         assertEquals(Map.of(), s.filasMarcadas(t));
         assertEquals(Set.of(), s.filasAmbiguas(t));
         assertEquals(Set.of(), s.protegidas());
-        verifyNoInteractions(dao, hojaEscritura, hojaEstructura);
+        assertEquals(Set.of(), s.pedidosPorEscribir());
+        verifyNoInteractions(hojaEscritura, hojaEstructura);
+        verify(dao, atLeastOnce()).hayFilasDelErpVivas();
+        verifyNoMoreInteractions(dao);
     }
 
     @Test void guardaElMayorOrderIdNumericoLeido() {
@@ -736,5 +742,24 @@ class SincroVentasTest {
         List<SincroSimulador.Linea> r = s.antesDePlanificar(ls, t, AHORA);
         assertEquals("359000000000009", r.get(0).imeiOTexto());
         verify(dao, never()).conflicto(anyInt(), any(), any(), any());
+    }
+
+    /** I-4: con el interruptor de escribir apagado pero con filas del ERP vivas (cola sin vaciar), las marcas, las protegidas y los
+     *  pedidos por escribir se siguen dando a la lectura. */
+    @Test void conElInterruptorApagadoYFilasDelErpVivasSeDanMarcasYProtegidas() throws Exception {
+        SincroVentas s = conHojas(false);
+        TablaHoja t = tabla(fila(2, "6605", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""));
+        when(dao.hayFilasDelErpVivas()).thenReturn(true);
+        when(hojaEscritura.idPestana("hoja-de-prueba", "Registro actividad")).thenReturn(42);
+        when(hojaEstructura.marcas("hoja-de-prueba", 42)).thenReturn(Marcas.unicas(Map.of(11, 5)));
+        when(dao.idFilaDeVFila(any())).thenReturn(Map.of(11, 101));
+        when(dao.filasPorCrear()).thenReturn(Set.of(6));
+        when(dao.pedidosErpPorEscribir()).thenReturn(Set.of("7001"));
+        assertTrue(s.respetaFilasDelErp());
+        assertEquals(Map.of(5, 101), s.filasMarcadas(t));
+        assertEquals(Set.of(), s.filasAmbiguas(t));
+        assertEquals(Set.of(6), s.protegidas());
+        assertEquals(Set.of("7001"), s.pedidosPorEscribir());
+        assertFalse(s.fase2());
     }
 }
