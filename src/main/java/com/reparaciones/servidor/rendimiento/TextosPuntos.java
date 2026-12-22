@@ -19,7 +19,7 @@ public final class TextosPuntos {
         t.put("pantalla", new Texto("Pantalla", "Pieza «lcd…» (también las acabadas en «ic»)", true));
         t.put("puerto_carga", new Texto("Puerto de carga", "Pieza «carg…»", true));
         t.put("bateria", new Texto("Batería", "Pieza «bat…»", true));
-        t.put("tapa", new Texto("Tapa trasera", "Pieza «tapa…», o «otro» que dice «tapa»", true));
+        t.put("tapa", new Texto("Tapa trasera", "Pieza «tapa…», o «otro» que dice «tapa»; con un chasis no suma", true));
         t.put("face_id", new Texto("Face ID", "Pieza «face…»", true));
         t.put("digitalizador", new Texto("Digitalizador", "Pieza «dg…»", true));
         t.put("camara", new Texto("Cámara", "Pieza «cam…» o «flexcam…»", true));
@@ -35,7 +35,7 @@ public final class TextosPuntos {
         LinkedHashMap<String, String[]> r = new LinkedHashMap<>();
         r.put("comb_segunda", new String[]{"Segunda principal y siguientes",
                 "La principal de más puntos cuenta entera; las demás, por este factor (0,5 = la mitad)."});
-        r.put("comb_bateria_chasis", new String[]{"Batería o tapa con chasis", "Lo que vale la batería o la tapa si va con un chasis."});
+        r.put("comb_bateria_chasis", new String[]{"Batería con chasis", "Lo que vale la batería si va con un chasis (la tapa con chasis no suma)."});
         r.put("comb_tope_otro", new String[]{"Máximo de «otro» por teléfono", "Si los «otro» pasan de aquí, se reducen en proporción."});
         r.put("comb_tope_telefono", new String[]{"Máximo por teléfono", "Si un teléfono pasa de aquí, todas sus líneas se reducen en proporción."});
         r.put("union_dias", new String[]{"Días para juntar una reparación",
