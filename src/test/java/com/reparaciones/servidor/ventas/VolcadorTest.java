@@ -383,7 +383,7 @@ class VolcadorTest {
 
         verify(hoja).escribir(HOJA, 55, celdaBuena);
         verify(dao).volcada(7, IMEI, false, IMEI, null);
-        verify(dao).fallo(8, "Google Sheets respondió 400", AHORA_T);
+        verify(dao).fallo(8, "Google rechazó lo que el ERP quería escribir en el Simulador (código 400)", AHORA_T);
         verify(dao, never()).fallo(eq(7), any(), any());
     }
 
@@ -601,7 +601,7 @@ class VolcadorTest {
         verify(dao, times(1)).estructuraPendiente(eq(200), any());
         verify(dao, never()).falloFila(anyInt(), any(), any());
         verify(dao, never()).enHoja(anyInt(), any(), anyInt());
-        assertEquals("Google Sheets respondió 503", v.estado().ultimoError());
+        assertEquals("Google Sheets falló al escribir (código 503): se reintenta", v.estado().ultimoError());
     }
 
     @Test void un400EnLaEstructuraEsFalloDeLasFilasConOperacion() throws Exception {
@@ -618,10 +618,52 @@ class VolcadorTest {
 
         volcador(true).pasada(AHORA_T);
 
-        verify(dao).falloFila(31, "Google Sheets respondió 400", AHORA_T);
+        verify(dao).falloFila(31, "Google rechazó lo que el ERP quería escribir en el Simulador (código 400)", AHORA_T);
         verify(dao).enHoja(41, SKU, 1);
         verify(dao, never()).falloFila(eq(41), any(), any());
         verify(sheets, times(1)).leerUltimas(any(), any(), any(), anyInt());
+    }
+
+    /** Minor-3 (2.ª ronda): lo que se guarda (y llega a la web en avisoHoja, ultimoError y el estado) es un texto fijo en
+     *  castellano con solo el código, nunca el texto crudo del error (puede llevar la URL y el id de la hoja). */
+    @Test void unErrorDeGoogleSeGuardaConUnMensajeFijoSinElTextoCrudo() throws Exception {
+        String crudo = " https://sheets.googleapis.com/v4/spreadsheets/id-de-hoja-falsa:batchUpdate {\"error\": \"detalle\"}";
+        assertEquals("Google rechazó lo que el ERP quería escribir en el Simulador (código 400)",
+                Volcador.mensaje(new IOException("Google Sheets respondió 400" + crudo)));
+        assertEquals("Google Sheets falló al escribir (código 503): se reintenta",
+                Volcador.mensaje(new IOException("Google Sheets respondió 503" + crudo)));
+        assertEquals("Google Sheets no respondió al escribir: se reintenta", Volcador.mensaje(new IOException("otra cosa" + crudo)));
+        assertEquals("Google Sheets no respondió al escribir: se reintenta", Volcador.mensaje(new IOException()));
+
+        VentaFila c1 = crear(31, 9, "6610", SKU, 1);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(c1));
+        when(dao.filasDeVenta(9)).thenReturn(List.of(c1));
+        pedidoErp(9, "6610");
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", SKU, 1, "")));
+        marcas(Map.of());
+        doThrow(new IOException("Google Sheets respondió 400" + crudo)).when(estructura).aplicar(any(), anyInt(), anyList());
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).falloFila(31, "Google rechazó lo que el ERP quería escribir en el Simulador (código 400)", AHORA_T);
+        verify(dao, never()).falloFila(anyInt(), contains("https"), any());
+    }
+
+    @Test void unErrorDeGoogleEnLasCeldasOEnElEstadoTampocoLlevaElTextoCrudo() throws Exception {
+        String crudo = " https://sheets.googleapis.com/v4/spreadsheets/id-de-hoja-falsa:batchUpdate";
+        when(dao.pendientes(eq(200), any())).thenReturn(List.of(linea(7, "6606", 1, "", false, IMEI, null)));
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tabla(fila(2, "6606", SKU, "", "", "")));
+        doThrow(new IOException("Google Sheets respondió 400" + crudo)).doThrow(new IOException("Google Sheets respondió 503" + crudo))
+                .when(hoja).escribir(any(), anyInt(), anyList());
+        Volcador v = volcador(true);
+
+        v.pasada(AHORA_T);
+        verify(dao).fallo(7, "Google rechazó lo que el ERP quería escribir en el Simulador (código 400)", AHORA_T);
+
+        v.pasada(AHORA_T.plusSeconds(30));
+        assertEquals("Google Sheets falló al escribir (código 503): se reintenta", v.estado().ultimoError());
     }
 
     @Test void esperarEsFalloConElMensajeDeFueraDeLaVentana() throws Exception {
@@ -853,7 +895,7 @@ class VolcadorTest {
         verify(dao).falloFila(31, Volcador.MSG_NO_CONFIRMA, AHORA_T);
         verify(dao, never()).enHoja(anyInt(), any(), anyInt());
         verify(dao, times(1)).estructuraPendiente(eq(200), any());
-        assertEquals("Google Sheets respondió 503", v.estado().ultimoError());
+        assertEquals("Google Sheets falló al escribir (código 503): se reintenta", v.estado().ultimoError());
     }
 
     @Test void unBorradoCompensatorioQueNoSeVeAlReleerNoEsMalColocadaSinoSinConfirmar() throws Exception {
