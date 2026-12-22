@@ -2,6 +2,7 @@ package com.reparaciones.servidor.ventas;
 
 import com.reparaciones.servidor.pedidos.FilasDAO;
 import com.reparaciones.servidor.pedidos.SincroSimulador;
+import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -192,7 +193,8 @@ public class VentasDAO {
     static final String SQL_FALLO_FILA = "UPDATE Venta_fila SET INTENTOS = INTENTOS + 1, ULTIMO_ERROR = ?, ULTIMO_INTENTO = ? WHERE ID_VFILA = ?";
     static final String SQL_CONFLICTO_FILA = "UPDATE Venta_fila SET CONFLICTO_EN = ?, CONFLICTO_HOJA = ?, CONFLICTO_COL = ? WHERE ID_VFILA = ?"
             + " AND CONFLICTO_EN IS NULL";
-    static final String SQL_RENUMERAR_PEDIDO = "UPDATE Venta_pedido SET ORDER_ID = ?, NUMERO_CAMBIADO_DE = COALESCE(NUMERO_CAMBIADO_DE, ?) WHERE ID_VENTA = ?";
+    static final String SQL_RENUMERAR_PEDIDO = "UPDATE Venta_pedido SET ORDER_ID = ?, NUMERO_CAMBIADO_DE = COALESCE(NUMERO_CAMBIADO_DE, ?)"
+            + " WHERE ID_VENTA = ? AND ORDER_ID = ? AND CANCELADO_EN IS NULL";
     /** Deshace un renumerar: solo si el pedido sigue con el número puesto, y sin dejar un «número cambiado de» que ya no vale. */
     static final String SQL_DESHACER_RENUMERAR = "UPDATE Venta_pedido SET ORDER_ID = ?,"
             + " NUMERO_CAMBIADO_DE = CASE WHEN NUMERO_CAMBIADO_DE = ? THEN NULL ELSE NUMERO_CAMBIADO_DE END WHERE ID_VENTA = ? AND ORDER_ID = ?";
@@ -624,10 +626,14 @@ public class VentasDAO {
         jdbc.update(SQL_CONFLICTO_FILA, ts(ahora), corta(valorHoja, ANCHO_SKU), columna, idVFila);
     }
 
-    /** Cambia el numero del pedido (y el PEDIDO de sus filas moviles); recuerda el primero que tuvo. */
+    /** Cambia el numero del pedido (y el PEDIDO de sus filas moviles); recuerda el primero que tuvo. Solo si el pedido sigue con el
+     *  número {@code anterior} que vio el plan y no está cancelado (si no, su lápida se quedaría pisada por un número): si no, no
+     *  cambia nada y lanza {@link ConcurrencyFailureException} (el volcador lo trata como un fallo de la base: se reintenta). */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void renumerar(int idVenta, String nuevo, String anterior) {
-        jdbc.update(SQL_RENUMERAR_PEDIDO, nuevo, anterior, idVenta);
+        if (jdbc.update(SQL_RENUMERAR_PEDIDO, nuevo, anterior, idVenta, anterior) == 0) {
+            throw new ConcurrencyFailureException("El pedido " + idVenta + " ya no tiene el número " + anterior + " o está cancelado");
+        }
         jdbc.update(SQL_RENUMERAR_FILAS, nuevo, idVenta);
     }
 

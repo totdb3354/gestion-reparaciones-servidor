@@ -1341,6 +1341,31 @@ class VolcadorTest {
         verify(dao).enHoja(51, SKU2, 1);
     }
 
+    /** Carrera con la cancelación: el pedido 9 se cancela (su ORDER_ID pasa a lápida) entre el plan y el renumerar; el DAO no lo
+     *  renumera (ConcurrencyFailureException) y el volcador no escribe nada de ese pedido: falla y se reintenta (ya cancelado). */
+    @Test void siElPedidoSeCancelaEntreElPlanYElRenumerarNoSeEscribeNadaDeEl() throws Exception {
+        VentaFila c1 = crear(31, 9, "6606", SKU, 1);
+        VentaFila otro = crear(51, 10, "6620", SKU2, 1);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(c1, otro));
+        when(dao.filasDeVenta(9)).thenReturn(List.of(c1));
+        when(dao.filasDeVenta(10)).thenReturn(List.of(otro));
+        pedidoErp(9, "6606");
+        pedidoErp(10, "6620");
+        doThrow(new org.springframework.dao.ConcurrencyFailureException("cancelado")).when(dao).renumerar(eq(9), any(), eq("6606"));
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", SKU, 1, "")), tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6620", SKU2, 1, "")));
+        marcas(Map.of(), Map.of(51, 3));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).falloFila(31, Volcador.MSG_NUMERO_NO_GUARDADO, AHORA_T);
+        verify(dao, never()).enHoja(eq(31), any(), anyInt());
+        for (List<OpHoja> ops : aplicadas()) for (OpHoja op : ops) {
+            OpHoja.Insertar ins = assertInstanceOf(OpHoja.Insertar.class, op);
+            for (var f : ins.filas()) assertEquals("6620", f.orderId());
+        }
+    }
+
     @Test void siLaBaseNoDejaRenumerarAntesDeEscribirEsePedidoFallaYLosDemasSeEscriben() throws Exception {
         VentaFila c1 = crear(31, 9, "6606", SKU, 1);
         VentaFila otro = crear(51, 10, "6620", SKU2, 1);

@@ -567,12 +567,23 @@ class VentasDAOTest {
     }
 
     @Test void renumerarCambiaPedidoYPedidoFila() {
+        when(jdbc.update(startsWith("UPDATE Venta_pedido SET ORDER_ID = ?"), eq("7002"), eq("7001"), eq(4), eq("7001"))).thenReturn(1);
         dao.renumerar(4, "7002", "7001");
         var orden = inOrder(jdbc);
         orden.verify(jdbc).update(and(startsWith("UPDATE Venta_pedido SET ORDER_ID = ?"), contains("COALESCE(NUMERO_CAMBIADO_DE, ?)")),
-                eq("7002"), eq("7001"), eq(4));
+                eq("7002"), eq("7001"), eq(4), eq("7001"));
         orden.verify(jdbc).update(and(startsWith("UPDATE Pedido_fila SET PEDIDO = ?"),
                 contains("ID_FILA IN (SELECT ID_FILA FROM Venta_linea WHERE ID_VENTA = ?)")), eq("7002"), eq(4));
+    }
+
+    /** Carrera con la cancelación: si el pedido ya no tiene el número que vio el plan (p. ej. su lápida) o está cancelado, el UPDATE
+     *  no toca nada, no se tocan sus filas y se avisa con un error de la base (el volcador reintenta). */
+    @Test void renumerarSoloSiSigueConElNumeroDelPlanYNoEstaCancelado() {
+        var e = assertThrows(org.springframework.dao.ConcurrencyFailureException.class, () -> dao.renumerar(4, "7002", "7001"));
+        assertNotNull(e.getMessage());
+        verify(jdbc).update(and(contains("WHERE ID_VENTA = ? AND ORDER_ID = ?"), endsWith("CANCELADO_EN IS NULL")),
+                eq("7002"), eq("7001"), eq(4), eq("7001"));
+        verify(jdbc, never()).update(startsWith("UPDATE Pedido_fila"), any(), any());
     }
 
     /** Important-2 (2.ª ronda): soltar el número de un pedido nunca escrito: su ORDER_ID pasa a una lápida no numérica y única (por
