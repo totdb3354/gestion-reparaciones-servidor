@@ -45,7 +45,7 @@ class RendimientoCambiosTest {
         s = new RendimientoService(dao, puntosDao, horarioDao, calendario, tecnicoDao, logDao, ausenciaDao, estadisticas,
                 Clock.fixed(HOY.atTime(10, 0).atZone(Jornada.MADRID).toInstant(), Jornada.MADRID));
         when(puntosDao.getValores()).thenReturn(Valores.v7().mapa());
-        when(puntosDao.getFilas()).thenReturn(List.of(fila("pantalla", 1.47, 1.47, false), fila("otro", 0.75, 1.2, true),
+        when(puntosDao.getFilas()).thenReturn(List.of(fila("pantalla", 1.5, null, false), fila("marco", 0.75, 0.679, true),
                 fila("glass", 0.625, null, false), fila("comb_segunda", 0.5, null, false)));
         when(horarioDao.todos()).thenReturn(Map.of());
         when(calendario.festivos()).thenReturn(Set.of());
@@ -57,41 +57,47 @@ class RendimientoCambiosTest {
     }
 
     @Test void fijarAManoYVolverAlErpRehaceElMes() {
-        s.cambiarPuntos(List.of(new VistasRendimiento.CambioValor("pantalla", 1.6),
-                new VistasRendimiento.CambioValor("otro", null)), 7);
-        verify(puntosDao).fijarAMano("pantalla", 1.6);
-        verify(puntosDao).quitarAMano("otro");
-        verify(logDao).insertar(7, "PUNTOS_FILA", "pantalla: 1,47 -> 1,6 (a mano), otro: 0,75 (a mano) -> 1,2 (ERP)");
+        s.cambiarPuntos(List.of(new VistasRendimiento.CambioValor("glass", 0.7),
+                new VistasRendimiento.CambioValor("marco", null)), 7);
+        verify(puntosDao).fijarAMano("glass", 0.7);
+        verify(puntosDao).quitarAMano("marco");
+        verify(logDao).insertar(7, "PUNTOS_FILA", "glass: 0,625 -> 0,7 (a mano), marco: 0,75 (a mano) -> 0,679 (ERP)");
         verify(dao).guardarNiveles(eq(DIC), anyList(), anyMap());
         var orden = inOrder(puntosDao, estadisticas);   // la foto de la 1.15.0 lee la misma tabla: se avisa ya escrita
-        orden.verify(puntosDao).quitarAMano("otro");
+        orden.verify(puntosDao).quitarAMano("marco");
         orden.verify(estadisticas).invalidar();
     }
 
     @Test void siCambiarPuntosFallaAMediasLaFotoSeAvisaYElMesQuedaPorRehacer() {
-        doThrow(new RuntimeException("caída")).when(puntosDao).fijarAMano(eq("otro"), anyDouble());
-        assertThrows(RuntimeException.class, () -> s.cambiarPuntos(List.of(new VistasRendimiento.CambioValor("pantalla", 1.6),
-                new VistasRendimiento.CambioValor("otro", 1.3)), 7));
-        verify(puntosDao).fijarAMano("pantalla", 1.6);                 // escrito: se queda (cada UPDATE se confirma solo)
+        doThrow(new RuntimeException("caída")).when(puntosDao).fijarAMano(eq("marco"), anyDouble());
+        assertThrows(RuntimeException.class, () -> s.cambiarPuntos(List.of(new VistasRendimiento.CambioValor("glass", 0.7),
+                new VistasRendimiento.CambioValor("marco", 1.3)), 7));
+        verify(puntosDao).fijarAMano("glass", 0.7);                    // escrito: se queda (cada UPDATE se confirma solo)
         verify(estadisticas).invalidar();
         verify(logDao, never()).insertar(anyInt(), any(), any());
         verify(dao, never()).guardarNiveles(any(), any(), any());
         // el mes queda por rehacer: la siguiente tarea de cada hora lo rehace aunque ya haya niveles
         when(dao.hayNiveles(DIC)).thenReturn(true);
-        when(dao.calibracionIntentada(DIC)).thenReturn(true);
         when(dao.hayIgualacion(DIC)).thenReturn(true);
         when(dao.estimacionCalculadaEl()).thenReturn(HOY);
         s.tareaHoraria();
         verify(dao).guardarNiveles(eq(DIC), anyList(), anyMap());
     }
 
-    @Test void loQueNoSeMideSeCambiaSinMarcaYNoSePuedeDevolverAlErp() {
-        s.cambiarPuntos(List.of(new VistasRendimiento.CambioValor("comb_segunda", 0.6)), 7);
+    @Test void loQueNoCalculaElErpSeCambiaSinMarcaYNoSePuedeDevolverAlErp() {
+        // pantalla, como batería u otro, ya no se mide por tiempo (22/12): va como las reglas
+        s.cambiarPuntos(List.of(new VistasRendimiento.CambioValor("comb_segunda", 0.6),
+                new VistasRendimiento.CambioValor("pantalla", 1.6)), 7);
         verify(puntosDao).actualizar("comb_segunda", 0.6);
+        verify(puntosDao).actualizar("pantalla", 1.6);
         verify(puntosDao, never()).fijarAMano(any(), anyDouble());
-        var e = assertThrows(ResponseStatusException.class,
-                () -> s.cambiarPuntos(List.of(new VistasRendimiento.CambioValor("comb_segunda", null)), 7));
-        assertEquals(422, e.getStatusCode().value());
+        verify(logDao).insertar(7, "PUNTOS_FILA", "comb_segunda: 0,5 -> 0,6, pantalla: 1,5 -> 1,6");
+        for (String clave : List.of("comb_segunda", "pantalla")) {
+            var e = assertThrows(ResponseStatusException.class,
+                    () -> s.cambiarPuntos(List.of(new VistasRendimiento.CambioValor(clave, null)), 7));
+            assertEquals(422, e.getStatusCode().value());
+            assertTrue(e.getReason().contains("solo se cambia a mano"), e.getReason());
+        }
     }
 
     @Test void elGlassSePuedeQuitarDeAManoPorqueElErpLoCalcula() {
@@ -113,6 +119,7 @@ class RendimientoCambiosTest {
         assertThrows(ResponseStatusException.class, () -> s.cambiarPuntos(List.of(
                 new VistasRendimiento.CambioValor("pantalla", -1.0)), 7));
         verify(puntosDao, never()).fijarAMano(any(), anyDouble());
+        verify(puntosDao, never()).actualizar(any(), anyDouble());
     }
 
     @Test void sinCambiosNoEscribeNiRehace() {

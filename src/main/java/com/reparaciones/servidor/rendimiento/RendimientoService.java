@@ -164,7 +164,9 @@ public class RendimientoService {
         invalidar();
     }
 
-    /** Calibración del día 1 (spec §10.1): los minutos de las últimas 13 semanas, hasta ayer. */
+    /** Calibración del día 1 (spec §10.1): los minutos de las últimas 13 semanas, hasta ayer.
+     *  Sin uso desde el 22/12 (ya no la llama la tarea): medida en producción, casi todos apuntan en tandas y el hueco entre
+     *  teléfonos daba valores falsos (otro 1,60, abrir como una batería); la tabla se queda en v7 y se cambia a mano. */
     public void calibrar() {
         LocalDate hasta = hoy().minusDays(1), desde = hasta.minusDays(7L * CalibracionFilas.SEMANAS - 1);
         Valores v = valores();
@@ -195,7 +197,8 @@ public class RendimientoService {
     }
 
     /** Ya se calibró este mes: alguna clave medible por tiempo tiene CALCULADO_AT en el mes en curso (estado guardado, no
-     *  depende de los niveles). Las igualadas no cuentan: su CALCULADO_AT lo pone la igualación, no la calibración. */
+     *  depende de los niveles). Las igualadas no cuentan: su CALCULADO_AT lo pone la igualación, no la calibración.
+     *  Sin uso desde el 22/12 (calibración por tiempo apagada); solo la usan los tests. */
     boolean calibradoEsteMes() {
         YearMonth mes = YearMonth.from(hoy());
         return puntosDao.getFilas().stream().filter(f -> CalibracionFilas.MEDIBLES.containsKey(f.clave()))
@@ -208,7 +211,7 @@ public class RendimientoService {
                 .collect(Collectors.toSet());
     }
 
-    /** Igualación del día 1 (spec §10.3), después de la calibración. Ventana: la del nivel (6 meses, desde el suelo). Equipo:
+    /** Igualación del día 1 (spec §10.3). Ventana: la del nivel (6 meses, desde el suelo). Equipo:
      *  los técnicos activos del grupo Taller. Tabla: la vigente, con glass, marco y láser en su v7 (G se mide en v7; en los
      *  días de reparación casi no pesan). Con factor, guarda el valor del ERP de las tres (sin tocar las puestas a mano). La
      *  medida se guarda siempre y va al Log con antes y después. */
@@ -283,13 +286,12 @@ public class RendimientoService {
         invalidar();
     }
 
-    /** Cada hora (TareaRendimiento): calibración e igualación de glass (una vez al mes), base del mes y estimación del día si
-     *  faltan. La calibración y la igualación van fuera de «si no hay niveles»: si algo rehízo el mes el día 1 antes que la
-     *  tarea (un cambio de grupo, por ejemplo), se hacen igual, y si intentan cambiar la tabla (aunque fallen a medias o no
-     *  guarden nada: una vez al mes) se avisa a la foto de las estadísticas y se rehace el mes. También se rehace si
-     *  quedó por rehacer ({@link #apuntarRehacer()}). La calibración se intenta una vez al mes aunque no guarde nada (ninguna
-     *  clave con 30 casos), y la igualación va detrás de ese intento. Cada paso va por separado: si uno falla se apunta y los
-     *  demás siguen (sin calibrar quedan los últimos valores). Nunca lanza. */
+    /** Cada hora (TareaRendimiento): igualación de glass (una vez al mes), base del mes y estimación del día si faltan. No
+     *  calibra por tiempo (apagada desde el 22/12, spec §10.1): la tabla se queda en v7 y se cambia a mano. La igualación va
+     *  fuera de «si no hay niveles»: si algo rehízo el mes el día 1 antes que la tarea (un cambio de grupo, por ejemplo), se
+     *  hace igual, y si intenta cambiar la tabla (aunque falle a medias o no guarde nada: una vez al mes) se avisa a la foto
+     *  de las estadísticas y se rehace el mes. También se rehace si quedó por rehacer ({@link #apuntarRehacer()}). Cada paso
+     *  va por separado: si uno falla se apunta y los demás siguen. Nunca lanza. */
     public void tareaHoraria() {
         YearMonth mes = YearMonth.from(hoy());
         boolean hayNiveles;
@@ -299,20 +301,12 @@ public class RendimientoService {
             log.warn("Rendimiento: no se pudo leer si hay niveles del mes; se reintenta en una hora", e);
             return;
         }
-        boolean cambioTabla = false, calibrado = false;
+        boolean cambioTabla = false;
         try {
-            calibrado = calibradoEsteMes() || dao.calibracionIntentada(mes);
-            if (!calibrado) {
+            if (!dao.hayIgualacion(mes)) {
                 cambioTabla = true;                 // pase lo que pase, puede haber escrito algo (autocommit)
-                calibrar();
-                calibrado = true;
-                dao.apuntarCalibracion(mes);        // y no se repite cada hora
+                igualarGlass(mes);
             }
-        } catch (RuntimeException e) {
-            log.warn("Rendimiento: la calibración falló; se siguen usando los últimos valores", e);
-        }
-        try {
-            if (calibrado && !dao.hayIgualacion(mes)) { cambioTabla = true; igualarGlass(mes); }   // después de calibrar
         } catch (RuntimeException e) {
             log.warn("Rendimiento: la igualación de glass falló; se reintenta en una hora", e);
         }
@@ -590,7 +584,7 @@ public class RendimientoService {
             if (c.clave() == null || !filas.containsKey(c.clave())) throw regla("Clave desconocida: " + c.clave());
             validarRango(c.clave(), c.puntos());
             if (c.puntos() == null && !IgualacionGlass.calculaElErp(c.clave()))
-                throw regla(c.clave() + " no se mide por tiempo: no tiene valor del ERP al que volver.");
+                throw regla(c.clave() + " solo se cambia a mano: no tiene valor del ERP al que volver.");
         }
         StringBuilder det = new StringBuilder();
         boolean escrito = false;

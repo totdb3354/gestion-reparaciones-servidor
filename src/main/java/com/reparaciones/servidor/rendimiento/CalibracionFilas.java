@@ -10,6 +10,8 @@ import java.util.stream.Collectors;
 /**
  * Minutos que lleva cada tarea, medidos con los huecos entre teléfonos (spec 2026-12-17-carga-por-puntos §10.1; programa
  * externo indicadores.calibracion_puntos). Un punto = 15 minutos. Puro.
+ * <p>Sin uso desde el 22/12: medida en producción, casi todos apuntan en tandas y el hueco salía mal (otro 1,60, abrir como una
+ * batería); la tabla se queda en v7 y se cambia a mano. Se guarda para comparar con el estudio por «días mezclados».
  */
 public final class CalibracionFilas {
 

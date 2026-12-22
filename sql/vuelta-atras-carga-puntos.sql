@@ -12,7 +12,7 @@
 -- este mes). Esas tres sentencias van al final: si la migración se paró antes de crear las columnas o las tablas, dan
 -- error, pero lo de antes ya está hecho.
 -- Se quedan (el servidor de la 1.15.0 no las mira; si la migración se vuelve a lanzar, las reutiliza): las tablas
--- Carga_estimacion, Objetivo_mes (la tarea de cada hora lo rehace al volver a calibrar), Ausencia e Igualacion_glass (vacía),
+-- Carga_estimacion, Objetivo_mes (la tarea de cada hora lo rehace), Ausencia e Igualacion_glass (vacía),
 -- las columnas nuevas de Dificultad_puntos (vacías) y los Parametro OBJ_*. Las copias se renombran a *_devuelto: así la
 -- migración se puede volver a lanzar.
 -- ══════════════════════════════════════════════════════════════════════════════

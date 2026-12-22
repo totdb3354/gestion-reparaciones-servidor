@@ -55,11 +55,11 @@ class RendimientoServiceTest {
         when(dao.hayIgualacion(any())).thenReturn(true);
     }
 
-    @Test void sinNivelesDelMesCalibraYLosCalcula() {
+    @Test void sinNivelesDelMesLosCalculaSinCalibrar() {
         when(dao.hayNiveles(DIC)).thenReturn(false);
         when(dao.estimacionCalculadaEl()).thenReturn(HOY);
         s.tareaHoraria();
-        verify(logDao).insertarIntento(eq("ERP"), eq("CALIBRACION_PUNTOS"), anyString());
+        verify(logDao, never()).insertarIntento(any(), eq("CALIBRACION_PUNTOS"), any());
         verify(dao).guardarNiveles(eq(DIC), argThat(l -> l.size() == 2), anyMap());
         verify(dao).filas(LocalDate.of(2026, 7, 3), LocalDate.of(2026, 11, 30));   // 6 meses (suelo 06/07) con 3 días antes
         verify(dao, never()).asignacionesCerradas(any(), any());
@@ -67,21 +67,41 @@ class RendimientoServiceTest {
 
     @Test void conNivelesYEstimacionDeAyerSoloRehaceLaEstimacion() {
         when(dao.hayNiveles(DIC)).thenReturn(true);
-        when(dao.calibracionIntentada(DIC)).thenReturn(true);       // ya se intentó calibrar este mes
         when(dao.estimacionCalculadaEl()).thenReturn(HOY.minusDays(1));
         s.tareaHoraria();
         verify(dao, never()).guardarNiveles(any(), any(), any());
         for (TipoAsignacion t : TipoAsignacion.values()) verify(dao).guardarEstimacionErp(t, null, 0);
     }
 
-    @Test void elPrimerIntentoDeCalibrarDelMesAvisaALaFotoYRehaceElMesAunqueNoGuardeNada() {
-        // cada intento de escribir en la tabla cuenta como cambio (puede haber escrito a medias); es una vez al mes
+    @Test void laTareaNoCalibraNiTocaLosPuntosDeLasQueSeMedianPorTiempo() {
+        // calibración por tiempo apagada desde el 22/12 (spec §10.1): ni el día 1 ni sin niveles ni con la igualación por
+        // hacer; la igualación solo escribe glass, marco y láser
+        when(dao.hayNiveles(DIC)).thenReturn(false);
+        when(dao.hayIgualacion(DIC)).thenReturn(false, true);
+        when(dao.estimacionCalculadaEl()).thenReturn(HOY);
+        treintaDiasDeReparacionYDeGlass();
+        s.tareaHoraria();
+        s.tareaHoraria();
+        verify(puntosDao, never()).guardarErp(any(), anyDouble(), anyDouble(), anyInt());
+        verify(puntosDao, never()).guardarIgualado(argThat(c -> !IgualacionGlass.CLAVES.contains(c)), anyDouble());
+        verify(puntosDao, never()).actualizar(any(), anyDouble());
+        verify(puntosDao, never()).fijarAMano(any(), anyDouble());
+        verify(puntosDao, never()).quitarAMano(any());
+        verify(logDao, never()).insertarIntento(any(), eq("CALIBRACION_PUNTOS"), any());
+        verify(dao, never()).calibracionIntentada(any());
+        verify(dao, never()).apuntarCalibracion(any());
+        verify(puntosDao).guardarIgualado(eq("glass"), anyDouble());   // la igualación sí
+    }
+
+    @Test void sinIgualacionPendienteLaTareaNoEscribeEnLaTabla() {
+        // ni la primera hora del mes: sin calibración no hay nada que escribir hasta la igualación del mes siguiente
         when(dao.hayNiveles(DIC)).thenReturn(true);
         when(dao.estimacionCalculadaEl()).thenReturn(HOY);
         s.tareaHoraria();
-        verify(logDao).insertarIntento(eq("ERP"), eq("CALIBRACION_PUNTOS"), anyString());
-        verify(estadisticas).invalidar();
-        verify(dao).guardarNiveles(eq(DIC), any(), anyMap());
+        verifyNoInteractions(estadisticas);
+        verify(puntosDao, never()).guardarErp(any(), anyDouble(), anyDouble(), anyInt());
+        verify(puntosDao, never()).guardarIgualado(any(), anyDouble());
+        verify(dao, never()).guardarNiveles(any(), any(), any());
     }
 
     @Test void siFallaNoRevienta() {
@@ -250,21 +270,22 @@ class RendimientoServiceTest {
         assertFalse(c.niveles().containsKey(9));
     }
 
-    @Test void laCalibracionSeHaceUnaVezAlMesAunqueFalleElNivelYLaEstimacionSigue() {
+    @Test void laIgualacionSeHaceUnaVezAlMesAunqueFalleElNivelYLaEstimacionSigue() {
         when(dao.hayNiveles(DIC)).thenReturn(false);
+        when(dao.hayIgualacion(DIC)).thenReturn(false, true);         // la primera vuelta la guarda
         when(dao.estimacionCalculadaEl()).thenReturn(HOY.minusDays(1));
         doThrow(new RuntimeException("sin base")).when(dao).guardarNiveles(any(), any(), any());
-        when(puntosDao.getFilas()).thenReturn(List.of(), List.of(new DificultadPuntosDAO.FilaPuntos(
-                "bateria", 1.0, 1.0, false, 15.0, 30, HOY.atTime(10, 1))));   // una medible: calibradoEsteMes solo mira esas
         s.tareaHoraria();
         s.tareaHoraria();
-        verify(logDao, times(1)).insertarIntento(eq("ERP"), eq("CALIBRACION_PUNTOS"), anyString());
-        verify(dao, times(2)).guardarNiveles(any(), any(), any());      // rehacerMes corre aunque calibrar fallase o se saltase
+        verify(logDao, times(1)).insertarIntento(eq("ERP"), eq("IGUALACION_GLASS"), anyString());
+        verify(dao, times(1)).guardarIgualacion(eq(DIC), any());
+        verify(dao, times(2)).guardarNiveles(any(), any(), any());      // rehacerMes corre aunque se saltase la igualación
         verify(dao, times(2)).guardarEstimacionErp(TipoAsignacion.NORMAL, null, 0);
     }
 
-    @Test void siFallaLaCalibracionElNivelDelMesSeCalculaIgual() {
+    @Test void siFallaLaIgualacionElNivelDelMesSeCalculaIgual() {
         when(dao.hayNiveles(DIC)).thenReturn(false);
+        when(dao.hayIgualacion(DIC)).thenReturn(false);
         when(dao.estimacionCalculadaEl()).thenReturn(HOY);
         when(puntosDao.getFilas()).thenThrow(new RuntimeException("sin base"));
         s.tareaHoraria();
@@ -303,12 +324,10 @@ class RendimientoServiceTest {
         assertThrows(IllegalStateException.class, () -> s.cargaDeHoy(List.of(), tecnicoDao.getAllActivos(), id -> 8.0));
     }
 
-    @Test void elDiaUnoIgualaDespuesDeCalibrarYRehaceElMes() {
+    @Test void elDiaUnoIgualaYRehaceElMes() {
         when(dao.hayNiveles(DIC)).thenReturn(true);
         when(dao.hayIgualacion(DIC)).thenReturn(false);
         when(dao.estimacionCalculadaEl()).thenReturn(HOY);
-        when(puntosDao.getFilas()).thenReturn(List.of(new DificultadPuntosDAO.FilaPuntos("bateria", 1, 1.0, false, 20.0, 40,
-                LocalDateTime.of(2026, 12, 1, 7, 0))));
         s.tareaHoraria();
         verify(dao).guardarIgualacion(eq(DIC), any());
         verify(logDao).insertarIntento(eq("ERP"), eq("IGUALACION_GLASS"), contains("pocos días"));
@@ -317,11 +336,9 @@ class RendimientoServiceTest {
         verify(estadisticas).invalidar();   // la igualación toca la tabla que lee la foto de la 1.15.0
     }
 
-    @Test void conNivelesCalibracionEIgualacionDelMesNoRehaceNada() {
+    @Test void conNivelesEIgualacionDelMesNoRehaceNada() {
         when(dao.hayNiveles(DIC)).thenReturn(true);
         when(dao.estimacionCalculadaEl()).thenReturn(HOY);
-        when(puntosDao.getFilas()).thenReturn(List.of(new DificultadPuntosDAO.FilaPuntos("bateria", 1, 1.0, false, 20.0, 40,
-                LocalDateTime.of(2026, 12, 1, 0, 30))));   // 00:30 de Madrid del día 1
         s.tareaHoraria();
         verify(logDao, never()).insertarIntento(any(), eq("CALIBRACION_PUNTOS"), any());
         verify(dao, never()).guardarNiveles(any(), any(), any());
@@ -329,9 +346,9 @@ class RendimientoServiceTest {
     }
 
     @Test void siLaIgualacionFallaAMediasLaFotoSeAvisaIgualYElMesSeRehace() {
-        // calibrado este mes y sin igualación: la igualación escribe glass y se cae al escribir marco (cada UPDATE se
-        // confirma solo, así que glass ya cambió en la tabla que lee la foto de la 1.15.0)
-        mesYaCalibradoEIgualado();
+        // sin igualación este mes: la igualación escribe glass y se cae al escribir marco (cada UPDATE se confirma solo,
+        // así que glass ya cambió en la tabla que lee la foto de la 1.15.0)
+        mesYaHecho();
         when(dao.hayIgualacion(DIC)).thenReturn(false);
         treintaDiasDeReparacionYDeGlass();
         doThrow(new RuntimeException("caída")).when(puntosDao).guardarIgualado(eq("marco"), anyDouble());
@@ -378,17 +395,16 @@ class RendimientoServiceTest {
 
     // ── Mes por rehacer (un rehacerMes que falla se reintenta en la tarea de cada hora) ──
 
-    private void mesYaCalibradoEIgualado() {
+    /** Niveles, igualación (el setUp) y estimación de hoy ya hechos. */
+    private void mesYaHecho() {
         when(dao.hayNiveles(DIC)).thenReturn(true);
         when(dao.estimacionCalculadaEl()).thenReturn(HOY);
-        when(puntosDao.getFilas()).thenReturn(List.of(new DificultadPuntosDAO.FilaPuntos("bateria", 1, 1.0, false, 20.0, 40,
-                LocalDateTime.of(2026, 12, 1, 7, 0))));
     }
 
     @Test void siRehacerElMesFallaLaTareaDeCadaHoraLoRehaceUnaVez() {
         // como tras marcar un día pasado en los días que no viene: los niveles del mes ya estaban, así que sin el apunte la
         // tarea no volvería a calcularlos hasta el día 1
-        mesYaCalibradoEIgualado();
+        mesYaHecho();
         doThrow(new RuntimeException("sin base")).doNothing().when(dao).guardarNiveles(any(), any(), any());
         assertThrows(RuntimeException.class, () -> s.rehacerMes(DIC));
         s.tareaHoraria();
@@ -399,7 +415,7 @@ class RendimientoServiceTest {
 
     @Test void siFallaElNivelDentroDeLaTareaSeReintentaALaHoraSiguiente() {
         // el día 1 con niveles ya hechos: la igualación cambia la tabla y el rehacerMes de la tarea falla
-        mesYaCalibradoEIgualado();
+        mesYaHecho();
         when(dao.hayIgualacion(DIC)).thenReturn(false, true);
         doThrow(new RuntimeException("sin base")).doNothing().when(dao).guardarNiveles(any(), any(), any());
         s.tareaHoraria();
@@ -418,32 +434,30 @@ class RendimientoServiceTest {
         verify(dao, times(2)).filas(any(), eq(HOY.minusDays(1)));   // la vista lee hasta ayer; rehacerMes, hasta el 30/11
     }
 
-    // ── Calibración sin casos: una vez al mes ──
+    // ── Igualación: una vez al mes, sin esperar a ninguna calibración ──
 
-    @Test void sinCasosParaCalibrarSeIntentaUnaVezAlMesYSeIgualaIgual() {
+    @Test void laIgualacionSeHaceUnaVezAlMesSinEsperarANingunaCalibracion() {
         when(dao.hayNiveles(DIC)).thenReturn(true);
         when(dao.hayIgualacion(DIC)).thenReturn(false, true);
         when(dao.estimacionCalculadaEl()).thenReturn(HOY);
-        when(puntosDao.getFilas()).thenReturn(List.of());          // ninguna clave llega a 30 casos: no se guarda nada
-        boolean[] intentada = {false};
-        when(dao.calibracionIntentada(DIC)).thenAnswer(i -> intentada[0]);
-        doAnswer(i -> { intentada[0] = true; return null; }).when(dao).apuntarCalibracion(DIC);
         s.tareaHoraria();
         s.tareaHoraria();
         s.tareaHoraria();
-        verify(logDao, times(1)).insertarIntento(eq("ERP"), eq("CALIBRACION_PUNTOS"), anyString());
-        verify(dao, times(1)).apuntarCalibracion(DIC);
-        verify(dao, times(1)).guardarIgualacion(eq(DIC), any());   // la igualación no espera a una calibración que no llega
+        verify(dao, times(1)).guardarIgualacion(eq(DIC), any());
+        verify(logDao, times(1)).insertarIntento(eq("ERP"), eq("IGUALACION_GLASS"), anyString());
+        verify(logDao, never()).insertarIntento(any(), eq("CALIBRACION_PUNTOS"), any());
+        verify(dao, never()).calibracionIntentada(any());
     }
 
-    @Test void siLaCalibracionFallaNoSeApuntaYSeReintenta() {
+    @Test void siLaIgualacionFallaNoSeGuardaYSeReintentaALaHoraSiguiente() {
         when(dao.hayNiveles(DIC)).thenReturn(true);
+        when(dao.hayIgualacion(DIC)).thenReturn(false);
         when(dao.estimacionCalculadaEl()).thenReturn(HOY);
-        when(puntosDao.getFilas()).thenReturn(List.of());
         when(dao.filas(any(), any())).thenThrow(new RuntimeException("sin base"));
         s.tareaHoraria();
-        verify(dao, never()).apuntarCalibracion(any());
+        s.tareaHoraria();
         verify(dao, never()).guardarIgualacion(any(), any());
+        verify(dao, times(2)).hayIgualacion(DIC);
     }
 
     // ── La vista ──

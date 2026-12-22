@@ -46,13 +46,13 @@ class DificultadControllerTest {
 
     @Test void putActualizaYLogueaSoloLosCambios() {
         when(dao.getValores()).thenReturn(Map.of("bateria", 1.0, "chasis", 2.0));
-        when(dao.fijarAMano("chasis", 3.0)).thenReturn(1);
+        when(dao.actualizar("chasis", 3.0)).thenReturn(1);
         ctl.actualizarValores(List.of(
                 new ValorDificultad("bateria", 1.0),   // sin cambio → ni update ni log
                 new ValorDificultad("chasis", 3.0)), admin);
-        verify(dao, never()).fijarAMano("bateria", 1.0);
-        verify(dao, never()).actualizar(anyString(), anyDouble());
-        verify(dao).fijarAMano("chasis", 3.0);
+        verify(dao, never()).actualizar(eq("bateria"), anyDouble());
+        verify(dao, never()).fijarAMano(anyString(), anyDouble());   // chasis ya no lo calcula el ERP: sin marca
+        verify(dao).actualizar("chasis", 3.0);
         verify(logDao).insertar(eq(1), eq("EDITAR_PUNTOS"), contains("chasis: 2,0 -> 3,0"));
     }
 
@@ -82,19 +82,23 @@ class DificultadControllerTest {
 
     @Test void putConservaDosDecimalesEnElLog() {
         when(dao.getValores()).thenReturn(Map.of("pulido", 0.25));
-        when(dao.fijarAMano("pulido", 0.75)).thenReturn(1);
+        when(dao.actualizar("pulido", 0.75)).thenReturn(1);
         ctl.actualizarValores(List.of(new ValorDificultad("pulido", 0.75)), admin);
         verify(logDao).insertar(eq(1), eq("EDITAR_PUNTOS"), contains("pulido: 0,25 -> 0,75"));
     }
 
-    @Test void unaClaveMedibleSeFijaAManoYUnaNoMedibleSeActualizaSinMarca() {
-        when(dao.getValores()).thenReturn(Map.of("bateria", 1.0, "revision", 0.2));
+    @Test void unaIgualadaSeFijaAManoYLasDemasSeActualizanSinMarca() {
+        // desde el 22/12 solo glass, marco y láser los calcula el ERP; batería (antes medida por tiempo) va como revisión
+        when(dao.getValores()).thenReturn(Map.of("glass", 0.625, "bateria", 1.0, "revision", 0.2));
         when(rendimiento.hoy()).thenReturn(LocalDate.of(2026, 12, 16));
-        ctl.actualizarValores(List.of(new ValorDificultad("bateria", 2.0), new ValorDificultad("revision", 0.25)), admin);
-        verify(dao).fijarAMano("bateria", 2.0);
+        ctl.actualizarValores(List.of(new ValorDificultad("glass", 0.7), new ValorDificultad("bateria", 2.0),
+                new ValorDificultad("revision", 0.25)), admin);
+        verify(dao).fijarAMano("glass", 0.7);
+        verify(dao, never()).fijarAMano(eq("bateria"), anyDouble());
         verify(dao, never()).fijarAMano(eq("revision"), anyDouble());
+        verify(dao).actualizar("bateria", 2.0);
         verify(dao).actualizar("revision", 0.25);
-        verify(dao, never()).actualizar(eq("bateria"), anyDouble());
+        verify(dao, never()).actualizar(eq("glass"), anyDouble());
         verify(rendimiento).rehacerMes(java.time.YearMonth.of(2026, 12));
     }
 
@@ -113,7 +117,7 @@ class DificultadControllerTest {
         ctl.actualizarValores(List.of(new ValorDificultad("bateria", 2.0)), admin);
         InOrder orden = inOrder(valores, dao, logDao, rendimiento);
         orden.verify(valores).guardar(anyList(), eq(1));
-        orden.verify(dao).fijarAMano("bateria", 2.0);
+        orden.verify(dao).actualizar("bateria", 2.0);
         orden.verify(logDao).insertar(eq(1), eq("EDITAR_PUNTOS"), anyString());
         orden.verify(rendimiento).rehacerMes(YearMonth.of(2026, 12));
     }
@@ -132,7 +136,6 @@ class DificultadControllerTest {
         RendimientoDAO rDao = mock(RendimientoDAO.class);
         when(rDao.parametros()).thenReturn(Niveles.Parametros.porDefecto());
         when(rDao.hayNiveles(any())).thenReturn(true);
-        when(rDao.calibracionIntentada(any())).thenReturn(true);
         when(rDao.hayIgualacion(any())).thenReturn(true);
         doThrow(new RuntimeException("sin base")).doNothing().when(rDao).guardarNiveles(any(), any(), any());
         RendimientoService real = new RendimientoService(rDao, dao, mock(HorarioDAO.class), mock(CalendarioLaboral.class),
@@ -140,7 +143,7 @@ class DificultadControllerTest {
         DificultadController c = new DificultadController(dao, valores, real, est);
         when(dao.getValores()).thenReturn(com.reparaciones.servidor.estadisticas.Valores.v7().mapa());   // bateria 1,0
         assertDoesNotThrow(() -> c.actualizarValores(List.of(new ValorDificultad("bateria", 2.0)), admin));
-        verify(dao).fijarAMano("bateria", 2.0);
+        verify(dao).actualizar("bateria", 2.0);
         verify(logDao).insertar(eq(1), eq("EDITAR_PUNTOS"), contains("bateria: 1,0 -> 2,0"));
         verify(rDao, times(1)).guardarNiveles(any(), any(), any());
         real.tareaHoraria();

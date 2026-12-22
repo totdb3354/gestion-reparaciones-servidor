@@ -31,9 +31,10 @@ public final class IgualacionGlass {
         }
     }
 
-    /** ¿El ERP le calcula un valor? Las medibles por tiempo (§10.1) y las tres igualadas (§10.3). Las demás solo a mano. */
+    /** ¿El ERP le calcula un valor? Solo las tres igualadas (§10.3). Las demás (batería, chasis, pantalla, otro, las reglas…)
+     *  solo a mano: la calibración por tiempo (§10.1) está apagada desde el 22/12 y la tabla se queda en v7. */
     public static boolean calculaElErp(String clave) {
-        return CalibracionFilas.MEDIBLES.containsKey(clave) || CLAVES.contains(clave);
+        return CLAVES.contains(clave);
     }
 
     static boolean esGlass(Evento e) {

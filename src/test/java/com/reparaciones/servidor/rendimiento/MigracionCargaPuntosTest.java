@@ -109,7 +109,8 @@ class MigracionCargaPuntosTest {
         assertTrue(t.contains("INSERT IGNORE INTO Dificultad_puntos (CLAVE, PUNTOS) SELECT CLAVE, V7 FROM Valores_v7"));
     }
 
-    @Test void loCambiadoPorElAdminQuedaAManoSoloEnLasClavesQueCalculaElErp() throws Exception {
+    @Test void loCambiadoPorElAdminQuedaAManoSoloEnGlassMarcoYLaser() throws Exception {
+        // desde el 22/12 el ERP solo calcula las tres igualadas; las que medía por tiempo se quedan sin marca
         String upd = sentencias(leer("migracion-carga-puntos.sql")).stream()
                 .filter(x -> x.startsWith("UPDATE Dificultad_puntos d JOIN Valores_v7 v")).findFirst().orElseThrow();
         assertTrue(upd.contains("SET d.A_MANO = TRUE"));
@@ -118,9 +119,8 @@ class MigracionCargaPuntosTest {
         assertTrue(m.find());
         Set<String> claves = new TreeSet<>();
         for (String c : m.group(1).split(",")) claves.add(c.strip().replace("'", ""));
-        Set<String> erp = new TreeSet<>(CalibracionFilas.MEDIBLES.keySet());
-        erp.addAll(IgualacionGlass.CLAVES);
-        assertEquals(erp, claves);
+        assertEquals(new TreeSet<>(IgualacionGlass.CLAVES), claves);
+        for (String c : claves) assertTrue(IgualacionGlass.calculaElErp(c), c);
     }
 
     @Test void loNuevoSePuedeRelanzar() throws Exception {

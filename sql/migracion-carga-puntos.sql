@@ -41,7 +41,7 @@ SELECT CASE WHEN PAPEL_ESTADISTICA IN ('REPARACION','CRISTAL','TALLER') THEN 'TA
 SELECT ID_TEC, ACTIVO, PAPEL_ESTADISTICA FROM Tecnico ORDER BY ID_TEC;   -- reparto por técnico: vuelta atrás si faltara la copia
 SELECT d.CLAVE, d.PUNTOS, v.V7, d.PUNTOS <> v.V7 AS DISTINTO_DE_V7
   FROM Dificultad_puntos d LEFT JOIN Valores_v7 v ON v.CLAVE = d.CLAVE ORDER BY d.CLAVE;
--- ↑ los DISTINTO_DE_V7 1 quedarán «a mano» si la clave la calcula el ERP (todas menos revision, comb_* y union_dias)
+-- ↑ los DISTINTO_DE_V7 1 quedarán «a mano» si la clave la calcula el ERP (solo glass, marco y laser); los demás, tal cual
 SELECT v.CLAVE AS FALTA FROM Valores_v7 v LEFT JOIN Dificultad_puntos d ON d.CLAVE = v.CLAVE WHERE d.CLAVE IS NULL;  -- vacío
 SELECT COLUMN_TYPE AS roles FROM information_schema.COLUMNS
  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Usuario_Rol' AND COLUMN_NAME = 'ROL';            -- sin RENDIMIENTO
@@ -75,12 +75,12 @@ ALTER TABLE Dificultad_puntos
 -- Las claves que falten, con su v7. Las que están no se tocan.
 INSERT IGNORE INTO Dificultad_puntos (CLAVE, PUNTOS) SELECT CLAVE, V7 FROM Valores_v7;
 
--- Lo que el admin cambió desde la 1.15.0 (ni v7 ni último valor del ERP) queda «a mano» en las claves que calcula el ERP
--- (medibles por tiempo y las tres igualadas): si no, la primera calibración o igualación lo pisaría (spec §10).
+-- Lo que el admin cambió desde la 1.15.0 (ni v7 ni último valor del ERP) queda «a mano» en las claves que calcula el ERP,
+-- que son solo las tres igualadas: si no, la primera igualación lo pisaría (spec §10.3). Las demás no las recalcula nada
+-- (la calibración por tiempo está apagada desde el 22/12, spec §10.1): su valor se queda tal cual, sin marca.
 UPDATE Dificultad_puntos d JOIN Valores_v7 v ON v.CLAVE = d.CLAVE
    SET d.A_MANO = TRUE
- WHERE d.CLAVE IN ('bateria','chasis','pantalla','camara','tapa','puerto_carga','face_id','digitalizador','otro','pulido',
-                   'glass','marco','laser')
+ WHERE d.CLAVE IN ('glass','marco','laser')
    AND d.PUNTOS <> v.V7 AND (d.PUNTOS_ERP IS NULL OR d.PUNTOS <> d.PUNTOS_ERP);
 
 -- Carga por puntos: estimación por asignación (PUNTOS es el vigente; PUNTOS_ERP, el último cálculo de la noche).

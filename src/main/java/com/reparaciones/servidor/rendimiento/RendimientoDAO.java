@@ -160,16 +160,18 @@ public class RendimientoDAO {
                     CLAVES_OBJ.get(i), (int) Math.round(v[i]));
     }
 
-    // ── Calibración intentada este mes ────────────────────────────────────────
+    // ── Calibración intentada este mes (sin uso desde el 22/12: calibración por tiempo apagada) ──
 
     /** Ya se intentó calibrar este mes, aunque ninguna clave llegase a 30 casos y no se guardase nada (Parametro
-     *  CALIBRACION_MES = aaaamm). Así la calibración y su línea del Log van una vez al mes y no cada hora. */
+     *  CALIBRACION_MES = aaaamm). Así la calibración y su línea del Log iban una vez al mes y no cada hora.
+     *  Sin uso desde el 22/12 (la tarea ya no calibra, spec §10.1); solo la usan los tests. */
     public boolean calibracionIntentada(YearMonth mes) {
         Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM Parametro WHERE CLAVE = 'CALIBRACION_MES' AND VALOR = ?",
                 Integer.class, aaaamm(mes));
         return n != null && n > 0;
     }
 
+    /** Sin uso desde el 22/12, como {@link #calibracionIntentada}; solo la usan los tests. */
     public void apuntarCalibracion(YearMonth mes) {
         jdbc.update("INSERT INTO Parametro (CLAVE, VALOR) VALUES ('CALIBRACION_MES', ?) ON DUPLICATE KEY UPDATE VALOR = VALUES(VALOR)",
                 aaaamm(mes));
