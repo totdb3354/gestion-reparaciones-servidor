@@ -717,6 +717,15 @@ class VentasSimuladorControllerTest {
         assertTrue(aviso.contains("fila equivocada") && aviso.contains("41"), aviso);
     }
 
+    /** Minor-2 (2.ª ronda): con la fila escrita y la de su marca, el aviso dice las dos. */
+    @Test void unaPosibleFilaEquivocadaDiceLaFilaEscritaYLaDeSuMarca() {
+        pedidoErp(cabeceraErp(null, false), List.of(conAviso(11, 7, "i13128AzulA", VentaFila.EstadoFila.BORRAR, true, 0, "*", "41/43",
+                null)), List.of(), linea(7, null, false, null, null));
+        String aviso = controller.pedidoVista(PEDIDO).lineas().get(0).avisoHoja();
+        assertTrue(aviso.contains("fila equivocada") && aviso.contains("se escribió en la fila 41")
+                && aviso.contains("la fila del ERP está en la 43"), aviso);
+    }
+
     @Test void unaLineaConErrorFinalOReintentandoLlevaElUltimoError() {
         pedidoErp(cabeceraErp(null, false), List.of(conAviso(11, 7, "i13128AzulA", VentaFila.EstadoFila.CREAR, true, VentasDAO.MAX_INTENTOS,
                 null, null, "No se encuentra el pedido de esta fila en el ERP")), List.of(), linea(7, null, false, null, null));

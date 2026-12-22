@@ -421,8 +421,10 @@ final class FaseEstructura {
             Integer fila = mf.filas().get(id);
             String msg = Volcador.MSG_NO_CONFIRMA;
             boolean hecha;
-            // la operación se escribió sin error pero la relectura dice que cayó en otra fila: lo mira una persona
+            // la operación se escribió sin error pero la relectura dice que cayó en otra fila: lo mira una persona (con la fila
+            // que se escribió de verdad y la de su marca ahora)
             Integer equivocada = null;
+            Integer escrita = filaObjetivo(paso.op());
             switch (paso.motivo()) {
                 case INSERTAR -> {
                     if (mal.contains(id)) {
@@ -459,7 +461,7 @@ final class FaseEstructura {
                 }
                 confirmadas++;
             } else if (equivocada != null) {
-                filaEquivocada(id, equivocada, ahora);
+                filaEquivocada(id, equivocada, escrita, ahora);
                 equivocadas++;
             } else {
                 dao.falloFila(id, msg, ahora);
@@ -470,7 +472,7 @@ final class FaseEstructura {
             for (int id : malAntes) {
                 if (movidas.contains(id)) continue;
                 if (mf.presente(id)) {
-                    filaEquivocada(id, filaDe(mf, id), ahora);
+                    filaEquivocada(id, filaDe(mf, id), antes.marcas().filas().get(id), ahora);
                     equivocadas++;
                 } else {
                     dao.falloFila(id, Volcador.MSG_MAL_COLOCADA, ahora);
@@ -547,10 +549,16 @@ final class FaseEstructura {
     }
 
     /** La relectura dice que una operación escrita sin error cayó en otra fila: conflicto (no se reintenta sola) y ERROR en el
-     *  log con el número de fila y el id. */
-    private void filaEquivocada(int id, Integer fila, LocalDateTime ahora) {
-        log.error("Ventas: posible fila equivocada {}: la fila {} del ERP no quedó como se escribió; revisar a mano", fila, id);
-        dao.conflictoFila(id, "*", fila == null ? null : String.valueOf(fila), ahora);
+     *  log con el id, la fila que se escribió de verdad ({@code escrita}: la de la operación) y la de su marca ahora ({@code fila}).
+     *  En CONFLICTO_HOJA va «escrita/marca» si son distintas; si no, la única que se sabe. */
+    private void filaEquivocada(int id, Integer fila, Integer escrita, LocalDateTime ahora) {
+        log.error("Ventas: posible fila equivocada {}: la fila {} del ERP no quedó como se escribió (su marca está ahora en la {});"
+                + " revisar a mano", escrita != null ? escrita : fila, id, fila);
+        String donde;
+        if (escrita != null && fila != null && !escrita.equals(fila)) donde = escrita + "/" + fila;
+        else if (fila != null) donde = String.valueOf(fila);
+        else donde = escrita == null ? null : String.valueOf(escrita);
+        dao.conflictoFila(id, "*", donde, ahora);
     }
 
     /** Una fila por crear se da por buena (null) si tiene marca única en la última lectura, dentro de la ventana, y en su A el

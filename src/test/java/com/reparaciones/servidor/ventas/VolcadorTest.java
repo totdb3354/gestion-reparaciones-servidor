@@ -1585,6 +1585,41 @@ class VolcadorTest {
         verify(dao, never()).borrada(anyInt(), any(), any());
     }
 
+    /** Minor-2 (2.ª ronda): la marca se movió entre la comprobación y la escritura; el cambio fue a la fila 2 (de otro pedido) y la
+     *  fila del ERP está ahora en la 3. Se guarda la fila escrita y la de la marca, no solo la de la marca. */
+    @Test void unCambioEnUnaFilaEquivocadaGuardaLaFilaEscritaYLaDeSuMarca() throws Exception {
+        VentaFila cambiar = vf(41, 7, "6606", SKU2, 2, 1, VentaFila.EstadoFila.EN_HOJA, SKU, 1, true);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(cambiar));
+        when(dao.filasDeVenta(7)).thenReturn(List.of(cambiar));
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6699", SKU, 1, "")),
+                tablaE(filaE(2, "6699", SKU2, 2, ""), filaE(3, "6606", SKU, 1, "")));
+        // al leer, justo antes de escribir y al releer (alguien metió una fila encima justo al escribir)
+        marcas(Map.of(41, 2), Map.of(41, 2), Map.of(41, 3));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(estructura).aplicar(HOJA, 55, List.of(new OpHoja.Cambiar(2, SKU2, 2)));
+        verify(dao).conflictoFila(41, "*", "2/3", AHORA_T);
+        verify(dao, never()).enHoja(anyInt(), any(), anyInt());
+    }
+
+    @Test void unBorradoEnUnaFilaEquivocadaGuardaLaFilaEscritaYLaDeSuMarca() throws Exception {
+        VentaFila borrar = vf(41, 7, "6606", SKU, 1, 1, VentaFila.EstadoFila.BORRAR, SKU, 1, true);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(borrar));
+        when(dao.filasDeVenta(7)).thenReturn(List.of(borrar));
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6607", SKU2, 1, "")),
+                tablaE(filaE(2, "6607", SKU2, 1, ""), filaE(3, "6606", SKU, 1, "")));
+        marcas(Map.of(41, 2), Map.of(41, 2), Map.of(41, 3));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(estructura).aplicar(HOJA, 55, List.of(new OpHoja.Borrar(2)));
+        verify(dao).conflictoFila(41, "*", "2/3", AHORA_T);
+        verify(dao, never()).borrada(anyInt(), any(), any());
+    }
+
     /** Un cambio escrito cuya fila marcada ya no está (o no se ve) no es fila equivocada: sin confirmar, se reintenta. */
     @Test void unCambioCuyaMarcaYaNoSeVeAlReleerQuedaSinConfirmar() throws Exception {
         VentaFila cambiar = vf(41, 7, "6606", SKU2, 2, 1, VentaFila.EstadoFila.EN_HOJA, SKU, 1, true);

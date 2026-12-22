@@ -477,7 +477,7 @@ public class VentasSimuladorController {
                 case "H" -> "su fila tiene otra cantidad (columna H), cambiada a mano";
                 case "L" -> "su fila tiene un IMEI (columna L)";
                 case "M" -> "su fila tiene el OK (columna M)";
-                case "*" -> "posible fila equivocada" + (vf.conflictoHoja() == null ? "" : " (fila " + vf.conflictoHoja() + ")");
+                case "*" -> "posible fila equivocada" + filaEquivocada(vf.conflictoHoja());
                 default -> "su fila no es como la espera el ERP";
             };
             return "Conflicto con el Simulador: " + que + ". Revisar a mano.";
@@ -485,6 +485,15 @@ public class VentasSimuladorController {
         if (!vf.pendiente() || vf.ultimoError() == null) return null;
         return (vf.intentos() >= VentasDAO.MAX_INTENTOS ? "No se pudo escribir en el Simulador: " : "Se reintenta en el Simulador: ")
                 + vf.ultimoError();
+    }
+
+    /** La fila de una posible fila equivocada: «N» (la única que se sabe) o «escrita/marca» (Minor-2: se escribió en una y la fila
+     *  del ERP está en otra). */
+    private static String filaEquivocada(String hoja) {
+        if (hoja == null || hoja.isBlank()) return "";
+        int barra = hoja.indexOf('/');
+        if (barra < 0) return " (fila " + hoja + ")";
+        return ": se escribió en la fila " + hoja.substring(0, barra) + " y la fila del ERP está en la " + hoja.substring(barra + 1);
     }
 
     /** En conflicto o con los intentos agotados: no sigue sola. */
