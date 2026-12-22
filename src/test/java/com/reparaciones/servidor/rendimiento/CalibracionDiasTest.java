@@ -6,6 +6,7 @@ import com.reparaciones.servidor.estadisticas.Tarea;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -168,5 +169,104 @@ class CalibracionDiasTest {
     @Test void elCambioRelativoNoCuentaLasColumnasEnCero() {
         assertEquals(0.0, CalibracionDias.cambioRelativo(new double[]{0, 10}, new double[]{1e-12, 10}));
         assertEquals(0.1, CalibracionDias.cambioRelativo(new double[]{0, 10}, new double[]{0, 11}), 1e-12);
+    }
+
+    // ── Medida, margen y decisión (§3.5, §4) ──
+
+    static final YearMonth DIC = YearMonth.of(2026, 12);
+    /** Minutos del horario del taller por día de la semana de las composiciones de abajo. */
+    static final int[][] SEMANA = {{6, 5, 5}, {15, 2, 6}, {6, 3, 9}, {12, 2, 6}, {9, 0, 10}};
+    static final double[] MINUTOS_SEMANA = {540, 540, 480, 480, 360};
+
+    /** n días exactos de 3 técnicos: batería 20 min, chasis 66 y otro 18. */
+    static List<CalibracionDias.Dia> diasExactos(int n) {
+        List<CalibracionDias.Dia> out = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            int c = (i / 3) % 5;
+            out.add(new CalibracionDias.Dia(1 + i % 3, LocalDate.of(2026, 7, 6).plusDays(i / 3), MINUTOS_SEMANA[c],
+                    unidades(SEMANA[c][0], SEMANA[c][1], SEMANA[c][2])));
+        }
+        return out;
+    }
+
+    /** 300 días con los minutos al azar: no se puede medir con precisión. */
+    static List<CalibracionDias.Dia> diasRuidosos() {
+        Random azar = new Random(3);
+        List<CalibracionDias.Dia> out = new ArrayList<>();
+        for (int i = 0; i < 300; i++) {
+            int[] u = new int[CalibracionDias.VARIABLES.size()];
+            u[BAT] = azar.nextInt(10);
+            u[CHA] = azar.nextInt(4);
+            u[OTRO] = azar.nextInt(8);
+            out.add(new CalibracionDias.Dia(1 + i % 3, LocalDate.of(2026, 7, 6).plusDays(i / 3), 300 + azar.nextInt(240), u));
+        }
+        return out;
+    }
+
+    @Test void laBateriaEsLaReferencia() {
+        var r = CalibracionDias.calcular(diasExactos(300), 300, DIC, 1.0);
+        assertTrue(r.calibra());
+        assertEquals(300, r.dias());
+        assertEquals(20.0, r.minutosBateria());
+        assertEquals(new CalibracionDias.Medida("bateria", 2880, 20.0, null, null), r.medidas().get("bateria"));
+        assertEquals(new CalibracionDias.Medida("chasis", 720, 66.0, 3.3, 0.0), r.medidas().get("chasis"));
+        assertEquals(new CalibracionDias.Medida("otro", 2160, 18.0, 0.9, 0.0), r.medidas().get("otro"));
+        assertEquals(new CalibracionDias.Medida("pantalla", 0, null, null, null), r.medidas().get("pantalla"));
+        assertEquals(List.of("bateria", "chasis", "pantalla", "tapa", "camara", "puerto_carga", "face_id", "digitalizador",
+                "otro", "pulido"), List.copyOf(r.medidas().keySet()));
+    }
+
+    @Test void elValorDeLaBateriaEscalaLosPuntos() {
+        assertEquals(6.6, CalibracionDias.calcular(diasExactos(300), 300, DIC, 2.0).medidas().get("chasis").medido());
+    }
+
+    @Test void unaVariableConPocasUnidadesNoDaValorNiEstropeaLasDemas() {
+        List<CalibracionDias.Dia> dias = new ArrayList<>(diasExactos(300));
+        for (int i = 0; i < 12; i++) {                                     // 12 pantallas de 30 min
+            var d = dias.get(i);
+            int[] u = d.unidades().clone();
+            u[PANT] = 1;
+            dias.set(i, new CalibracionDias.Dia(d.idTec(), d.dia(), d.minutos() + 30, u));
+        }
+        var r = CalibracionDias.calcular(dias, 300, DIC, 1.0);
+        assertEquals(new CalibracionDias.Medida("pantalla", 12, null, null, null), r.medidas().get("pantalla"));
+        assertEquals(3.3, r.medidas().get("chasis").medido());
+    }
+
+    @Test void conPocosDiasOPocasBateriasNoSeCalibra() {
+        var pocos = CalibracionDias.calcular(diasExactos(199), 199, DIC, 1.0);
+        assertFalse(pocos.calibra());
+        assertEquals("pocos días (199; hacen falta 200)", pocos.motivo());
+        assertTrue(pocos.medidas().isEmpty());
+        List<CalibracionDias.Dia> sinBaterias = new ArrayList<>();
+        for (int i = 0; i < 300; i++)
+            sinBaterias.add(new CalibracionDias.Dia(1, LocalDate.of(2026, 7, 6).plusDays(i), 480, unidades(i < 39 ? 1 : 0, 2, 0)));
+        assertEquals("pocas baterías (39; hacen falta 40)", CalibracionDias.calcular(sinBaterias, 300, DIC, 1.0).motivo());
+    }
+
+    @Test void elMismoMesDaElMismoMargenYConDiasRuidososPasaDel20() {
+        var a = CalibracionDias.calcular(diasRuidosos(), 300, DIC, 1.0);
+        var b = CalibracionDias.calcular(diasRuidosos(), 300, DIC, 1.0);
+        assertEquals(a.medidas(), b.medidas());                           // semilla fija = año × 100 + mes
+        assertTrue(a.medidas().get("chasis").margen() > CalibracionDias.MAX_MARGEN, a.medidas().get("chasis").toString());
+    }
+
+    @Test void queSeHaceConCadaFila() {
+        var pocas = new CalibracionDias.Medida("pantalla", 12, null, null, null);
+        assertEquals(CalibracionDias.Accion.POCAS, CalibracionDias.decidir(pocas, false, 1.5));
+        assertEquals(CalibracionDias.Accion.POCAS, CalibracionDias.decidir(pocas, true, 1.5));
+        assertEquals(CalibracionDias.Accion.MARGEN, CalibracionDias.decidir(new CalibracionDias.Medida("pantalla", 258, 25.6, 1.25, 20.1), false, 1.5));
+        assertEquals(CalibracionDias.Accion.MARGEN, CalibracionDias.decidir(new CalibracionDias.Medida("tapa", 150, 19.0, 0.92, 35.0), true, 1.0));
+        assertEquals(CalibracionDias.Accion.A_MANO, CalibracionDias.decidir(new CalibracionDias.Medida("tapa", 150, 19.0, 0.92, 12.0), true, 1.0));
+        assertEquals(CalibracionDias.Accion.IGUAL, CalibracionDias.decidir(new CalibracionDias.Medida("otro", 293, 16.8, 0.82, 9.0), false, 0.8));
+        assertEquals(CalibracionDias.Accion.APLICAR, CalibracionDias.decidir(new CalibracionDias.Medida("otro", 293, 17.4, 0.85, 20.0), false, 0.8));
+        assertEquals(CalibracionDias.Accion.APLICAR, CalibracionDias.decidir(new CalibracionDias.Medida("chasis", 896, 58.0, 2.9, 7.0), false, 3.0));
+    }
+
+    @Test void soloSeCalibranLasNueveFilas() {
+        assertEquals(List.of("chasis", "pantalla", "tapa", "camara", "puerto_carga", "face_id", "digitalizador", "otro", "pulido"),
+                CalibracionDias.CALIBRABLES);
+        for (String c : List.of("bateria", "glass", "marco", "laser", "abrir", "cerrar", "revision"))
+            assertFalse(CalibracionDias.CALIBRABLES.contains(c), c);
     }
 }

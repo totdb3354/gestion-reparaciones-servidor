@@ -7,6 +7,7 @@ import com.reparaciones.servidor.estadisticas.Tarea;
 import com.reparaciones.servidor.estadisticas.Valores;
 
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.*;
 
 /**
@@ -31,6 +32,9 @@ public final class CalibracionDias {
             "digitalizador", "otro", "pulido");
     static final int BATERIA = 0;
 
+    /** Lo que cabe en Dificultad_puntos.MEDIDO DECIMAL(5,3) y MARGEN DECIMAL(5,1). */
+    static final double MAX_MEDIDO = 99.99, MAX_MARGEN_GUARDADO = 999.9;
+
     private static final Map<Tarea, int[]> INDICES = new EnumMap<>(Tarea.class);
     static {
         for (Tarea t : Tarea.values()) {
@@ -40,6 +44,18 @@ public final class CalibracionDias {
             INDICES.put(t, i);
         }
     }
+
+    /** La medida de una fila. Sin minutos, medido ni margen: pocas unidades (o la batería, que solo guarda minutos). */
+    public record Medida(String clave, int casos, Double minutos, Double medido, Double margen) {}
+
+    /** motivo = por qué no se calibra (null si se calibra). medidas: la batería y las calibrables, en ese orden. */
+    public record Resultado(int diasAntesDelRecorte, int dias, Double minutosBateria, Map<String, Medida> medidas,
+                            String motivo, int vueltas) {
+        public boolean calibra() { return motivo == null; }
+    }
+
+    /** Qué se hace con una fila (§4), en el orden en que se mira. */
+    public enum Accion { POCAS, MARGEN, A_MANO, IGUAL, APLICAR }
 
     /** Un día de un técnico: sus minutos de horario y las unidades de cada variable (en el orden de VARIABLES). */
     public record Dia(int idTec, LocalDate dia, double minutos, int[] unidades) {}
@@ -205,5 +221,108 @@ public final class CalibracionDias {
             max = Math.max(max, d / Math.max(Math.abs(antes[p]), 1e-9));
         }
         return max;
+    }
+
+    /** Percentil con interpolación lineal; NaN si alguno lo es. */
+    static double percentil(double[] valores, double p) {
+        double[] a = valores.clone();
+        for (double v : a) if (Double.isNaN(v)) return Double.NaN;
+        Arrays.sort(a);
+        double pos = p * (a.length - 1);
+        int lo = (int) Math.floor(pos), hi = (int) Math.ceil(pos);
+        return a[lo] + (pos - lo) * (a[hi] - a[lo]);
+    }
+
+    static double redondear(double v, int decimales) {
+        double f = Math.pow(10, decimales);
+        return Math.round(v * f) / f;
+    }
+
+    /** La medida del mes (§3): días, recorte, ajuste y margen. */
+    public static Resultado medir(List<Evento> marcados, Jornadas.Horarios horarios, Set<LocalDate> festivos,
+                                  Set<Integer> equipo, DiasAusente ausente, LocalDate desde, LocalDate hasta, YearMonth mes,
+                                  double valorBateria) {
+        List<Dia> todos = dias(marcados, horarios, festivos, equipo, ausente, desde, hasta);
+        return calcular(recortar(todos), todos.size(), mes, valorBateria);
+    }
+
+    /** Ajuste y margen de unos días ya recortados (§3.3-§3.5). Las unidades se cuentan en esos días. */
+    static Resultado calcular(List<Dia> dias, int diasAntes, YearMonth mes, double valorBateria) {
+        int nv = VARIABLES.size(), n = dias.size();
+        int[] casos = new int[nv];
+        for (Dia d : dias) for (int v = 0; v < nv; v++) casos[v] += d.unidades()[v];
+        if (n < MIN_DIAS)
+            return new Resultado(diasAntes, n, null, Map.of(), "pocos días (" + n + "; hacen falta " + MIN_DIAS + ")", 0);
+        if (casos[BATERIA] < MIN_CASOS)
+            return new Resultado(diasAntes, n, null, Map.of(),
+                    "pocas baterías (" + casos[BATERIA] + "; hacen falta " + MIN_CASOS + ")", 0);
+
+        // Columnas: cada variable con MIN_CASOS o más; las demás con alguna unidad, juntas en una sola («pocas»).
+        int[] columna = new int[nv];
+        int k = 0;
+        for (int v = 0; v < nv; v++) columna[v] = casos[v] >= MIN_CASOS ? k++ : -1;
+        boolean hayPocas = false;
+        for (int v = 0; v < nv; v++) if (casos[v] > 0 && casos[v] < MIN_CASOS) hayPocas = true;
+        if (hayPocas) {
+            int pocas = k++;
+            for (int v = 0; v < nv; v++) if (casos[v] > 0 && casos[v] < MIN_CASOS) columna[v] = pocas;
+        }
+        Map<Integer, Integer> indiceTec = new LinkedHashMap<>();
+        double[][] x = new double[n][k];
+        double[] y = new double[n];
+        int[] tec = new int[n];
+        for (int i = 0; i < n; i++) {
+            Dia d = dias.get(i);
+            for (int v = 0; v < nv; v++) if (columna[v] >= 0) x[i][columna[v]] += d.unidades()[v];
+            y[i] = d.minutos();
+            tec[i] = indiceTec.computeIfAbsent(d.idTec(), id -> indiceTec.size());
+        }
+        double[] unos = new double[n];
+        Arrays.fill(unos, 1);
+        Ajuste completo = ajustar(x, y, tec, unos, null);
+        int cb = columna[BATERIA];
+        double mBat = completo.minutos()[cb];
+        if (mBat <= 0)
+            return new Resultado(diasAntes, n, null, Map.of(), "la batería no se pudo medir", completo.vueltas());
+
+        // Margen (§3.5): días sorteados con reposición, con la semilla del mes, empezando desde el ajuste completo.
+        List<String> medibles = new ArrayList<>();
+        for (String c : CALIBRABLES) if (casos[VARIABLES.indexOf(c)] >= MIN_CASOS) medibles.add(c);
+        double[][] cocientes = new double[medibles.size()][REMUESTREOS];
+        Random azar = new Random(mes.getYear() * 100L + mes.getMonthValue());
+        for (int r = 0; r < REMUESTREOS; r++) {
+            double[] pesos = new double[n];
+            for (int j = 0; j < n; j++) pesos[azar.nextInt(n)]++;
+            Ajuste a = ajustar(x, y, tec, pesos, completo);
+            double bat = a.minutos()[cb];
+            for (int c = 0; c < medibles.size(); c++)
+                cocientes[c][r] = bat > 0 ? a.minutos()[columna[VARIABLES.indexOf(medibles.get(c))]] / bat : Double.NaN;
+        }
+
+        Map<String, Medida> medidas = new LinkedHashMap<>();
+        medidas.put("bateria", new Medida("bateria", casos[BATERIA], redondear(mBat, 1), null, null));
+        for (String c : CALIBRABLES) {
+            int v = VARIABLES.indexOf(c), i = medibles.indexOf(c);
+            if (i < 0) { medidas.put(c, new Medida(c, casos[v], null, null, null)); continue; }
+            double m = completo.minutos()[columna[v]], cociente = m / mBat;
+            double medio = (percentil(cocientes[i], 0.95) - percentil(cocientes[i], 0.05)) / 2;
+            double margen = cociente > 0 ? medio / cociente * 100 : Double.POSITIVE_INFINITY;
+            if (Double.isNaN(margen) || margen > MAX_MARGEN_GUARDADO) margen = MAX_MARGEN_GUARDADO;
+            double medido = Math.min(MAX_MEDIDO, redondear(cociente * valorBateria, 2));
+            medidas.put(c, new Medida(c, casos[v], redondear(m, 1), medido, redondear(margen, 1)));
+        }
+        return new Resultado(diasAntes, n, redondear(mBat, 1), medidas, null, completo.vueltas());
+    }
+
+    /** Qué hacer con una fila (§4), en este orden: pocas unidades, margen de más de ±20 %, puesta a mano (solo se guarda el
+     *  valor del ERP), se mueve menos de 0,05 del valor del ERP, o se aplica. valorErp: PUNTOS_ERP (o PUNTOS si no hay). Se
+     *  compara en milésimas, para que 0,85 frente a 0,8 sea 0,05 justo. */
+    public static Accion decidir(Medida m, boolean aMano, double valorErp) {
+        if (m.medido() == null) return Accion.POCAS;
+        if (m.margen() == null || m.margen() > MAX_MARGEN) return Accion.MARGEN;
+        if (aMano) return Accion.A_MANO;
+        long medido = Math.round(m.medido() * 1000), erp = Math.round(valorErp * 1000);
+        if (Math.abs(medido - erp) < Math.round(MIN_CAMBIO * 1000)) return Accion.IGUAL;
+        return Accion.APLICAR;
     }
 }
