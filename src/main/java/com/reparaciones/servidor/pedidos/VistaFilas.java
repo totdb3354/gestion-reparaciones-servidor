@@ -131,7 +131,8 @@ public class VistaFilas {
     }
 
     /** De las filas de ShippyPro con IMEI, las que dejan «ya puesto» su movil: las pendientes y las no pendientes, y las enviadas
-     *  mientras NSYS no da el movil por vendido. IMEI (clave de cruce) -> ids de esas filas. */
+     *  mientras NSYS no da el movil por vendido. Una cancelada sin etiqueta impresa ({@link Marca#canceladaSinSalir}) no:
+     *  su IMEI esta libre. IMEI (clave de cruce) -> ids de esas filas. */
     private Map<String, Set<Integer>> puestos(List<FilaPedido> filas) {
         return puestos(filas, nsysDao, dao);
     }
@@ -160,6 +161,8 @@ public class VistaFilas {
             if (f.imei() == null || f.imei().isBlank()) continue;
             String estado = estado(f);
             if (HISTORICO.equals(estado)) continue;
+            // En el Simulador, el IMEI tecleado en la hoja es la venta: ahi la marca no lo deja libre.
+            if (!SincroSimulador.ORIGEN.equals(f.origen()) && Marca.canceladaSinSalir(f.marca(), f.impresaEn())) continue;
             String clave = NsysDAO.claveCruce(f.imei());
             if (ENVIADA.equals(estado)) {
                 MovilNsys m = moviles.get(clave);

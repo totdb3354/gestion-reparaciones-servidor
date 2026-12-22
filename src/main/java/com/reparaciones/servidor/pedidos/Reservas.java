@@ -40,7 +40,8 @@ public class Reservas {
 
     private static final Logger log = LoggerFactory.getLogger(Reservas.class);
 
-    /** Motivos de RESERVA_QUITADA (DETALLE). «Cancelar móvil» (marca CANCELADO) sin etiqueta impresa. */
+    /** Motivos de RESERVA_QUITADA (DETALLE). «Cancelar móvil» (marca CANCELADO) sin etiqueta impresa
+     *  ({@link Marca#canceladaSinSalir}), tambien si la fila ya tiene envio: el movil no salio. */
     public static final String CANCELADA = "CANCELADA";
     /** Otra marca (ESPERA_STOCK, EN_REVISION, PENDIENTE_COLOR) sin etiqueta impresa: la fila espera, pero no a ese telefono. */
     public static final String MARCADA = "MARCADA";
@@ -352,18 +353,18 @@ public class Reservas {
     /** Como la de 7 argumentos; {@code esperaPicado} (1.5.3): la fila salio con envio sin IMEI y aun no ha pasado el tope
      *  ({@link #limiteDelPicado}). Lo que sale es lo que se pica (a mano o con el libro de ventas): una fila enviada sin IMEI solo
      *  suelta la reserva si su reservado esta puesto en otra fila ({@link #PUESTO_EN_OTRA}); pasado el tope, {@link #SIN_PICAR}.
-     *  «Cancelar móvil» con la etiqueta impresa sigue siendo {@link #CON_ETIQUETA}. Con «falta por enviar» la fila no ha salido: es
+     *  «Cancelar móvil» va antes que todo eso: {@link #CANCELADA} o, si tiene la etiqueta impresa, {@link #CON_ETIQUETA}. Con «falta por enviar» la fila no ha salido: es
      *  una venta en curso (como en {@link FilasDAO#SQL_POR_BUSCAR} y las devoluciones del bot) y no se le aplica el tope. */
     static String motivoParaSoltar(FilaPedido f, MovilNsys movil, Function<MovilNsys, LoQueVale.Valor> vale, boolean puesto,
                                    boolean alBot, boolean simuladorAlBot, Boolean pideId, boolean esperaPicado) {
+        // Como la regla de la 0.9.47: «Cancelar móvil» antes que «ya no está»; con la etiqueta impresa, el movil pudo salir.
+        if (Marca.CANCELADO.name().equals(f.marca()))
+            return Marca.canceladaSinSalir(f.marca(), f.impresaEn()) ? CANCELADA : CON_ETIQUETA;
         if (cerradaConEnvio(f)) {
-            if (Marca.CANCELADO.name().equals(f.marca()) && f.impresaEn() != null) return CON_ETIQUETA;
             if (puesto) return PUESTO_EN_OTRA;
             if (f.faltaEnviarEn() != null) return null;
             return esperaPicado ? null : SIN_PICAR;
         }
-        // Como la regla de la 0.9.47: «Cancelar móvil» antes que «ya no está»; con etiqueta impresa, el movil pudo salir.
-        if (Marca.CANCELADO.name().equals(f.marca())) return f.impresaEn() != null ? CON_ETIQUETA : CANCELADA;
         if (f.cerradaEn() != null) return delSimulador(f) ? CANCELADA : YA_NO_ESTA;
         if (f.marca() != null) return f.impresaEn() != null ? CON_ETIQUETA : MARCADA;
         if (movil == null) return NO_DISPONIBLE;
