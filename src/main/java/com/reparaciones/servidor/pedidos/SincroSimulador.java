@@ -88,17 +88,26 @@ public final class SincroSimulador {
      *  mano la arrastra): no se emparejan ni entran como nuevas; las arregla una persona. {@code protegidas}: ID_FILA de las lineas
      *  del ERP que aun no estan en la hoja (por crear) o de una marca repetida: nunca se cierran ni se les quita el IMEI.
      *  {@code pedidosPorEscribir}: Order id de los pedidos del ERP sin ninguna fila en la hoja todavia: se dejan en espera como
-     *  los pedidos cortados (C-1: un pedido de la hoja con el mismo numero no se funde con el del ERP). */
+     *  los pedidos cortados (C-1: un pedido de la hoja con el mismo numero no se funde con el del ERP). {@code ignoradas}: filas de
+     *  la hoja con la marca de una fila del ERP de un pedido cancelado con lapida aun no BORRADA: sus lineas no se miran en ningun
+     *  paso, como si no estuvieran (su A es la del numero soltado, que puede ser ya de un pedido de un script). */
     public record DelErp(Map<Integer, Integer> marcadas, Set<Integer> filasAmbiguas, Set<Integer> protegidas,
-                         Set<String> pedidosPorEscribir) {
+                         Set<String> pedidosPorEscribir, Set<Integer> ignoradas) {
         /** Sin filas del ERP: el plan de siempre. */
-        public static final DelErp NADA = new DelErp(Map.of(), Set.of(), Set.of(), Set.of());
+        public static final DelErp NADA = new DelErp(Map.of(), Set.of(), Set.of(), Set.of(), Set.of());
 
         public DelErp {
             marcadas = marcadas == null ? Map.of() : marcadas;
             filasAmbiguas = filasAmbiguas == null ? Set.of() : filasAmbiguas;
             protegidas = protegidas == null ? Set.of() : protegidas;
             pedidosPorEscribir = pedidosPorEscribir == null ? Set.of() : pedidosPorEscribir;
+            ignoradas = ignoradas == null ? Set.of() : ignoradas;
+        }
+
+        /** Sin filas de pedidos con lapida. */
+        public DelErp(Map<Integer, Integer> marcadas, Set<Integer> filasAmbiguas, Set<Integer> protegidas,
+                      Set<String> pedidosPorEscribir) {
+            this(marcadas, filasAmbiguas, protegidas, pedidosPorEscribir, Set.of());
         }
 
         /** Sin pedidos del ERP por escribir. */
@@ -214,9 +223,12 @@ public final class SincroSimulador {
         Map<String, Integer> filaDeNueva = new LinkedHashMap<>();
         List<Espera> enEspera = new ArrayList<>();
 
-        // 1. Lineas del cliente, de movil y con pedido, agrupadas por pedido y SKU en el orden del Sheet.
+        // 1. Lineas del cliente, de movil y con pedido, agrupadas por pedido y SKU en el orden del Sheet. Las de un pedido del ERP
+        // cancelado con lapida (aun en la hoja hasta que el volcador las borre) no se miran: ni hacen presente su pedido.
+        Set<Integer> ignoradas = delErp.ignoradas();
         Map<String, Map<String, List<Linea>>> porPedido = new LinkedHashMap<>();
         for (Linea l : lineas) {
+            if (ignoradas.contains(l.fila())) continue;
             if (!filtro.incluye(l.cliente())) continue;
             if (!esMovil(l.sku())) continue;
             if (l.orderId() == null || l.orderId().isBlank()) continue;

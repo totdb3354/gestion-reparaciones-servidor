@@ -58,15 +58,21 @@ public class SincroVentas implements ParticipanteSimulador {
     private final FilasDAO filasDao;
 
     /** Las marcas del ERP de una pasada de lectura (la de {@code tabla}): se buscan una vez y valen para toda la pasada.
-     *  {@code fallo}: la busqueda fallo; vale tambien para toda la pasada (no se vuelve a pedir). */
+     *  {@code filasDeLapida}: filas de la hoja con la marca de una fila (movil o complemento) de un pedido cancelado con lapida aun
+     *  no BORRADA; la lectura no las mira. {@code fallo}: la busqueda fallo; vale tambien para toda la pasada (no se vuelve a pedir). */
     private record MarcasDePasada(TablaHoja tabla, Map<Integer, Integer> marcadas, Set<Integer> filasAmbiguas,
-                                  Set<Integer> idFilaAmbiguas, boolean fallo) {
-        MarcasDePasada(TablaHoja tabla, Map<Integer, Integer> marcadas, Set<Integer> filasAmbiguas, Set<Integer> idFilaAmbiguas) {
-            this(tabla, marcadas, filasAmbiguas, idFilaAmbiguas, false);
+                                  Set<Integer> idFilaAmbiguas, Set<Integer> filasDeLapida, boolean fallo) {
+        MarcasDePasada(TablaHoja tabla, Map<Integer, Integer> marcadas, Set<Integer> filasAmbiguas, Set<Integer> idFilaAmbiguas,
+                       Set<Integer> filasDeLapida) {
+            this(tabla, marcadas, filasAmbiguas, idFilaAmbiguas, filasDeLapida, false);
         }
 
         static MarcasDePasada vacia(TablaHoja tabla) {
-            return new MarcasDePasada(tabla, Map.of(), Set.of(), Set.of(), false);
+            return new MarcasDePasada(tabla, Map.of(), Set.of(), Set.of(), Set.of(), false);
+        }
+
+        static MarcasDePasada fallida(TablaHoja tabla) {
+            return new MarcasDePasada(tabla, Map.of(), Set.of(), Set.of(), Set.of(), true);
         }
     }
 
@@ -130,6 +136,18 @@ public class SincroVentas implements ParticipanteSimulador {
         return marcasDe(tabla).filasAmbiguas();
     }
 
+    /** Las filas de la hoja de un pedido cancelado con lapida aun no BORRADA (moviles y complementos): la lectura no las mira. */
+    @Override public Set<Integer> filasIgnoradas(TablaHoja tabla) {
+        if (!respetaFilasDelErp()) return Set.of();
+        return marcasDe(tabla).filasDeLapida();
+    }
+
+    /** Las filas de pedidos con lapida de la pasada de {@code tabla} si ya se buscaron sus marcas sin fallo; si no, ninguna. */
+    private Set<Integer> filasDeLapidaDe(TablaHoja tabla) {
+        MarcasDePasada m = pasada;
+        return m != null && m.tabla() == tabla && !m.fallo() ? m.filasDeLapida() : Set.of();
+    }
+
     /** Las por crear y las de una marca repetida (de las marcas de la pasada en curso: se pide despues de {@link #filasMarcadas}).
      *  Si falla la base, falla: sin ellas la lectura no planifica. */
     @Override public Set<Integer> protegidas() {
@@ -162,10 +180,10 @@ public class SincroVentas implements ParticipanteSimulador {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 log.warn("Ventas: no se pudieron buscar las marcas del ERP en el Simulador: {}", e.getClass().getSimpleName());
-                m = new MarcasDePasada(tabla, Map.of(), Set.of(), Set.of(), true);
+                m = MarcasDePasada.fallida(tabla);
             } catch (IOException | RuntimeException e) {
                 log.warn("Ventas: no se pudieron buscar las marcas del ERP en el Simulador: {}", e.getClass().getSimpleName());
-                m = new MarcasDePasada(tabla, Map.of(), Set.of(), Set.of(), true);
+                m = MarcasDePasada.fallida(tabla);
             }
             pasada = m;
         }
@@ -184,6 +202,12 @@ public class SincroVentas implements ParticipanteSimulador {
         // La marca de una fila ya BORRADA solo puede venir de una copia hecha a mano: la fila de la hoja se salta como una ambigua
         // (ni se empareja ni entra como nueva, que reservaria un movil). Su ID_FILA ya esta cerrada: no hace falta protegerla.
         Set<Integer> borradas = dao.vfilasBorradas(ids);
+        // Las de un pedido cancelado con lapida aun no BORRADA (moviles y complementos): siguen en la hoja con la A del numero que
+        // solto, que ya puede ser de un pedido de un script; la lectura no las mira en ningun paso hasta que el volcador las borre.
+        Set<Integer> deLapida = dao.vfilasDeLapida(ids);
+        Set<Integer> filasDeLapida = new HashSet<>();
+        for (var e : marcas.filas().entrySet()) if (deLapida.contains(e.getKey())) filasDeLapida.add(e.getValue());
+        for (var e : marcas.ambiguas().entrySet()) if (deLapida.contains(e.getKey())) filasDeLapida.addAll(e.getValue());
         // Una fila con mas de una marca (de dos ID_VFILA) tampoco se sabe de quien es: ambigua, y sus filas del ERP protegidas.
         Map<Integer, List<Integer>> vfilasPorFila = new HashMap<>();
         for (var e : marcas.filas().entrySet()) vfilasPorFila.computeIfAbsent(e.getValue(), k -> new ArrayList<>()).add(e.getKey());
@@ -223,7 +247,10 @@ public class SincroVentas implements ParticipanteSimulador {
             log.warn("Ventas: {} fila(s) del Simulador con una marca del ERP repetida; no se tocan", repetidas);
         if (!filasDeBorradas.isEmpty())
             log.warn("Ventas: {} fila(s) del Simulador con la marca de una fila ya borrada (¿copiada?); no se tocan", filasDeBorradas.size());
-        return new MarcasDePasada(tabla, Map.copyOf(marcadas), Set.copyOf(filasAmbiguas), Set.copyOf(idFilaAmbiguas));
+        if (!filasDeLapida.isEmpty())
+            log.debug("Ventas: {} fila(s) del Simulador de un pedido cancelado con lápida; la lectura no las mira", filasDeLapida.size());
+        return new MarcasDePasada(tabla, Map.copyOf(marcadas), Set.copyOf(filasAmbiguas), Set.copyOf(idFilaAmbiguas),
+                Set.copyOf(filasDeLapida));
     }
 
     /** La mayor A de la tabla con solo cifras (1 a 9; sin contar los espacios alrededor). */
@@ -321,11 +348,15 @@ public class SincroVentas implements ParticipanteSimulador {
             repetidas.forEach(porHuella::remove);
             log.warn("Ventas: {} huella(s) repetida(s) en el Simulador; se ignoran", repetidas.size());
         }
-        Map<Integer, String> huellas = huellas(lineas);
         // Como el plan: una linea con marca del ERP es la de su ID_FILA (si es de su pedido); una con marca ambigua no se compara;
         // las demas, por huella, sin las filas que ya tienen su linea por la marca. Misma busqueda de marcas que el resto de la pasada.
+        // Las de un pedido con lapida no se comparan; si cuentan para el orden por SKU, que es la posicion en la hoja tal como esta
+        // (la misma que cuenta el volcador con PlanVolcado: si no, escribiria en la fila equivocada mientras sigan en la hoja).
+        Map<Integer, String> huellas = huellas(lineas);
         MarcasDePasada marcas = marcasDe(tabla);
-        Map<Integer, EstadoLinea> porMarca = porMarca(lineas, filtro, marcas, porId);
+        List<SincroSimulador.Linea> miradas = marcas.filasDeLapida().isEmpty() ? lineas
+                : lineas.stream().filter(l -> !marcas.filasDeLapida().contains(l.fila())).toList();
+        Map<Integer, EstadoLinea> porMarca = porMarca(miradas, filtro, marcas, porId);
         Set<Integer> conLineaPorMarca = new HashSet<>();
         for (EstadoLinea e : porMarca.values()) conLineaPorMarca.add(e.idFila());
         // por huella nunca a una fila protegida (por crear o de una marca doble): el plan no la empareja por huella
@@ -334,7 +365,8 @@ public class SincroVentas implements ParticipanteSimulador {
         List<SincroSimulador.Linea> r = new ArrayList<>(lineas.size());
         for (SincroSimulador.Linea l : lineas) {
             EstadoLinea e = null;
-            if (trabajable(l, filtro) && !cortados.contains(l.orderId().strip()) && !marcas.filasAmbiguas().contains(l.fila())) {
+            if (trabajable(l, filtro) && !cortados.contains(l.orderId().strip()) && !marcas.filasAmbiguas().contains(l.fila())
+                    && !marcas.filasDeLapida().contains(l.fila())) {
                 e = porMarca.get(l.fila());
                 if (e == null) {
                     e = porHuella.get(huellas.get(l.fila()));
@@ -396,6 +428,10 @@ public class SincroVentas implements ParticipanteSimulador {
         List<TablaHoja.Fila> filas = new ArrayList<>(tabla.filas());
         filas.sort(Comparator.comparingInt(TablaHoja.Fila::numero));
         Map<String, List<Leida>> porPedido = new LinkedHashMap<>();
+        // Las filas de un pedido del ERP cancelado con lapida (moviles y complementos, aun en la hoja hasta que el volcador las borre)
+        // no son del pedido que hoy tiene ese numero: ni le dan la cabecera ni sus complementos. Si cuentan para el orden por SKU, que
+        // es la posicion en la hoja tal como esta (la misma que cuenta el volcador para encontrar la fila por huella).
+        Set<Integer> deLapida = filasDeLapidaDe(tabla);
         // el orden por SKU se cuenta como en antesDePlanificar: todas las filas del pedido, sea cual sea el cliente
         Map<String, Integer> cuenta = new HashMap<>();
         Map<Integer, Integer> ordenSku = new HashMap<>();
@@ -412,7 +448,7 @@ public class SincroVentas implements ParticipanteSimulador {
         for (TablaHoja.Fila f : filas) {
             String orderId = TablaHoja.texto(tabla.celda(f, "Order id"));
             String cliente = TablaHoja.texto(tabla.celda(f, "Cliente"));
-            if (!conPedido(orderId) || !filtro.incluye(cliente)) continue;
+            if (!conPedido(orderId) || !filtro.incluye(cliente) || deLapida.contains(f.numero())) continue;
             if (marcadas.containsKey(f.numero()) && !filaAId.containsKey(f.numero())) continue;
             porPedido.computeIfAbsent(orderId.strip(), k -> new ArrayList<>())
                     .add(new Leida(f, orderId.strip(), cliente, TablaHoja.texto(tabla.celda(f, "SKU"))));

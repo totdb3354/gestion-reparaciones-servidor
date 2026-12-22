@@ -402,6 +402,23 @@ class VentasDAOTest {
         assertTrue(dao.idFilaDeVFila(List.of()).isEmpty());
     }
 
+    /** Lápida: las Venta_fila aún no BORRADA de un pedido cancelado cuyo ORDER_ID es su lápida (móviles y complementos). */
+    @Test void vfilasDeLapidaSonLasNoBorradasDeUnPedidoCanceladoConLapida() {
+        when(jdbc.queryForList(startsWith("SELECT f.ID_VFILA FROM Venta_fila f JOIN Venta_pedido v"), eq(Integer.class), any(Object[].class)))
+                .thenReturn(List.of(31));
+        assertEquals(java.util.Set.of(31), dao.vfilasDeLapida(List.of(31, 32)));
+        String sql = String.format(VentasDAO.SQL_VFILAS_DE_LAPIDA, "?,?");
+        assertTrue(sql.contains("f.ESTADO <> 'BORRADA'"), sql);
+        assertTrue(sql.contains("v.CANCELADO_EN IS NOT NULL"), sql);
+        assertTrue(sql.contains("v.ORDER_ID LIKE CONCAT('%cancelado-', v.ID_VENTA)"), sql);
+        assertTrue(sql.endsWith("f.ID_VFILA IN (?,?)"), sql);
+        // la lápida de VentasDAO.lapida (con número o sin él) acaba siempre en «cancelado-ID_VENTA»
+        assertTrue(VentasDAO.lapida("7001", 4).endsWith("cancelado-4"));
+        assertTrue(VentasDAO.lapida("123456789012345678901234567890", 4).endsWith("cancelado-4"));
+        assertTrue(dao.vfilasDeLapida(List.of()).isEmpty());
+        verify(jdbc, times(1)).queryForList(anyString(), eq(Integer.class), any(Object[].class));
+    }
+
     @Test void idFilasDelErpSonLasQueTienenVentaFila() {
         when(jdbc.queryForList(startsWith("SELECT DISTINCT ID_FILA FROM Venta_fila WHERE ID_FILA IN"), eq(Integer.class), any(Object[].class)))
                 .thenReturn(List.of(900));

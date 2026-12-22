@@ -179,6 +179,11 @@ public class VentasDAO {
             + " ON l.ID_FILA = p.ID_FILA WHERE p.ID_FILA IN (%s)";
     static final String SQL_IDFILAS_QUITADAS = "SELECT ID_FILA FROM Venta_fila WHERE ESTADO IN ('BORRAR', 'BORRADA') AND ID_FILA IN (%s)";
     static final String SQL_VFILAS_BORRADAS = "SELECT ID_VFILA FROM Venta_fila WHERE ESTADO = 'BORRADA' AND ID_VFILA IN (%s)";
+    /** Las Venta_fila aún no BORRADA de un pedido cancelado que soltó su número (su ORDER_ID es la {@link #lapida}: acaba en
+     *  «cancelado-ID_VENTA»). Plantilla para String.format: el %% es el comodín del LIKE. */
+    static final String SQL_VFILAS_DE_LAPIDA = "SELECT f.ID_VFILA FROM Venta_fila f JOIN Venta_pedido v ON v.ID_VENTA = f.ID_VENTA"
+            + " WHERE f.ESTADO <> 'BORRADA' AND v.CANCELADO_EN IS NOT NULL AND v.ORDER_ID LIKE CONCAT('%%cancelado-', v.ID_VENTA)"
+            + " AND f.ID_VFILA IN (%s)";
     // Lo que pide una persona (quitar, cambiar) vuelve a intentarse desde cero: sin conflicto ni ultimo error.
     static final String SQL_QUERER_BORRAR = "UPDATE Venta_fila SET ESTADO = 'BORRAR', PENDIENTE_DESDE = COALESCE(PENDIENTE_DESDE, ?),"
             + " INTENTOS = 0, ULTIMO_INTENTO = NULL, CONFLICTO_EN = NULL, CONFLICTO_HOJA = NULL, CONFLICTO_COL = NULL, ULTIMO_ERROR = NULL,"
@@ -555,6 +560,17 @@ public class VentasDAO {
         if (idsVFila == null || idsVFila.isEmpty()) return r;
         for (List<Integer> tanda : FilasDAO.trozos(new ArrayList<>(new LinkedHashSet<>(idsVFila))))
             r.addAll(jdbc.queryForList(String.format(SQL_VFILAS_BORRADAS, FilasDAO.marcas(tanda.size())), Integer.class, tanda.toArray()));
+        return r;
+    }
+
+    /** De esos ID_VFILA, los de un pedido cancelado con lápida (soltó su número) que aún no están BORRADA: sus filas siguen en la
+     *  hoja con la A del número soltado hasta que el volcador las borre, y la lectura no las mira (ni móviles ni complementos).
+     *  Sin ids, sin consulta. */
+    public Set<Integer> vfilasDeLapida(Collection<Integer> idsVFila) {
+        Set<Integer> r = new LinkedHashSet<>();
+        if (idsVFila == null || idsVFila.isEmpty()) return r;
+        for (List<Integer> tanda : FilasDAO.trozos(new ArrayList<>(new LinkedHashSet<>(idsVFila))))
+            r.addAll(jdbc.queryForList(String.format(SQL_VFILAS_DE_LAPIDA, FilasDAO.marcas(tanda.size())), Integer.class, tanda.toArray()));
         return r;
     }
 

@@ -522,6 +522,30 @@ class SincroVentasTest {
         assertEquals(Set.of(), s.protegidas());
     }
 
+    /** Lápida: las filas con la marca de una fila (móvil o complemento) de un pedido cancelado con lápida aún no BORRADA son
+     *  ignoradas (también las de una marca repetida); las demás marcas, las de un pedido vivo por borrar incluidas, siguen igual. */
+    @Test void lasFilasDeUnPedidoConLapidaSonIgnoradas() throws Exception {
+        SincroVentas s = conHojas(true);
+        TablaHoja t = tabla(fila(2, "6605", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""));
+        when(hojaEscritura.idPestana(any(), any())).thenReturn(0);
+        // 11 móvil y 13 complemento de un pedido con lápida, 14 repetida de ese pedido; 12 móvil de un pedido vivo
+        when(hojaEstructura.marcas("hoja-de-prueba", 0)).thenReturn(new Marcas(Map.of(11, 5, 12, 6, 13, 7), Map.of(14, List.of(8, 9))));
+        when(dao.idFilaDeVFila(any())).thenReturn(Map.of(11, 101, 12, 102, 14, 104));
+        when(dao.vfilasDeLapida(any())).thenReturn(Set.of(11, 13, 14));
+        assertEquals(Set.of(5, 7, 8, 9), s.filasIgnoradas(t));
+        assertEquals(Map.of(5, 101, 6, 102), s.filasMarcadas(t));
+        verify(dao).vfilasDeLapida(Set.of(11, 12, 13, 14));
+        verify(hojaEstructura, times(1)).marcas(any(), anyInt());
+    }
+
+    /** Sin respetar las filas del ERP (fase 2 apagada y ninguna viva) no se buscan: ninguna ignorada. */
+    @Test void sinRespetarLasFilasDelErpNingunaIgnorada() {
+        SincroVentas s = conHojas(false);
+        when(dao.hayFilasDelErpVivas()).thenReturn(false);
+        assertEquals(Set.of(), s.filasIgnoradas(tabla(fila(2, "6605", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""))));
+        verify(dao, never()).vfilasDeLapida(any());
+    }
+
     /** Arreglo del aviso 1 (Task 7): una fila por borrar (BORRAR, aun en la hoja; su Pedido_fila sigue viva) sigue emparejando por
      *  su marca: mientras el volcador no la borra no entra como nueva. Solo cuentan las BORRADA. */
     @Test void unaFilaPorBorrarSigueEmparejandoPorSuMarca() throws Exception {

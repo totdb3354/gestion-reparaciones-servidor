@@ -46,6 +46,14 @@ public interface ParticipanteSimulador {
         return Set.of();
     }
 
+    /** Filas de la hoja con la marca de una fila del ERP de un pedido cancelado con lápida (soltó su número) aún no BORRADA (moviles
+     *  y complementos): siguen en la hoja con la A del número soltado hasta que el volcador las borre y no son del pedido que hoy
+     *  tiene ese número. La lectura no las mira en ningun paso. De la misma busqueda que {@link #filasMarcadas} (si falla, lanza
+     *  igual). Vacio si no {@link #respetaFilasDelErp()}. */
+    default Set<Integer> filasIgnoradas(TablaHoja tabla) {
+        return Set.of();
+    }
+
     /** ID_FILA de las lineas del ERP que aun no estan en la hoja (por crear) y de las de una marca repetida: no se emparejan por
      *  huella ni se cierran. Se pide despues de {@link #filasMarcadas} y de leer las filas existentes, en la misma pasada. Vacio si no
      *  {@link #respetaFilasDelErp()}. */

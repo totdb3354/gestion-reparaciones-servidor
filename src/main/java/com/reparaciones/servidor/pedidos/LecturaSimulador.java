@@ -147,7 +147,8 @@ public class LecturaSimulador {
                 // Las marcas del ERP, con la misma tabla y dentro de la misma exclusiva (una busqueda por pasada). Sin ellas no se
                 // sabe que fila de la hoja es cada linea del ERP: la pasada para, como el volcador.
                 try {
-                    delErp = new SincroSimulador.DelErp(participante.filasMarcadas(t), participante.filasAmbiguas(t), Set.of());
+                    delErp = new SincroSimulador.DelErp(participante.filasMarcadas(t), participante.filasAmbiguas(t), Set.of(),
+                            Set.of(), participante.filasIgnoradas(t));
                 } catch (RuntimeException e) {
                     log.warn("Pedidos: fallo de ventas al buscar sus marcas en el Simulador: {}", e.getClass().getSimpleName());
                     desaparecidasAntes = Set.of();
@@ -196,7 +197,7 @@ public class LecturaSimulador {
                 : SincroSimulador.FiltroClientes.uno(cliente);
         Set<String> pedidos = new LinkedHashSet<>();
         for (SincroSimulador.Linea l : lineas)
-            if (l.orderId() != null && !l.orderId().isBlank() && filtro.incluye(l.cliente()))
+            if (l.orderId() != null && !l.orderId().isBlank() && filtro.incluye(l.cliente()) && !delErp.ignoradas().contains(l.fila()))
                 pedidos.add(l.orderId().strip());
         List<FilaPedido> existentes = dao.deSimulador(pedidos);
         if (filasDelErp) {
@@ -204,7 +205,7 @@ public class LecturaSimulador {
             // el plan podria cerrarlas: mejor no planificar esta pasada.
             try {
                 delErp = new SincroSimulador.DelErp(delErp.marcadas(), delErp.filasAmbiguas(), participante.protegidas(),
-                        participante.pedidosPorEscribir());
+                        participante.pedidosPorEscribir(), delErp.ignoradas());
             } catch (RuntimeException e) {
                 log.warn("Pedidos: fallo de ventas al buscar sus filas por crear en el Simulador: {}", e.getClass().getSimpleName());
                 desaparecidasAntes = Set.of();

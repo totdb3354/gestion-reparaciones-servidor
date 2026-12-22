@@ -524,6 +524,22 @@ class SincroSimuladorTest {
         assertTrue(p.cerrar().isEmpty() && p.insertar().isEmpty(), p.toString());
     }
 
+    /** Lápida: una linea ignorada (de un pedido del ERP cancelado con lapida) no se mira en ningun paso: con el pedido de un script
+     *  que ya existe no se empareja con su fila (aunque sea del mismo SKU) ni entra como posicion sobrante; sola, no da de alta ni
+     *  hace presente su pedido (el paso 4 lo trata como ausente). */
+    @Test void unaLineaIgnoradaNoSeMiraEnNingunPaso() {
+        List<SincroSimulador.Linea> lineas = List.of(linea(100, "7030", SKU, ""), linea(101, "7030", SKU, ""), linea(102, "7031", SKU, ""));
+        List<FilaPedido> erp = List.of(viva(1, "7030", SKU, 1));
+        var p = SincroSimulador.de(lineas, erp, SincroSimulador.FiltroClientes.uno("Cli"), HOY, 14, 0, LocalDate.MIN,
+                new SincroSimulador.DelErp(Map.of(100, 9), Set.of(), Set.of(), Set.of(), Set.of(100, 102)));
+        assertEquals(Map.of(101, 1), p.emparejadas());
+        assertTrue(p.insertar().isEmpty() && p.cerrar().isEmpty(), p.toString());
+        // la misma marca sin ignorar: como siempre, otro pedido → pasos de siempre (la 100 se empareja por orden y la 101 sobra)
+        var q = conErp(lineas, erp, Map.of(100, 9), Set.of(), Set.of());
+        assertEquals(Map.of(100, 1), q.emparejadas());
+        assertEquals(List.of("7030", "7031"), q.insertar().stream().map(FilaPedido::pedido).toList());
+    }
+
     /** Una marca hacia una fila cerrada sin IMEI no empareja (como en los pasos de siempre): la linea entra como nueva. */
     @Test void unaMarcaHaciaUnaCerradaSinImeiNoEmpareja() {
         var p = conErp(List.of(linea(100, "7010", SKU, "")), List.of(cerrada(1, "7010", SKU, 1, null)), Map.of(100, 1), Set.of(),

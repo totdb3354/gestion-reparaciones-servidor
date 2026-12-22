@@ -113,6 +113,17 @@ class SimuladorFase2ParejasTest {
             return r;
         }
 
+        /** Las del pedido del ERP si está cancelado con lápida y aún no BORRADA. */
+        @Override public java.util.Set<Integer> vfilasDeLapida(Collection<Integer> idsVFila) {
+            java.util.Set<Integer> r = new java.util.LinkedHashSet<>();
+            if (!erpCancelado || VentasDAO.numeroDeLapida(erpNumero) == null) return r;
+            for (Integer v : idsVFila) {
+                VentaFila f = erpFilas.get(v);
+                if (f != null && f.estado() != VentaFila.EstadoFila.BORRADA) r.add(v);
+            }
+            return r;
+        }
+
         @Override public java.util.Set<String> pedidosErpPorEscribir() { return java.util.Set.copyOf(porEscribir); }
         @Override public java.util.Set<Integer> filasPorCrear() { return java.util.Set.copyOf(porCrear); }
 
@@ -128,7 +139,9 @@ class SimuladorFase2ParejasTest {
             cabeceras.put(c.orderId(), c.cliente());
             return 4;
         }
-        @Override public void guardarComplementos(int idVenta, List<Complemento> lista) {}
+        /** ID_VENTA → los complementos que guardó la lectura (la lista entera, como la base). */
+        final Map<Integer, List<Complemento>> complementos = new LinkedHashMap<>();
+        @Override public void guardarComplementos(int idVenta, List<Complemento> lista) { complementos.put(idVenta, List.copyOf(lista)); }
         @Override public void guardarLinea(int idVenta, LineaLeida l, String lHoja, boolean okHoja) {
             EstadoLinea e = lineas.get(l.idFila());
             if (e == null) lineas.put(l.idFila(), new EstadoLinea(l.idFila(), idVenta, "6605", l.sku(), l.ordenSku(), lHoja, okHoja,
@@ -455,5 +468,111 @@ class SimuladorFase2ParejasTest {
         verify(filasDao, never()).cerrarSimulador(anyInt(), any(), any());
         assertTrue(ventas.cabeceras.isEmpty(), ventas.cabeceras.toString());
         assertTrue(ventas.lineas.isEmpty(), ventas.lineas.toString());
+    }
+
+    /** Una fila de la hoja con un complemento. */
+    private void complemento(int n, String cliente, String sku) {
+        Object[] v = new Object[19];
+        v[0] = "6605"; v[1] = "X"; v[2] = "Transferencia"; v[3] = "14/12/2026"; v[5] = cliente; v[6] = sku; v[7] = 1; v[8] = 7;
+        v[11] = "";
+        hoja.put(n, v);
+    }
+
+    /** Lápida (residuos de I-A): el 6605 del ERP con un móvil (fila 2, marca 31) y un complemento GLS24 (fila 3, marca 33) ya
+     *  insertados en la hoja sin confirmar; una persona lo cancela (lápida, sus Venta_fila a BORRAR) y el lector pasa antes que el
+     *  volcador. Un script escribe su propio 6605 (otro cliente) con un móvil del MISMO SKU (fila 4) y un complemento GLS72 (fila 5).
+     *  {@code scriptYaDentro}: el 6605 del script ya está en Pedido_fila (ID 100, posición 1) y en Venta_linea. */
+    private LecturaSimulador canceladoConMovilYComplementoMarcados(boolean scriptYaDentro) throws Exception {
+        String otro = "Cliente Dos SL";
+        filas.put(1, filaDe(1, "6605", CLIENTE, SKU, 1));
+        ventas.erpNumero = "6605";
+        ventas.erpCliente = CLIENTE;
+        ventas.erpFilas.put(31, new VentaFila(31, 9, "6605", 1, SKU, 1, 1, VentaFila.EstadoFila.CREAR, null, null, AHORA, 0, null));
+        ventas.erpFilas.put(33, new VentaFila(33, 9, "6605", null, "GLS24", 1, 2, VentaFila.EstadoFila.CREAR, null, null, AHORA, 0, null));
+        ventas.porEscribir.add("6605");
+        ventas.porCrear.add(1);
+        ventas.renombrarFilas = (antes, despues) -> filas.replaceAll((id, f) -> antes.equals(f.pedido())
+                ? filaDe(id, despues, f.plataforma(), f.sku(), f.posicion()) : f);
+        fila(2, "");
+        complemento(3, CLIENTE, "GLS24");
+        Object[] v = new Object[19];
+        v[0] = "6605"; v[1] = "X"; v[2] = "Transferencia"; v[3] = "14/12/2026"; v[5] = otro; v[6] = SKU; v[7] = 1; v[8] = 300;
+        v[11] = "";
+        hoja.put(4, v);
+        complemento(5, otro, "GLS72");
+        int[] siguiente = {scriptYaDentro ? 101 : 100};
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenAnswer(i -> tabla());
+        when(filasDao.deSimulador(any())).thenAnswer(i -> {
+            Collection<String> pedidos = i.getArgument(0);
+            return filas.values().stream().filter(f -> pedidos.contains(f.pedido())).collect(java.util.stream.Collectors.toList());
+        });
+        when(filasDao.porIds(any())).thenAnswer(i -> {
+            Collection<Integer> ids = i.getArgument(0);
+            return filas.values().stream().filter(f -> ids.contains(f.id())).collect(java.util.stream.Collectors.toList());
+        });
+        doAnswer(i -> {
+            for (FilaPedido f : i.<List<FilaPedido>>getArgument(0)) {
+                int id = siguiente[0]++;
+                filas.put(id, filaDe(id, f.pedido(), f.plataforma(), f.sku(), f.posicion()));
+            }
+            return null;
+        }).when(filasDao).insertar(anyList());
+        com.reparaciones.servidor.ventas.HojaEscritura escritura = mock(com.reparaciones.servidor.ventas.HojaEscritura.class);
+        com.reparaciones.servidor.ventas.HojaEstructura estructura = mock(com.reparaciones.servidor.ventas.HojaEstructura.class);
+        when(escritura.idPestana(any(), any())).thenReturn(7);
+        when(estructura.marcas(any(), anyInt())).thenReturn(new com.reparaciones.servidor.ventas.Marcas(Map.of(31, 2, 33, 3), Map.of()));
+        AjustesVentas ajustes = new AjustesVentas(true, "Reventa Dos SL", "Marketplace B2B SL", "hoja-de-prueba", "Registro actividad");
+        SincroVentas sincro = new SincroVentas(ajustes, ventas, sheets, new com.reparaciones.servidor.ventas.CerrojoSimulador(),
+                escritura, estructura, filasDao);
+        AltaPedidos alta = new AltaPedidos(ventas, filasDao, mock(NsysDAO.class), sincro, ajustes, mock(PlatformTransactionManager.class));
+        assertEquals(0, alta.cancelar("6605", 3));
+        assertNotEquals("6605", ventas.erpNumero);
+        assertEquals(VentaFila.EstadoFila.BORRAR, ventas.erpFilas.get(33).estado());
+        if (scriptYaDentro) {
+            // después de cancelar: la lápida solo renombra las Pedido_fila del pedido del ERP
+            filas.put(100, filaDe(100, "6605", otro, SKU, 1));
+            ventas.lineas.put(100, new EstadoLinea(100, 4, "6605", SKU, 1, "", false, null, null, null, null, 0, null, null, null));
+        }
+        return new LecturaSimulador(sheets, filasDao, true, "hoja-de-prueba", "Registro actividad", "", 14, 5000, sincro);
+    }
+
+    private List<String> complementosDelScript() {
+        return ventas.complementos.getOrDefault(4, List.of()).stream().map(VentasDAO.Complemento::sku).toList();
+    }
+
+    /** Lápida (a): el 6605 del script ya existe (paso 3). Las filas marcadas del pedido cancelado no se emparejan con las suyas ni
+     *  entran como posiciones sobrantes, y su complemento no pasa al del script: el script se queda con lo suyo. */
+    @Test void lasFilasMarcadasDeUnPedidoConLapidaNoTocanElPedidoDelScriptQueYaExiste() throws Exception {
+        LecturaSimulador lectura = canceladoConMovilYComplementoMarcados(true);
+
+        for (int i = 1; i <= 2; i++) {
+            assertNull(lectura.pasada(AHORA.plusMinutes(2L * i)));
+            List<FilaPedido> del6605 = filas.values().stream().filter(f -> "6605".equals(f.pedido())).toList();
+            assertEquals(List.of(100), del6605.stream().map(FilaPedido::id).toList(), "lectura " + i + ": solo su posición: " + del6605);
+            assertTrue(filas.get(100).viva());
+            verify(filasDao, never()).insertar(anyList());
+            verify(filasDao, never()).cerrarSimulador(anyInt(), any(), any());
+            // el orden por SKU es la posición en la hoja tal como está (la fila 2 sigue ahí hasta que el volcador la borre), la misma
+            // que cuenta el volcador para encontrar la fila por huella
+            assertEquals(2, ventas.lineas.get(100).ordenSku(), "lectura " + i + ": la segunda de su SKU en la hoja");
+            assertNull(ventas.lineas.get(100).conflictoEn());
+            assertEquals("Cliente Dos SL", ventas.cabeceras.get("6605"));
+            assertEquals(List.of("GLS72"), complementosDelScript(), "lectura " + i + ": solo su complemento");
+        }
+    }
+
+    /** Lápida (b): el 6605 del script es nuevo (paso 2): entra solo su móvil, con su cliente en la cabecera y solo su complemento. */
+    @Test void elComplementoMarcadoDeUnPedidoConLapidaNoPasaAlPedidoNuevoDelScript() throws Exception {
+        LecturaSimulador lectura = canceladoConMovilYComplementoMarcados(false);
+
+        assertNull(lectura.pasada(AHORA.plusMinutes(2)));
+        List<FilaPedido> nuevas = filas.values().stream().filter(f -> f.id() >= 100).toList();
+        assertEquals(1, nuevas.size(), "solo la línea del script: " + nuevas);
+        assertEquals("6605", nuevas.get(0).pedido());
+        assertEquals(1, nuevas.get(0).posicion());
+        assertEquals(List.of("GLS72"), complementosDelScript());
+        assertEquals("Cliente Dos SL", ventas.cabeceras.get("6605"));
+        assertEquals(2, ventas.lineas.get(nuevas.get(0).id()).ordenSku(), "la posición en la hoja tal como está, como el volcador");
+        verify(filasDao, never()).cerrarSimulador(anyInt(), any(), any());
     }
 }
