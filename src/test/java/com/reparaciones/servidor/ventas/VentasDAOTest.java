@@ -298,11 +298,16 @@ class VentasDAOTest {
         verify(jdbc).query(contains("FROM Venta_pedido WHERE ORDER_ID = ?"), any(RowMapper.class), eq("6605"));
     }
 
+    /** Minor-5 (2.ª ronda): cuenta las líneas y también las filas del ERP (Venta_fila) pendientes, sin conflicto ni error final, de
+     *  antes del límite; como el recuento de pendientes, una línea cuya fila del ERP está en conflicto (salvo en la L o la M) no
+     *  cuenta. */
     @Test void pendientesViejasCuentaLasPendientesSinConflictoDeAntesDelLimite() {
         when(jdbc.queryForObject(anyString(), eq(Integer.class), any(Object[].class))).thenReturn(3);
         assertEquals(3, dao.pendientesViejas(AHORA));
-        verify(jdbc).queryForObject("SELECT COUNT(*) FROM Venta_linea WHERE PENDIENTE_DESDE IS NOT NULL AND CONFLICTO_EN IS NULL"
-                + " AND INTENTOS < 10 AND PENDIENTE_DESDE < ?", Integer.class, Timestamp.valueOf(AHORA));
+        verify(jdbc).queryForObject("SELECT (SELECT COUNT(*) FROM Venta_linea l WHERE l.PENDIENTE_DESDE IS NOT NULL AND l.CONFLICTO_EN IS NULL"
+                + " AND l.INTENTOS < 10" + VentasDAO.SIN_FILA_EN_CONFLICTO + " AND l.PENDIENTE_DESDE < ?)"
+                + " + (SELECT COUNT(*) FROM Venta_fila f WHERE f.PENDIENTE_DESDE IS NOT NULL AND f.CONFLICTO_EN IS NULL AND f.INTENTOS < 10"
+                + " AND f.PENDIENTE_DESDE < ?)", Integer.class, Timestamp.valueOf(AHORA), Timestamp.valueOf(AHORA));
     }
 
     @Test void existePedidoMiraLaCabecera() {

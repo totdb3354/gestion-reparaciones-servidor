@@ -132,8 +132,12 @@ public class VentasDAO {
             + " FROM Venta_linea l JOIN Venta_pedido v ON v.ID_VENTA = l.ID_VENTA WHERE l.ID_VENTA IN (%s) ORDER BY l.ID_VENTA, l.ID_FILA";
     static final String SQL_COMPLEMENTOS_DE = "SELECT ID_VENTA, ORDEN, SKU, CANTIDAD, PRECIO FROM Venta_complemento WHERE ID_VENTA IN (%s)"
             + " ORDER BY ID_VENTA, ORDEN";
-    static final String SQL_PENDIENTES_VIEJAS = "SELECT COUNT(*) FROM Venta_linea WHERE PENDIENTE_DESDE IS NOT NULL AND CONFLICTO_EN IS NULL"
-            + " AND INTENTOS < " + MAX_INTENTOS + " AND PENDIENTE_DESDE < ?";
+    /** Las lineas y las filas del ERP (Venta_fila) en la cola desde antes de un limite, sin conflicto ni error final (como
+     *  {@link #SQL_CONTAR_PENDIENTES}): una fila del ERP que no llega a la hoja tambien avisa (Minor-5). Dos parametros: el limite. */
+    static final String SQL_PENDIENTES_VIEJAS = "SELECT (SELECT COUNT(*) FROM Venta_linea l WHERE l.PENDIENTE_DESDE IS NOT NULL"
+            + " AND l.CONFLICTO_EN IS NULL AND l.INTENTOS < " + MAX_INTENTOS + SIN_FILA_EN_CONFLICTO + " AND l.PENDIENTE_DESDE < ?)"
+            + " + (SELECT COUNT(*) FROM Venta_fila f WHERE f.PENDIENTE_DESDE IS NOT NULL AND f.CONFLICTO_EN IS NULL AND f.INTENTOS < "
+            + MAX_INTENTOS + " AND f.PENDIENTE_DESDE < ?)";
 
     // ---- Entrega 2: filas que crea el ERP (Venta_fila) ----
     static final String SQL_CREAR_PEDIDO_ERP = "INSERT INTO Venta_pedido (ORDER_ID, CLIENTE, FECHA, ORIGEN, CREADO_USU, VISTO_EN)"
@@ -416,9 +420,9 @@ public class VentasDAO {
         return cargar(SQL_PEDIDOS + "ID_VENTA = ?", idVenta);
     }
 
-    /** Lineas pendientes de volcar (sin conflicto) desde antes de {@code limite}. */
+    /** Lineas y filas del ERP pendientes de llevar a la hoja (sin conflicto ni error final) desde antes de {@code limite}. */
     public int pendientesViejas(LocalDateTime limite) {
-        Integer n = jdbc.queryForObject(SQL_PENDIENTES_VIEJAS, Integer.class, ts(limite));
+        Integer n = jdbc.queryForObject(SQL_PENDIENTES_VIEJAS, Integer.class, ts(limite), ts(limite));
         return n == null ? 0 : n;
     }
 
