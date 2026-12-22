@@ -96,14 +96,15 @@ public final class Vistas {
         return f.memo("k6:taller", () -> Indicadores.kpi(f, Indicadores.taller(), sel(f.calendario().seisMeses())));
     }
 
-    private static List<TecnicoEst> deGrupo(Foto f, String g) {
-        return f.tecnicos().values().stream().filter(t -> g.equals(t.papel().grupo()))
+    /** Los del Taller (un solo equipo: spec 2026-12-17-carga-por-puntos D12), por nombre. */
+    private static List<TecnicoEst> delEquipo(Foto f) {
+        return f.tecnicos().values().stream().filter(t -> t.papel().cuentaEnEquipo())
                 .sorted(Comparator.comparing(TecnicoEst::nombre)).toList();
     }
 
-    private static List<TecnicoEst> conPapel(Foto f, Papel... papeles) {
-        Set<Papel> s = EnumSet.copyOf(Arrays.asList(papeles));
-        return f.tecnicos().values().stream().filter(t -> s.contains(t.papel()))
+    /** Los del apoyo, por nombre. */
+    private static List<TecnicoEst> delApoyo(Foto f) {
+        return f.tecnicos().values().stream().filter(t -> t.papel() == Papel.APOYO)
                 .sorted(Comparator.comparing(TecnicoEst::nombre)).toList();
     }
 
@@ -172,7 +173,7 @@ public final class Vistas {
         piezas.put(Calibracion.CLAVE, () -> Calibracion.calcular(f));
         piezas.put(Anotacion.CLAVE, () -> Anotacion.calcular(f));
         for (TecnicoEst t : f.tecnicos().values())
-            if (t.papel().cuentaEnRitmo()) piezas.put(Referencias.claveObjetivo(t.idTec()), () -> Referencias.objetivo(f, t.idTec()));
+            if (t.papel().cuentaEnEquipo()) piezas.put(Referencias.claveObjetivo(t.idTec()), () -> Referencias.objetivo(f, t.idTec()));
         List<Future<?>> mandadas = new ArrayList<>();
         piezas.forEach((clave, calculo) -> {
             if (f.memo().containsKey(clave)) return;
@@ -208,22 +209,22 @@ public final class Vistas {
         Kpi taller = Indicadores.kpi(f, Indicadores.taller(), s), ref = Indicadores.kpi(f, Indicadores.taller(), sRef);
         List<GrupoVista> grupos = new ArrayList<>();
         List<String> sinTrabajo = new ArrayList<>();
-        for (String g : Indicadores.ORDEN_GRUPOS) {
-            List<FilaTec> filas = new ArrayList<>();
-            for (TecnicoEst t : deGrupo(f, g)) {
-                Kpi k = Indicadores.kpi(f, Indicadores.tecnico(f, t.idTec()), s);
-                if (k.telefonosTotal() == 0 && k.puntos() == 0) {
-                    boolean trabaja = f.horarios().de(t.idTec(), fecha).franjaDe(fecha.getDayOfWeek()) != null;
-                    if (trabaja && t.activo() && !f.festivos().containsKey(fecha)) sinTrabajo.add(t.nombre());
-                    continue;
-                }
-                filas.add(fila(f, t, k, Indicadores.kpi(f, Indicadores.tecnico(f, t.idTec()), sRef), Calendario.Tipo.DIA, false));
+        List<FilaTec> filas = new ArrayList<>();
+        for (TecnicoEst t : delEquipo(f)) {
+            Kpi k = Indicadores.kpi(f, Indicadores.tecnico(f, t.idTec()), s);
+            if (k.telefonosTotal() == 0 && k.puntos() == 0) {
+                boolean trabaja = f.horarios().de(t.idTec(), fecha).franjaDe(fecha.getDayOfWeek()) != null;
+                if (trabaja && t.activo() && !f.festivos().containsKey(fecha)) sinTrabajo.add(t.nombre());
+                continue;
             }
-            if (!filas.isEmpty()) grupos.add(new GrupoVista("grupo:" + g, Indicadores.GRUPOS.get(g), filas,
-                    Indicadores.kpi(f, Indicadores.grupo(f, g), s), Indicadores.kpi(f, Indicadores.grupo(f, g), sRef), null));
+            filas.add(fila(f, t, k, Indicadores.kpi(f, Indicadores.tecnico(f, t.idTec()), sRef), Calendario.Tipo.DIA, false));
         }
+        // el equipo como un solo grupo «Taller»; sin nadie del taller con trabajo ese día, sin grupo (como antes)
+        Ambito eq = Indicadores.equipo(f);
+        if (!filas.isEmpty()) grupos.add(new GrupoVista(eq.id(), eq.nombre(), filas, Indicadores.kpi(f, eq, s),
+                Indicadores.kpi(f, eq, sRef), null));
         List<FilaTec> apoyo = new ArrayList<>();
-        for (TecnicoEst t : conPapel(f, Papel.APOYO)) {
+        for (TecnicoEst t : delApoyo(f)) {
             Kpi k = Indicadores.kpi(f, Indicadores.tecnico(f, t.idTec()), s);
             if (k.telefonosTotal() > 0) apoyo.add(new FilaTec(t.idTec(), t.nombre(), t.papel().name(), k, null, null, null, null, null));
         }
@@ -237,27 +238,24 @@ public final class Vistas {
         return f.calendario().buscar(id).filter(p -> p.tipo() != Calendario.Tipo.DIA);
     }
 
+    /** El equipo como un solo grupo «Taller» (se deja la lista del contrato de la 1.15.0, siempre con un elemento). */
     private static List<GrupoVista> grupos(Foto f, Calendario.Periodo p, boolean conTendencia) {
         var seis = sel(f.calendario().seisMeses());
-        List<GrupoVista> out = new ArrayList<>();
-        for (String g : Indicadores.ORDEN_GRUPOS) {
-            List<FilaTec> filas = new ArrayList<>();
-            for (TecnicoEst t : deGrupo(f, g)) {
-                Kpi k = Indicadores.kpi(f, Indicadores.tecnico(f, t.idTec()), sel(p));
-                Kpi k6 = Referencias.seisMeses(f, t.idTec());
-                if (k.telefonosTotal() == 0 && k6.telefonosTotal() == 0) continue;
-                filas.add(fila(f, t, k, k6, p.tipo(), conTendencia));
-            }
-            Ambito ag = Indicadores.grupo(f, g);
-            out.add(new GrupoVista(ag.id(), ag.nombre(), filas, Indicadores.kpi(f, ag, sel(p)), f.memo("k6:" + ag.id(), () -> Indicadores.kpi(f, ag, seis)),
-                    conTendencia ? Referencias.tendencia(f, ag) : null));
+        List<FilaTec> filas = new ArrayList<>();
+        for (TecnicoEst t : delEquipo(f)) {
+            Kpi k = Indicadores.kpi(f, Indicadores.tecnico(f, t.idTec()), sel(p));
+            Kpi k6 = Referencias.seisMeses(f, t.idTec());
+            if (k.telefonosTotal() == 0 && k6.telefonosTotal() == 0) continue;
+            filas.add(fila(f, t, k, k6, p.tipo(), conTendencia));
         }
-        return out;
+        Ambito eq = Indicadores.equipo(f);
+        return List.of(new GrupoVista(eq.id(), eq.nombre(), filas, Indicadores.kpi(f, eq, sel(p)),
+                f.memo("k6:" + eq.id(), () -> Indicadores.kpi(f, eq, seis)), conTendencia ? Referencias.tendencia(f, eq) : null));
     }
 
     private static List<FilaTec> apoyo(Foto f, Calendario.Periodo p) {
         List<FilaTec> out = new ArrayList<>();
-        for (TecnicoEst t : conPapel(f, Papel.APOYO)) {
+        for (TecnicoEst t : delApoyo(f)) {
             Kpi k = Indicadores.kpi(f, Indicadores.tecnico(f, t.idTec()), sel(p));
             if (k.telefonosTotal() > 0) out.add(new FilaTec(t.idTec(), t.nombre(), t.papel().name(), k, null, null, null, null, null));
         }
@@ -269,7 +267,7 @@ public final class Vistas {
         if (op.isEmpty()) return Optional.empty();
         Calendario.Periodo p = op.get();
         Optional<Calendario.Periodo> ant = f.calendario().anterior(p);
-        List<Ambito> tecs = conPapel(f, Papel.REPARACION, Papel.CRISTAL).stream().map(t -> Indicadores.tecnico(f, t.idTec())).toList();
+        List<Ambito> tecs = delEquipo(f).stream().map(t -> Indicadores.tecnico(f, t.idTec())).toList();
         return Optional.of(new Equipo(vista(f, p), ant.map(a -> vista(f, a)).orElse(null), hora(f),
                 Indicadores.kpi(f, Indicadores.taller(), sel(p)),
                 ant.map(a -> Indicadores.kpi(f, Indicadores.taller(), sel(a))).orElse(null),
@@ -285,17 +283,13 @@ public final class Vistas {
         empezarPiezas(f);
         Optional<Calendario.Periodo> ant = f.calendario().anterior(p);
         List<Composicion.Barra> barras = new ArrayList<>();
-        for (String g : Indicadores.ORDEN_GRUPOS) {
-            for (TecnicoEst t : deGrupo(f, g)) {
-                if (!t.papel().cuentaEnRitmo()) continue;
-                Composicion.Barra b = Composicion.de(f, Indicadores.tecnico(f, t.idTec()), sel(p), false);
-                if (b.total() > 0) barras.add(b);
-            }
-            barras.add(Composicion.de(f, Indicadores.grupo(f, g), sel(p), true));
+        for (TecnicoEst t : delEquipo(f)) {
+            Composicion.Barra b = Composicion.de(f, Indicadores.tecnico(f, t.idTec()), sel(p), false);
+            if (b.total() > 0) barras.add(b);
         }
+        barras.add(Composicion.de(f, Indicadores.equipo(f), sel(p), true));
         List<FilaHorasExtra> extra = new ArrayList<>();
         for (TecnicoEst t : f.tecnicos().values()) {
-            if (t.papel() == Papel.NO_CUENTA) continue;
             Kpi k = Indicadores.kpi(f, Indicadores.tecnico(f, t.idTec()), sel(p));
             if (k.horasExtra() > 0) extra.add(new FilaHorasExtra(t.idTec(), t.nombre(), t.papel() == Papel.APOYO, k));
         }
@@ -313,12 +307,11 @@ public final class Vistas {
     public static Metodo metodo(Foto f) {
         empezarPiezas(f);
         List<FilaObjetivo> obj = new ArrayList<>();
-        for (String g : Indicadores.ORDEN_GRUPOS)
-            for (TecnicoEst t : deGrupo(f, g)) {
-                Optional<Referencias.Objetivo> o = Referencias.objetivo(f, t.idTec());
-                if (!t.activo() && o.isEmpty()) continue;       // quien se fue sin datos suficientes no es una fila de «sin datos»
-                obj.add(new FilaObjetivo(t.idTec(), t.nombre(), g, t.papel().name(), ov(o)));
-            }
+        for (TecnicoEst t : delEquipo(f)) {
+            Optional<Referencias.Objetivo> o = Referencias.objetivo(f, t.idTec());
+            if (!t.activo() && o.isEmpty()) continue;       // quien se fue sin datos suficientes no es una fila de «sin datos»
+            obj.add(new FilaObjetivo(t.idTec(), t.nombre(), "taller", t.papel().name(), ov(o)));
+        }
         String ultimo = f.porDia().isEmpty() ? null : f.porDia().lastEntry().getValue().stream()
                 .map(Evento::cierre).max(Comparator.naturalOrder()).map(DMYHM::format).orElse(null);
         List<FestivoVista> prox = f.festivos().keySet().stream().filter(d -> d.isAfter(f.hoy())).sorted().limit(14)

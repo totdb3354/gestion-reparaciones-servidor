@@ -43,7 +43,7 @@ public final class Calibracion {
     private static List<Fila> calcularSinMemo(Foto f) {
         LocalDate hoy = f.hoy(), ayer = hoy.minusDays(1), desde = ayer.minusDays(7L * SEMANAS - 1);   // hasta el último día completo, como el programa externo
         Valores v = f.valores();
-        Set<Integer> tecs = f.tecnicos().values().stream().filter(t -> t.papel() != Papel.APOYO && t.papel() != Papel.NO_CUENTA)
+        Set<Integer> tecs = f.tecnicos().values().stream().filter(t -> t.papel().cuentaEnEquipo())
                 .map(TecnicoEst::idTec).collect(Collectors.toSet());
         // teléfono por técnico y día: primer cierre y tareas
         record Tel(int tec, LocalDate dia, int t, Set<Tarea> tareas) {}
@@ -110,22 +110,27 @@ public final class Calibracion {
         return out;
     }
 
+    /** «Cristal (glass + marco)»: cristales por día de 8 h en los días de glass (spec 2026-12-17 §10.3) de todo el taller,
+     *  frente a la referencia de 12. Ya no hay personas «de cristal»: un día de glass es lo que medía un día suyo, y los
+     *  cristales sueltos de un día de reparación o mixto no cuentan. */
     private static Fila cristal(Foto f, LocalDate desde, LocalDate ayer) {
         double pts = f.valores().de("glass") + f.valores().de("marco");
-        Map<String, Set<String>> porDia = new HashMap<>();
-        Map<String, double[]> horas = new HashMap<>();
+        record TecDia(int tec, LocalDate dia) {}
+        Map<TecDia, List<Evento>> porDia = new LinkedHashMap<>();
         for (List<Evento> l : f.porDia().subMap(desde, false, ayer, true).values())
-            for (Evento e : l) {
-                if (e.extra() || f.papel(e.idTec()) != Papel.CRISTAL || (e.tarea() != Tarea.GLASS && e.tarea() != Tarea.MARCO)) continue;
-                String k = e.idTec() + "|" + e.dia();
-                porDia.computeIfAbsent(k, x -> new HashSet<>()).add(e.imei());
-                horas.putIfAbsent(k, new double[]{f.horarios().de(e.idTec(), e.dia()).horasDe(e.dia().getDayOfWeek())});
-            }
+            for (Evento e : l)
+                if (!e.extra() && f.papel(e.idTec()).cuentaEnEquipo())
+                    porDia.computeIfAbsent(new TecDia(e.idTec(), e.dia()), k -> new ArrayList<>()).add(e);
         List<Double> por8 = new ArrayList<>();
-        porDia.forEach((k, imeis) -> { double h = horas.get(k)[0]; if (h > 0) por8.add(imeis.size() / h * 8); });
+        porDia.forEach((k, l) -> {
+            double h = f.horarios().de(k.tec(), k.dia()).horasDe(k.dia().getDayOfWeek());
+            if (DiaDeLinea.de(l, h / Jornadas.HORAS_JORNADA) != DiaDeLinea.Tipo.GLASS) return;
+            long cristales = l.stream().filter(e -> e.tarea() == Tarea.GLASS || e.tarea() == Tarea.MARCO).map(Evento::imei).distinct().count();
+            if (cristales > 0) por8.add(cristales / h * 8);
+        });
         if (por8.isEmpty()) return new Fila("Cristal (glass + marco)", pts, pts * MINUTOS_PUNTO, null, null, "sin datos suficientes", true);
         double m = mediana(por8);
-        String base = String.format(Referencias.ES, "%d días · %.1f cristales por día de 8 h (referencia %.0f)", por8.size(), m, CRISTALES_POR_DIA);
+        String base = String.format(Referencias.ES, "%d días de glass · %.1f cristales por día de 8 h (referencia %.0f)", por8.size(), m, CRISTALES_POR_DIA);
         return new Fila("Cristal (glass + marco)", pts, pts * MINUTOS_PUNTO, 8 * 60 / m, (CRISTALES_POR_DIA / m - 1) * 100, base, true);
     }
 

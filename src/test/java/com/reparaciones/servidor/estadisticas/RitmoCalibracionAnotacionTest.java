@@ -15,8 +15,8 @@ class RitmoCalibracionAnotacionTest {
 
     static final LocalDateTime AHORA = LocalDateTime.of(2026, 12, 15, 20, 0);
     static final LocalDate DESDE = LocalDate.of(2026, 9, 7);
-    static final TecnicoEst A = new TecnicoEst(1, "Técnico A", Papel.REPARACION), B = new TecnicoEst(2, "Técnico B", Papel.REPARACION),
-            R = new TecnicoEst(3, "Técnico R", Papel.REPARACION), C = new TecnicoEst(4, "Cristal C", Papel.CRISTAL);
+    static final TecnicoEst A = new TecnicoEst(1, "Técnico A", Papel.TALLER), B = new TecnicoEst(2, "Técnico B", Papel.TALLER),
+            R = new TecnicoEst(3, "Técnico R", Papel.TALLER), C = new TecnicoEst(4, "Técnico C", Papel.TALLER);
 
     static Horario manana() {
         Map<DayOfWeek, Horario.Franja> m = new EnumMap<>(DayOfWeek.class);
@@ -95,9 +95,44 @@ class RitmoCalibracionAnotacionTest {
         assertTrue(cri.porUnidades());
     }
 
+    @Test void laFilaDeCristalSaleDeLosDiasDeGlassDeTodoElTaller() {
+        List<FilaTrabajo> f = new ArrayList<>();
+        for (LocalDate d = LocalDate.of(2026, 10, 7); d.isBefore(AHORA.toLocalDate()); d = d.plusWeeks(1)) {   // miércoles, 8 h
+            for (int k = 0; k < 16; k++) {                       // A: día de glass, 16 cristales
+                String t = imeiNuevo();
+                f.add(fila('G', 1, t, d.atTime(9, 0).plusMinutes(25L * k), "gi14negra", null));
+                f.add(fila('G', 1, t, d.atTime(9, 5).plusMinutes(25L * k), "mci14negra", null));
+            }
+            for (int k = 0; k < 6; k++) f.add(r(2, imeiNuevo(), d.atTime(9, 0).plusMinutes(60L * k), "chai13"));   // B: reparación…
+            f.add(fila('G', 2, imeiNuevo(), d.atTime(16, 0), "gi14negra", null));                                 // …con un cristal suelto
+        }
+        var cri = Calibracion.calcular(foto(AHORA, List.of(A, B), f)).stream()
+                .filter(x -> x.tarea().startsWith("Cristal")).findFirst().orElseThrow();
+        assertEquals(30.0, cri.medidoMin(), 1e-9);               // 480 min / 16 cristales: el de B no cuenta
+        assertEquals("10 días de glass · 16,0 cristales por día de 8 h (referencia 12)", cri.base());
+    }
+
+    @Test void comoAnotaEsDelTallerConVeinteTelefonosOMasYLaMediaEsLaDelTaller() {
+        // A: 25 teléfonos R con batería en 6 meses; G: 3 R y el resto glass → G no sale; la última fila es «Media del taller»
+        var g = new TecnicoEst(5, "Técnico G", Papel.TALLER);
+        List<FilaTrabajo> f = new ArrayList<>();
+        int n = 0;
+        for (LocalDate d = LocalDate.of(2026, 11, 2); d.isBefore(AHORA.toLocalDate()); d = d.plusDays(1)) {
+            if (d.getDayOfWeek().getValue() > 5) continue;
+            if (n < 25) f.add(r(1, imeiNuevo(), d.atTime(10, 0), "bati13"));
+            if (n < 3) f.add(r(5, imeiNuevo(), d.atTime(10, 0), "bati13"));
+            for (int k = 0; k < 12; k++) f.add(fila('G', 5, imeiNuevo(), d.atTime(9, 0).plusMinutes(30L * k), "gi14negra", null));
+            n++;
+        }
+        var filas = Anotacion.calcular(foto(AHORA, List.of(A, g), f));
+        assertEquals(List.of("Técnico A", "Media del taller"), filas.stream().map(Anotacion.Fila::nombre).toList());
+        assertEquals("grupo:taller", filas.get(1).ambitoId());
+        assertEquals(28, filas.get(1).telefonos());              // la media es la del taller: también los 3 de G
+    }
+
     @Test void comoAnota() {
         List<FilaTrabajo> f = new ArrayList<>();
-        for (LocalDate d = LocalDate.of(2026, 12, 1); d.isBefore(AHORA.toLocalDate()); d = d.plusDays(1)) {
+        for (LocalDate d = LocalDate.of(2026, 11, 2); d.isBefore(AHORA.toLocalDate()); d = d.plusDays(1)) {
             if (d.getDayOfWeek().getValue() > 5) continue;
             String t = imeiNuevo();
             f.add(r(1, t, d.atTime(10, 0), "bati13"));

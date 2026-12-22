@@ -1,5 +1,6 @@
 package com.reparaciones.servidor.controller;
 
+import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.reparaciones.servidor.dao.ClienteDAO;
 import com.reparaciones.servidor.dao.LogDAO;
 import com.reparaciones.servidor.dao.ProveedorDAO;
@@ -52,6 +53,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
         "springdoc.api-docs.enabled=true"
 })
 class IdempotenciaAltasControllerTest {
+
+    /** Días que no viene (carga por puntos): sin él, lo que lo use esperaría 30 s a la base. */
+    @MockBean AusenciaDAO ausenciaDao;
 
     private static final String IMEI = "355400000000111";
 

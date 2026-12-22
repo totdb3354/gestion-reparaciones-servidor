@@ -22,7 +22,8 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** Estadísticas: solo ADMIN, comprobado en el servidor (spec D3). */
+/** Estadísticas: solo ADMIN, comprobado en el servidor (spec D3). En esta versión tampoco las ve quien solo tiene
+ *  RENDIMIENTO (Imad, 21/12): la carga por puntos tiene su propia pantalla. */
 @SpringBootTest
 @AutoConfigureMockMvc
 @Import(UsuariosOperativosTestConfig.class)
@@ -51,6 +52,12 @@ class RolesEstadisticasTest {
         for (String t : List.of(token(Set.of(Rol.TECNICO), 4), token(Set.of(Rol.LOGISTICA), null),
                 token(Set.of(Rol.TECNICO, Rol.LOGISTICA), 4)))
             for (String r : RUTAS) mvc.perform(get(r).header("Authorization", t)).andExpect(status().isForbidden());
+        verifyNoInteractions(servicio);
+    }
+
+    @Test void soloRendimientoTambienEs403() throws Exception {
+        String t = token(Set.of(Rol.RENDIMIENTO), null);
+        for (String r : RUTAS) mvc.perform(get(r).header("Authorization", t)).andExpect(status().isForbidden());
         verifyNoInteractions(servicio);
     }
 

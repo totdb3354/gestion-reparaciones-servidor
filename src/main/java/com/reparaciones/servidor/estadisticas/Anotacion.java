@@ -6,12 +6,16 @@ import java.time.LocalDate;
 import java.util.*;
 import java.util.stream.Collectors;
 
-/** Cómo anota cada técnico (spec §4.5 punto 5b; programa externo indicadores.anotacion). 6 meses, solo trabajos R. */
+/** Cómo anota cada técnico (spec §4.5 punto 5b; programa externo indicadores.anotacion). 6 meses, solo trabajos R. Desde la
+ *  carga por puntos, los del Taller con {@link #MIN_TELEFONOS} teléfonos R o más, y la media es la del taller. */
 public final class Anotacion {
 
     private Anotacion() {}
 
     public static final double MIN_LAVADOS_ESPERADOS = 5;
+    /** Teléfonos R en los 6 meses para tener fila (spec 2026-12-17-carga-por-puntos D12): quien casi solo hace glass no sale
+     *  con porcentajes de tres teléfonos. */
+    public static final int MIN_TELEFONOS = 20;
 
     @Schema(name = "FilaAnotacion")
     public record Fila(String ambitoId, String nombre, boolean media, int telefonos, @Schema(nullable = true) Double lineasPorTelefono,
@@ -50,14 +54,16 @@ public final class Anotacion {
         });
         Map<String, Double> tasaModelo = tds.stream().filter(t -> f.papel(t.tec()) != Papel.APOYO)
                 .collect(Collectors.groupingBy(Td::modelo, Collectors.averagingDouble(t -> t.lav() ? 1 : 0)));
+        // teléfonos R de cada técnico en los 6 meses (los teléfono-día de porTd)
+        Map<Integer, Integer> telefonos = new HashMap<>();
+        for (List<Evento> l : porTd.values()) telefonos.merge(l.get(0).idTec(), 1, Integer::sum);
         List<Fila> out = new ArrayList<>();
         for (TecnicoEst t : f.tecnicos().values().stream().sorted(Comparator.comparing(TecnicoEst::nombre)).toList()) {
-            if (t.papel() != Papel.REPARACION && t.papel() != Papel.POSVENTA) continue;
+            if (!t.papel().cuentaEnEquipo() || telefonos.getOrDefault(t.idTec(), 0) < MIN_TELEFONOS) continue;
             Fila fi = fila("tec:" + t.idTec(), t.nombre(), false, Set.of(t.idTec()), x, tds, tasaModelo);
             if (fi != null) out.add(fi);
         }
-        Ambito g = Indicadores.grupo(f, "reparacion");
-        Fila media = fila(g.id(), "Media del grupo", true, g.tecnicos(), x, tds, tasaModelo);
+        Fila media = fila(Indicadores.ID_EQUIPO, "Media del taller", true, Indicadores.equipo(f).tecnicos(), x, tds, tasaModelo);
         if (media != null) out.add(media);
         return out;
     }

@@ -50,8 +50,12 @@ class UsuariosControllerTest {
     private final EstadoUsuarioService estado = mock(EstadoUsuarioService.class);
     private final PasswordEncoder encoder = mock(PasswordEncoder.class);
     private final com.reparaciones.servidor.dao.HorarioDAO horarioDao = mock(com.reparaciones.servidor.dao.HorarioDAO.class);
+    private final com.reparaciones.servidor.rendimiento.RendimientoService rendimiento =
+            mock(com.reparaciones.servidor.rendimiento.RendimientoService.class);
     private final UsuariosController ctl =
             new UsuariosController(dao, usuarioDao, reparacionDao, logDao, idempotencia, estado, encoder, horarioDao,
+                    rendimiento, mock(com.reparaciones.servidor.dao.AusenciaDAO.class),
+                    mock(com.reparaciones.servidor.pedidos.CalendarioLaboral.class),
                     mock(com.reparaciones.servidor.estadisticas.EstadisticasService.class));
 
     /** Quien cambia: el admin 1. */
@@ -218,11 +222,12 @@ class UsuariosControllerTest {
         var conTaller = new com.reparaciones.servidor.util.Periodos(List.of(new com.reparaciones.servidor.util.Periodos.Periodo(d, com.reparaciones.servidor.util.Horario.TALLER)));
         var sinRol = new com.reparaciones.servidor.util.Periodos(List.of(new com.reparaciones.servidor.util.Periodos.Periodo(d, propio)));
         when(horarioDao.todos()).thenReturn(java.util.Map.of(21, conPropio, 22, conTaller, 24, sinRol));
+        when(rendimiento.hoy()).thenReturn(java.time.LocalDate.of(2026, 12, 18));
         when(dao.listar()).thenReturn(List.of(
-                new UsuarioVista(1, "A", "a", List.of("TECNICO"), true, 21, false, null, null, null),
-                new UsuarioVista(2, "B", "b", List.of("TECNICO"), true, 22, false, null, null, null),
-                new UsuarioVista(3, "C", "c", List.of("TECNICO"), true, 23, false, null, null, null),
-                new UsuarioVista(4, "D", "d", List.of("LOGISTICA"), true, 24, false, null, null, null)));
+                new UsuarioVista(1, "A", "a", List.of("TECNICO"), true, 21, false, null, null, null, false, null, null),
+                new UsuarioVista(2, "B", "b", List.of("TECNICO"), true, 22, false, null, null, null, false, null, null),
+                new UsuarioVista(3, "C", "c", List.of("TECNICO"), true, 23, false, null, null, null, false, null, null),
+                new UsuarioVista(4, "D", "d", List.of("LOGISTICA"), true, 24, false, null, null, null, false, null, null)));
 
         List<UsuarioVista> l = ctl.listar();
 

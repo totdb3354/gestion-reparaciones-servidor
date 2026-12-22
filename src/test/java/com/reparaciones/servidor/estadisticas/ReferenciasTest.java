@@ -6,6 +6,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import static com.reparaciones.servidor.estadisticas.Fabrica.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -15,8 +16,8 @@ class ReferenciasTest {
 
     static final LocalDateTime AHORA = LocalDateTime.of(2026, 12, 15, 20, 0);
     static final LocalDate DESDE = LocalDate.of(2026, 6, 22), HASTA = LocalDate.of(2026, 12, 15);
-    static final TecnicoEst A = new TecnicoEst(1, "Técnico A", Papel.REPARACION), B = new TecnicoEst(2, "Técnico B", Papel.REPARACION),
-            P = new TecnicoEst(3, "Técnico P", Papel.POSVENTA);
+    static final TecnicoEst A = new TecnicoEst(1, "Técnico A", Papel.TALLER), B = new TecnicoEst(2, "Técnico B", Papel.TALLER),
+            P = new TecnicoEst(3, "Apoyo P", Papel.APOYO), G = new TecnicoEst(4, "Técnico G", Papel.TALLER);
 
     /** A hace 8 baterías al día y B 16, los mismos días: A está a la mitad que B. */
     static Foto dosRitmos() {
@@ -35,7 +36,49 @@ class ReferenciasTest {
         var b = Referencias.objetivo(f, 2).orElseThrow();
         assertTrue(b.mantener());
         assertEquals(b.nivel(), b.objetivo(), 1e-9);
-        assertTrue(Referencias.objetivo(f, 3).isEmpty());          // la posventa no tiene objetivo de ritmo
+        assertTrue(Referencias.objetivo(f, 3).isEmpty());          // el apoyo no tiene objetivo de ritmo
+    }
+
+    @Test void elRestoEsElRestoDelTallerConLosDeGlassDentro() {
+        // A hace 10 baterías al día y G 12 cristales, los mismos días durante 6 meses. Antes G (cristal) no tenía a nadie de
+        // su papel y se quedaba sin objetivo; ahora los dos son del Taller y cada uno se compara con el otro. Con la tabla v7,
+        // G va más lento por jornada que A (12 × 0,625 = 7,5 frente a 10), así que A «mantiene» y G sube hacia A.
+        List<FilaTrabajo> f = new ArrayList<>(baterias(1, DESDE, HASTA, 10));
+        for (LocalDate d = DESDE; !d.isAfter(HASTA); d = d.plusDays(1)) {
+            if (d.getDayOfWeek().getValue() > 5) continue;
+            for (int k = 0; k < 12; k++) f.add(fila('G', 4, imeiNuevo(), d.atTime(9, 0).plusMinutes(30L * k), "gi14negra", null));
+        }
+        Foto foto = foto(AHORA, List.of(A, G), f);
+        var a = Referencias.objetivo(foto, 1).orElseThrow();
+        var g = Referencias.objetivo(foto, 4).orElseThrow();
+        assertTrue(a.mantener());
+        assertFalse(g.mantener());
+        assertEquals(a.nivel(), g.resto(), 1e-9);                 // el resto de G es A
+        assertEquals(g.nivel(), a.resto(), 1e-9);
+        assertEquals((g.nivel() + a.nivel()) / 2, g.objetivo(), 1e-9);
+    }
+
+    @Test void elRestoEsLoQueDanLosIndicadoresDelRestoDelTaller() {
+        // el resto se suma de los 6 meses de cada uno: tiene que dar lo mismo que los indicadores del ámbito del resto,
+        // también con un horario de mañanas y con horas extra por medio
+        List<FilaTrabajo> f = new ArrayList<>(baterias(1, DESDE, HASTA, 8));
+        f.addAll(baterias(2, DESDE, HASTA, 16));
+        f.addAll(baterias(3, DESDE, HASTA, 2));
+        for (LocalDate d = DESDE; !d.isAfter(HASTA); d = d.plusDays(1)) {
+            if (d.getDayOfWeek().getValue() > 5) continue;
+            for (int k = 0; k < 12; k++) f.add(fila('G', 4, imeiNuevo(), d.atTime(9, 0).plusMinutes(30L * k), "gi14negra", null));
+            if (d.getDayOfWeek().getValue() == 5) f.add(r(2, imeiNuevo(), d.atTime(20, 0), "chai13"));   // hora extra
+        }
+        Foto foto = foto(AHORA, List.of(A, B, P, G), f, java.util.Map.of(),
+                java.util.Map.of(4, new com.reparaciones.servidor.util.Periodos(List.of(new com.reparaciones.servidor.util.Periodos.Periodo(
+                        LocalDate.of(2026, 1, 1), RitmoCalibracionAnotacionTest.manana())))));
+        var seis = Indicadores.Seleccion.de(foto.calendario().seisMeses());
+        for (int id : List.of(1, 2, 4)) {
+            var resto = new java.util.HashSet<>(Set.of(1, 2, 4));
+            resto.remove(id);
+            Kpi k = Indicadores.kpi(foto, new Ambito("resto", "", Ambito.Tipo.GRUPO, resto, "taller"), seis);
+            assertEquals(k.puntosPorJornada(), Referencias.objetivo(foto, id).orElseThrow().resto(), 1e-9);
+        }
     }
 
     @Test void sinVeinteJornadasNoHayObjetivo() {

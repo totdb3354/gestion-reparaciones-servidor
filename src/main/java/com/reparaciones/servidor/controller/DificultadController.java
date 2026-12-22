@@ -1,35 +1,39 @@
 package com.reparaciones.servidor.controller;
 
 import com.reparaciones.servidor.dao.DificultadPuntosDAO;
-import com.reparaciones.servidor.dao.LogDAO;
 import com.reparaciones.servidor.estadisticas.EstadisticasService;
 import com.reparaciones.servidor.model.ValorDificultad;
+import com.reparaciones.servidor.rendimiento.RendimientoService;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
-import org.springframework.http.HttpStatus;
+import com.reparaciones.servidor.service.ValoresDificultadService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.server.ResponseStatusException;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
-import java.util.LinkedHashMap;
+import java.time.YearMonth;
 import java.util.List;
-import java.util.Map;
 
 /** Valores de dificultad de las estadísticas (valoración v7, spec 2026-12-15-estadisticas-base §5.4): tareas y
- *  parámetros de la combinación, con tres decimales. */
+ *  parámetros de la combinación, con tres decimales. Un cambio avisa a la foto de las estadísticas (1.15.0) y rehace el mes
+ *  del rendimiento (carga por puntos). */
 @RestController
 @RequestMapping("/api/valores-dificultad")
 public class DificultadController {
 
+    private static final Logger log = LoggerFactory.getLogger(DificultadController.class);
+
     private final DificultadPuntosDAO dao;
-    private final LogDAO logDao;
+    private final ValoresDificultadService valores;
+    private final RendimientoService rendimiento;
     private final EstadisticasService estadisticas;
 
-    public DificultadController(DificultadPuntosDAO dao, LogDAO logDao, EstadisticasService estadisticas) {
+    public DificultadController(DificultadPuntosDAO dao, ValoresDificultadService valores, RendimientoService rendimiento,
+                                EstadisticasService estadisticas) {
         this.dao = dao;
-        this.logDao = logDao;
+        this.valores = valores;
+        this.rendimiento = rendimiento;
         this.estadisticas = estadisticas;
     }
 
@@ -40,47 +44,22 @@ public class DificultadController {
         return dao.getAll();
     }
 
+    /** Sin transacción aquí a propósito. El guardado va en la suya (READ COMMITTED, {@link ValoresDificultadService#guardar})
+     *  y el mes se rehace cuando esa ya ha terminado: dentro bloquearía las filas mientras lee 6 meses, podría dar el error
+     *  1020 de MariaDB y la vista podría guardar en caché datos sin confirmar. Si rehacer falla, los valores quedan guardados
+     *  y el mes queda por rehacer: lo rehace la tarea de cada hora. La foto de las estadísticas se avisa también después
+     *  del guardado: dentro, otra petición podría rehacerla con los valores viejos. */
     @PreAuthorize("hasRole('ADMIN')")
     @PutMapping
     public void actualizarValores(@RequestBody List<ValorDificultad> valores,
                                   @AuthenticationPrincipal UsuarioPrincipal principal) {
-        Map<String, Double> actuales = dao.getValores();
-        // Validación completa ANTES de escribir nada. Los valores se guardan con tres decimales (DECIMAL(5,3)):
-        // se redondean aquí para que la comparación y el registro usen lo que de verdad queda en la base.
-        Map<String, BigDecimal> nuevos = new LinkedHashMap<>();
-        for (ValorDificultad v : valores) {
-            if (v.getClave() == null || !actuales.containsKey(v.getClave()))
-                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
-                        "Clave desconocida: " + v.getClave());
-            if (Double.isNaN(v.getPuntos()) || v.getPuntos() < 0 || v.getPuntos() > 99.99)
-                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
-                        "Puntos fuera de rango para " + v.getClave());
-            nuevos.put(v.getClave(), tresDecimales(v.getPuntos()));
-        }
-        Map<String, Double> cambios = new LinkedHashMap<>();
-        StringBuilder detalle = new StringBuilder();
-        nuevos.forEach((clave, nuevo) -> {
-            BigDecimal antes = tresDecimales(actuales.get(clave));
-            if (antes.compareTo(nuevo) == 0) return;
-            cambios.put(clave, nuevo.doubleValue());
-            if (detalle.length() > 0) detalle.append(", ");
-            detalle.append(clave).append(": ").append(formatear(antes)).append(" -> ").append(formatear(nuevo));
-        });
-        if (cambios.isEmpty()) return;
-        dao.actualizarVarios(cambios);          // transacción propia, ya confirmada al volver
-        // Justo después de confirmar (la foto nueva ya verá los valores nuevos) y antes del registro: si el registro
-        // falla, los valores ya están cambiados y la foto tiene que enterarse igual.
+        if (!this.valores.guardar(valores, principal.getIdUsu())) return;
+        // Ya confirmado: la foto nueva de las estadísticas (1.15.0) verá los valores nuevos.
         estadisticas.invalidar();
-        logDao.insertar(principal.getIdUsu(), "EDITAR_PUNTOS", detalle.toString());
-    }
-
-    private static BigDecimal tresDecimales(double v) {
-        return BigDecimal.valueOf(v).setScale(3, RoundingMode.HALF_UP);
-    }
-
-    private static String formatear(BigDecimal v) {
-        String s = v.stripTrailingZeros().toPlainString();
-        if (!s.contains(".")) s += ".0";
-        return s.replace('.', ',');
+        try {
+            rendimiento.rehacerMes(YearMonth.from(rendimiento.hoy()));
+        } catch (RuntimeException x) {
+            log.warn("No se pudo rehacer el mes tras editar los puntos; lo hará la tarea de cada hora", x);
+        }
     }
 }

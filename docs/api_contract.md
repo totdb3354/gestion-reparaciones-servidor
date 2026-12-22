@@ -368,13 +368,69 @@ de `model/` conservan su nombre.
 
 ## Estadísticas (1.15.0)
 
-Solo ADMIN (TECNICO y LOGISTICA reciben `403`). Los datos salen de una foto que se rehace cada 5 minutos y cuando cambia un
-valor de dificultad, un horario o un papel.
+Solo ADMIN (TECNICO, LOGISTICA y quien solo tiene RENDIMIENTO reciben `403`). Los datos salen de una foto que se rehace
+cada 5 minutos y cuando alguien la avisa: un cambio de valor de dificultad (`PUT /api/valores-dificultad`), de horario, de
+grupo o de roles, y `RendimientoService` cuando escribe en la tabla de puntos (`PUT /api/rendimiento/puntos-fila`,
+calibración e igualación del día 1, también si fallan a medias). La foto puntúa con la tabla vigente: glass, marco y láser
+igualados con la reparación (spec 2026-12-17-carga-por-puntos §10.3).
 
 - `GET /api/estadisticas/periodos`, `/dia`, `/equipo`, `/productividad` y `/metodo`.
-- `PUT /api/usuarios/{idUsu}/papel-estadistica` con `{ "papel": "REPARACION" }` (también `CRISTAL`, `POSVENTA`, `APOYO`,
-  `NO_CUENTA`): `204`; `404` si la persona no existe; `422` si no tiene el rol Técnico o el papel no es válido. Queda en el
-  registro de actividad como `PAPEL_ESTADISTICA`.
+- Un solo equipo (carga por puntos, D12): `grupos` de `/dia`, `/equipo` y `/productividad` sigue siendo una lista, pero
+  siempre de un elemento, el Taller (`{ id: "grupo:taller", nombre: "Taller" }`), o vacía en un día en que nadie del taller
+  trabajó. El apoyo va aparte (`apoyo`). `papel` de cada fila es `TALLER` o `APOYO`; `grupo` de cada objetivo de
+  `/metodo` es `"taller"`; la barra de la media de «De dónde salen los puntos» lleva `ambitoId: "grupo:taller"`. En
+  «Cómo anota» salen los del taller con 20 teléfonos R o más en 6 meses y la última fila es «Media del taller». La fila
+  «Cristal (glass + marco)» de la calibración se mide en los días de glass de todo el taller (90 % o más de los puntos en
+  la línea de glass). Ya no hay posventa, «no cuenta», «Línea de cristal» ni control de «No cuenta».
+- `PUT /api/usuarios/{idUsu}/papel-estadistica`: ver «Carga por puntos y rendimiento».
 - `GET /api/usuarios` trae `papelEstadistica` (nulo si la persona no tiene el rol Técnico o no tiene ficha de técnico) en vez de `esEstadistica`.
-- Retirados: `GET /api/reparaciones/estadisticas/puntos` y `PATCH /api/usuarios/tecnicos/{idTec}/excluir-estadisticas` e
-  `incluir-estadisticas`.
+- Retirados: `GET /api/reparaciones/estadisticas/puntos` (las estadísticas en puntos salen de `/api/rendimiento`) y
+  `PATCH /api/usuarios/tecnicos/{idTec}/excluir-estadisticas` e `incluir-estadisticas`.
+
+## Carga por puntos y rendimiento
+
+El grupo de cada técnico (Taller o Apoyo) está en `Tecnico.PAPEL_ESTADISTICA` y vale para la carga por puntos y para las
+estadísticas de la 1.15.0.
+
+- `/api/rendimiento/**` (solo RENDIMIENTO): `GET /tecnicos`, `GET` y `PUT /puntos-fila`, `GET` y `PUT /estimacion`,
+  `GET` y `PUT /objetivos`, `POST /objetivos/previa` y `POST /calculadora`. Los `PUT` quedan en el registro
+  (`PUNTOS_FILA`, `ESTIMACION_CARGA`, `OBJETIVOS_RENDIMIENTO`). El registro de `GET /puntos-fila` trae además los cambios
+  de grupo (`PAPEL_ESTADISTICA`), los días que no viene (`AUSENCIA`), la calibración y la igualación, y los cambios desde
+  «Datos y método» de Estadísticas (`EDITAR_PUNTOS`). Si un `PUT /puntos-fila` falla a medias, lo escrito se queda, se
+  avisa a la foto de las estadísticas y el mes lo rehace la tarea de cada hora.
+- `GET /api/rendimiento/escala-glass?desde=AAAA-MM-DD&hasta=AAAA-MM-DD&v7=true|false` (solo RENDIMIENTO): `{ r, g, diasR,
+  diasG, factor }` del rango (puntos por jornada de los días de reparación y de los de glass, y su cociente R/G; `null`
+  si no hay días bastantes). Rango de 1 a 400 días; si no, `422`.
+- `GET /api/rendimiento/ritmo?desde=AAAA-MM-DD&hasta=AAAA-MM-DD&v7=true|false` (solo RENDIMIENTO): puntos y jornadas de cada técnico
+  activo y de quien tenga trabajo en el rango aunque ya no esté (`idTec`, `nombre`, `papel`, `puntos`, `jornadas`, `puntosExtra`, `horasExtra`) en un rango de hasta 400 días con los dos extremos incluidos (si no, `422`).
+  Con `v7=true`, los valores de la migración y no la tabla vigente: sirve para comparar con el programa externo.
+- `PUT /api/usuarios/{idUsu}/papel-estadistica` (solo ADMIN) con `{ "papel": "TALLER" }` o `"APOYO"`: `204`; `404` si la
+  persona no existe; `422` «Solo las personas con el rol Técnico tienen grupo.» o «Grupo no válido.» (también los cinco
+  papeles de la 1.15.0: `REPARACION`, `CRISTAL`, `POSVENTA`, `NO_CUENTA`). Con el mismo grupo no hace nada. Si cambia,
+  queda en el registro como `PAPEL_ESTADISTICA`, avisa a la foto de las estadísticas y rehace los niveles del mes en curso.
+- `GET /api/usuarios` (ADMIN o RENDIMIENTO): cada técnico trae `papelEstadistica` (`TALLER` o `APOYO`), su horario propio
+  vigente (`horarioDesde`, `horarioDias`) y sus días que no viene: `ausenteHoy`, y `ausenciaDesde`/`ausenciaHasta` del
+  tramo de hoy o el siguiente (nulos si no hay). Si fallan los días que no viene, la lista sale sin ellos.
+- `GET`, `PUT` y `DELETE /api/usuarios/{idUsu}/horario/...`: ADMIN o RENDIMIENTO (antes solo ADMIN).
+- `GET /api/usuarios/{idUsu}/ausencias?desde=AAAA-MM-DD&hasta=AAAA-MM-DD` (ADMIN o RENDIMIENTO): `{ ausencias, trabajados,
+  festivos, sinHorario, tramos, desdeHoy }`. `trabajados` = días del rango hasta hoy con una reparación registrada en el
+  formulario (`{ fecha, primera: "9:15" }`); `tramos` = días marcados desde 90 días atrás agrupados (`{ desde, hasta,
+  dias }`); `desdeHoy` = días marcados de hoy en adelante. `404` si no existe, `409` «Solo los técnicos tienen días que
+  no viene.», `422` «Rango de 1 a 62 días.».
+- `PUT /api/usuarios/{idUsu}/ausencias` (ADMIN o RENDIMIENTO), cuerpo `{ "marcar": [fechas], "quitar": [fechas] }`:
+  `204`. `422` (sin cambiar nada) si una fecha falta, está en las dos listas, cae a más de un año de hoy, es festivo,
+  no trabaja según su horario o ya tiene una reparación («Ya ha registrado una reparación el dd/MM a las H:mm: ese día sí
+  vino.»). Queda en el registro como `AUSENCIA` («marcó que X no viene …; quitó que …»); si toca un día pasado, rehace
+  el mes. Al registrar una reparación en el formulario, el ERP quita solo la marca de hoy (registro `AUSENCIA`, «quitó
+  que X no viene el dd/MM: ha registrado una reparación a las H:mm»).
+- `GET /api/reparaciones/carga-tecnicos`: LOGISTICA o RENDIMIENTO; los porcentajes van en puntos; los campos `puntos*`,
+  `objetivoDia` y `usaMediana` solo llegan con RENDIMIENTO y nunca para quien está `ausente` (`ausente: true` lleva los
+  porcentajes a 0). Si no hay nivel ni mediana, vuelven los porcentajes de antes.
+- Registro sin petición (tarea de cada hora): `CALIBRACION_PUNTOS` (una vez al mes) e `IGUALACION_GLASS` (R, G, factor y
+  días). Cada intento de escribir en la tabla de puntos (aunque falle a medias o no guarde nada) avisa a la foto de las
+  estadísticas (1.15.0), que lee la misma tabla, y rehace el mes; como el `PUT /puntos-fila`.
+- `PUT /api/valores-dificultad` (ADMIN): las claves que se miden por tiempo quedan «a mano» (la calibración mensual no las pisa)
+  y, si algo cambia, se avisa a la foto de las estadísticas y se rehace el mes en curso después del commit y fuera de toda
+  transacción (el guardado, con su registro `EDITAR_PUNTOS`, va en su propia transacción READ COMMITTED,
+  `ValoresDificultadService`; los valores se redondean a tres decimales antes de comparar). Si ese rehacer falla, los
+  valores quedan guardados y el mes lo rehace la tarea de cada hora.

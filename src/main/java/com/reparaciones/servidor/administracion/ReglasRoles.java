@@ -20,7 +20,7 @@ public final class ReglasRoles {
 
     private ReglasRoles() {}
 
-    /** Alta: al menos un rol, y ninguno ADMIN. */
+    /** Alta: al menos un rol, ninguno ADMIN. Un técnico puede llevar también RENDIMIENTO (desde el 22/12/2026). */
     public static String validarAlta(Set<Rol> roles) {
         if (roles.isEmpty()) return MSG_SIN_ROLES;
         if (roles.contains(Rol.ADMIN)) return MSG_ADMIN_FUERA;

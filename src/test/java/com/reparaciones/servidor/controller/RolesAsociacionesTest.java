@@ -1,5 +1,6 @@
 package com.reparaciones.servidor.controller;
 
+import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.reparaciones.servidor.UsuariosOperativosTestConfig;
 import com.reparaciones.servidor.pedidos.AsociacionAmazon;
 import com.reparaciones.servidor.pedidos.Canal;
@@ -51,6 +52,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "pedidos.asociaciones.clave=clave-de-los-libros-inventada-0003,corta"
 })
 class RolesAsociacionesTest {
+
+    /** Días que no viene (carga por puntos): sin él, lo que lo use esperaría 30 s a la base. */
+    @MockBean AusenciaDAO ausenciaDao;
 
     private static final String LIBROS = "clave-de-los-libros-inventada-0003";
     private static final String VENDIDOS = "clave-solo-lectura-inventada-000001";

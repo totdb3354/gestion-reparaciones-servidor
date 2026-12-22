@@ -1,6 +1,7 @@
 package com.reparaciones.servidor.administracion;
 
 import com.reparaciones.servidor.controller.ValidacionUsuarios;
+import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.reparaciones.servidor.dao.LogDAO;
 import com.reparaciones.servidor.dao.ReparacionDAO;
 import com.reparaciones.servidor.dao.UsuarioDAO;
@@ -9,6 +10,8 @@ import com.reparaciones.servidor.estadisticas.Papel;
 import com.reparaciones.servidor.idempotencia.RegistroIdempotencia;
 import com.reparaciones.servidor.model.ContadoresPendientes;
 import com.reparaciones.servidor.model.ValorTexto;
+import com.reparaciones.servidor.pedidos.CalendarioLaboral;
+import com.reparaciones.servidor.rendimiento.RendimientoService;
 import com.reparaciones.servidor.security.EstadoUsuarioService;
 import com.reparaciones.servidor.security.PasswordTemporal;
 import com.reparaciones.servidor.security.Rol;
@@ -18,6 +21,8 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -37,12 +42,14 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 /**
- * Gestión › Usuarios con roles que se suman (spec 2026-12-03 §5.5). Solo ADMIN. Los administradores no salen en la lista
+ * Gestión › Usuarios con roles que se suman (spec 2026-12-03 §5.5). Solo ADMIN, salvo la lista, que también ve RENDIMIENTO
+ * (spec 2026-12-17-carga-por-puntos §11.4). Los administradores no salen en la lista
  * ni se cambia nada sobre ellos, y el rol ADMIN no se da desde aquí ({@link ReglasRoles}). Cada escritura retira el estado
  * cacheado de la persona (EstadoUsuarioService) y queda en el registro de actividad. Sustituirá a las rutas de
  * {@code /api/usuarios/tecnicos/**} cuando la web cambie de pantalla.
@@ -52,15 +59,17 @@ import java.util.Set;
 @PreAuthorize("hasRole('ADMIN')")
 public class UsuariosController {
 
+    private static final Logger log = LoggerFactory.getLogger(UsuariosController.class);
+
     static final String OP_ALTA = "alta-usuario";
     static final String MSG_NO_ENCONTRADO = "Usuario no encontrado.";
 
     public record AltaUsuarioRequest(String nombre, String nombreUsuario, List<String> roles) {}
     public record CambiarRolesRequest(List<String> roles) {}
-    public record PapelRequest(String papel) {}
+    public record PapelRequest(@Schema(allowableValues = {"TALLER", "APOYO"}) String papel) {}
 
-    static final String MSG_PAPEL_SIN_TECNICO = "Solo las personas con el rol Técnico tienen papel en las estadísticas.";
-    static final String MSG_PAPEL_NO_VALIDO = "Papel no válido.";
+    static final String MSG_PAPEL_SIN_TECNICO = "Solo las personas con el rol Técnico tienen grupo.";
+    static final String MSG_GRUPO_NO_VALIDO = "Grupo no válido.";
 
     private final UsuariosDAO           dao;
     private final UsuarioDAO            usuarioDao;
@@ -70,11 +79,15 @@ public class UsuariosController {
     private final EstadoUsuarioService  estadoUsuario;
     private final PasswordEncoder       passwordEncoder;
     private final com.reparaciones.servidor.dao.HorarioDAO horarioDao;
+    private final RendimientoService rendimiento;
+    private final AusenciaDAO ausenciaDao;
+    private final CalendarioLaboral calendario;
     private final EstadisticasService   estadisticas;
 
     public UsuariosController(UsuariosDAO dao, UsuarioDAO usuarioDao, ReparacionDAO reparacionDao, LogDAO logDao,
                               RegistroIdempotencia idempotencia, EstadoUsuarioService estadoUsuario,
                               PasswordEncoder passwordEncoder, com.reparaciones.servidor.dao.HorarioDAO horarioDao,
+                              RendimientoService rendimiento, AusenciaDAO ausenciaDao, CalendarioLaboral calendario,
                               EstadisticasService estadisticas) {
         this.dao             = dao;
         this.usuarioDao      = usuarioDao;
@@ -84,19 +97,44 @@ public class UsuariosController {
         this.estadoUsuario   = estadoUsuario;
         this.passwordEncoder = passwordEncoder;
         this.horarioDao      = horarioDao;
+        this.rendimiento     = rendimiento;
+        this.ausenciaDao     = ausenciaDao;
+        this.calendario      = calendario;
         this.estadisticas    = estadisticas;
     }
 
+    /** La lista. La ve también RENDIMIENTO (para el horario y los días que no viene): esta anotación manda sobre la de la
+     *  clase. Si fallan los días que no viene, la lista sale sin ellos. */
     @GetMapping
+    @PreAuthorize("hasAnyRole('ADMIN','RENDIMIENTO')")
     public List<UsuarioVista> listar() {
         Map<Integer, com.reparaciones.servidor.util.Periodos> periodos = horarioDao.todos();
-        java.time.LocalDate hoy = java.time.LocalDate.now(com.reparaciones.servidor.util.Jornada.MADRID);
+        LocalDate hoy = rendimiento.hoy();
+        Map<Integer, Set<LocalDate>> aus;
+        Set<LocalDate> fest;
+        try {
+            aus = ausenciaDao.entre(hoy, hoy.plusDays(AusenciaController.MAX_DIAS_CAMBIO));
+            fest = aus.isEmpty() ? Set.of() : calendario.festivos();
+        } catch (RuntimeException e) {
+            log.warn("Usuarios: no se pudieron leer los días que no viene; la lista sale sin ellos", e);
+            aus = Map.of();
+            fest = Set.of();
+        }
+        Map<Integer, Set<LocalDate>> ausencias = aus;
+        Set<LocalDate> festivos = fest;
         return dao.listar().stream().map(u -> {
-            if (u.idTec() == null || !u.roles().contains(Rol.TECNICO.name()) || !periodos.containsKey(u.idTec())) return u;
-            return periodos.get(u.idTec()).vigente(hoy)
-                    .filter(p -> p.horario().propio())
-                    .map(p -> u.conHorario(p.desde(), ValidacionHorario.diasDe(p.horario())))
-                    .orElse(u);
+            if (u.idTec() == null) return u;
+            UsuarioVista v = !u.roles().contains(Rol.TECNICO.name()) || !periodos.containsKey(u.idTec()) ? u
+                    : periodos.get(u.idTec()).vigente(hoy)
+                            .filter(p -> p.horario().propio())
+                            .map(p -> u.conHorario(p.desde(), ValidacionHorario.diasDe(p.horario())))
+                            .orElse(u);
+            Set<LocalDate> d = ausencias.get(u.idTec());
+            if (d == null || d.isEmpty() || !u.roles().contains(Rol.TECNICO.name())) return v;
+            com.reparaciones.servidor.util.Periodos suyos =
+                    periodos.getOrDefault(u.idTec(), new com.reparaciones.servidor.util.Periodos(List.of()));
+            Ausencias.Tramo t = Ausencias.proximo(Ausencias.tramos(d, Ausencias.laborable(suyos, festivos)), hoy);
+            return v.conAusencia(d.contains(hoy), t == null ? null : t.desde(), t == null ? null : t.hasta());
         }).toList();
     }
 
@@ -166,6 +204,8 @@ public class UsuariosController {
                 + ", ANTES: " + texto(e.marcados()) + ", DESPUES: " + texto(nuevos));
     }
 
+    /** Grupo del técnico, Taller o Apoyo (spec §9.3). Lo cambia solo el ADMIN; va al Log, avisa a las estadísticas y rehace
+     *  el mes del rendimiento. Con el mismo grupo no hace nada. */
     @PutMapping("/{idUsu}/papel-estadistica")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @ApiResponses({
@@ -178,18 +218,25 @@ public class UsuariosController {
         UsuariosDAO.Estado e = exigir(idUsu);
         if (e.idTec() == null || !e.marcados().contains(Rol.TECNICO))
             throw ValidacionUsuarios.regla(MSG_PAPEL_SIN_TECNICO);
-        Papel nuevo;
-        try {
-            nuevo = Papel.valueOf(req.papel());
-        } catch (RuntimeException x) {
-            throw ValidacionUsuarios.regla(MSG_PAPEL_NO_VALIDO);
-        }
         String antes = dao.papel(e.idTec());
+        Papel nuevo = papelDe(req.papel());
         if (nuevo.name().equals(antes)) return;
         dao.cambiarPapel(e.idTec(), nuevo);
         estadisticas.invalidar();
         logDao.insertar(principal.getIdUsu(), "PAPEL_ESTADISTICA", "ID_USU: " + idUsu + ", NOMBRE: " + e.nombre()
                 + ", ANTES: " + antes + ", DESPUES: " + nuevo.name());
+        try {
+            rendimiento.rehacerMes(java.time.YearMonth.from(rendimiento.hoy()));
+        } catch (RuntimeException x) {
+            // el papel ya está guardado; el mes queda por rehacer y lo rehace la tarea de cada hora
+            log.warn("No se pudo rehacer el mes tras cambiar el papel", x);
+        }
+    }
+
+    /** El grupo pedido; 422 si no es TALLER ni APOYO (los cinco papeles de la 1.15.0 ya no existen). */
+    static Papel papelDe(String pedido) {
+        if (pedido != null) for (Papel p : Papel.values()) if (p.name().equals(pedido)) return p;
+        throw ValidacionUsuarios.regla(MSG_GRUPO_NO_VALIDO);
     }
 
     @PatchMapping("/{idUsu}/activar")

@@ -1,5 +1,6 @@
 package com.reparaciones.servidor.controller;
 
+import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.reparaciones.servidor.UsuariosOperativosTestConfig;
 import com.reparaciones.servidor.dao.BorradorDAO;
 import com.reparaciones.servidor.dao.ComponenteDAO;
@@ -42,6 +43,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
         "springdoc.api-docs.enabled=true"
 })
 class RolesCambiarTipoTest {
+
+    /** Días que no viene (carga por puntos): sin él, lo que lo use esperaría 30 s a la base. */
+    @MockBean AusenciaDAO ausenciaDao;
 
     private static final String CUERPO = "{\"tipo\":\"GLASS\",\"updatedAt\":\"2026-12-14T09:30:00\"}";
 

@@ -1,5 +1,6 @@
 package com.reparaciones.servidor.controller;
 
+import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.reparaciones.servidor.UsuariosOperativosTestConfig;
 import com.reparaciones.servidor.bot.Devoluciones;
 import com.reparaciones.servidor.bot.InformeMovimientos;
@@ -40,6 +41,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "pedidos.bot.clave=clave-del-bot-de-stock-inventada-01,corta"
 })
 class RolesBotTest {
+
+    /** Días que no viene (carga por puntos): sin él, lo que lo use esperaría 30 s a la base. */
+    @MockBean AusenciaDAO ausenciaDao;
 
     private static final String BOT = "clave-del-bot-de-stock-inventada-01";
     private static final String VENDIDOS = "clave-solo-lectura-inventada-000001";

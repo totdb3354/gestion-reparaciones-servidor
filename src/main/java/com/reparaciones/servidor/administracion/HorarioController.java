@@ -23,13 +23,14 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Horario de un técnico en Gestión › Usuarios (spec 2026-12-15-horario-por-tecnico). Solo ADMIN. Periodos con fecha
+ * Horario de un técnico en Gestión › Usuarios (spec 2026-12-15-horario-por-tecnico). ADMIN y, desde la carga por puntos,
+ * RENDIMIENTO (spec 2026-12-17-carga-por-puntos §11.4). Periodos con fecha
  * «desde»: guardar con un «desde» que ya existe lo sustituye (por eso no lleva clave de reintento: repetir deja lo mismo).
  * Cada cambio queda en el registro de actividad.
  */
 @RestController
 @RequestMapping("/api/usuarios/{idUsu}/horario")
-@PreAuthorize("hasRole('ADMIN')")
+@PreAuthorize("hasAnyRole('ADMIN','RENDIMIENTO')")
 public class HorarioController {
 
     /** Cuerpo del PUT: {@code taller = true} = como el taller (los días se ignoran). */

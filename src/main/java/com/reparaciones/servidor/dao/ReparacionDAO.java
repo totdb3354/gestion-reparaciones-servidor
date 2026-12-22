@@ -1308,8 +1308,10 @@ public class ReparacionDAO {
         return idRep;
     }
 
+    /** Cierra un pulido. Devuelve el ID_TEC de quien lo hizo (para quitar su marca de «no viene», spec
+     *  2026-12-17-carga-por-puntos §17). */
     @Transactional
-    public void completarPulido(String idAP) {
+    public int completarPulido(String idAP) {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT IMEI, ID_TEC, COMENTARIO_ASIGNACION, ID_TEC_ASIGNA FROM Reparacion WHERE ID_REP = ? AND FECHA_FIN IS NULL FOR UPDATE", idAP);
         if (rows.isEmpty())
@@ -1321,12 +1323,14 @@ public class ReparacionDAO {
                 " VALUES (?,?,?,?,NOW(),NOW(),?,?," + CLIENTE_DEL_IMEI + ")",
                 idP, row.get("IMEI"), row.get("ID_TEC"), idAP, row.get("COMENTARIO_ASIGNACION"), row.get("ID_TEC_ASIGNA"), row.get("IMEI"));
         jdbc.update("UPDATE Reparacion SET FECHA_FIN = NOW(), ID_CLI = " + CLIENTE_DE_LA_FILA + " WHERE ID_REP = ?", idAP);
+        return ((Number) row.get("ID_TEC")).intValue();
     }
 
     /** Todo o nada: con las filas bloqueadas se comprueba el lote entero antes de cerrar el primero. Solo pulidos (AP…) y
-     *  solo los del técnico que llama, como el resto de escrituras del trabajo propio. */
+     *  solo los del técnico que llama, como el resto de escrituras del trabajo propio. Devuelve los técnicos, en orden y sin
+     *  repetir (la carga por puntos avisa a sus ausencias). */
     @Transactional
-    public void completarPulidoLote(List<String> ids, int idTec) {
+    public Set<Integer> completarPulidoLote(List<String> ids, int idTec) {
         for (String idAP : ids) {
             if (idAP == null || !idAP.startsWith("AP"))
                 throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "No es una asignación de pulido: " + idAP);
@@ -1338,7 +1342,9 @@ public class ReparacionDAO {
             if (dueno.get(0) != idTec)
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, PropiedadAsignacion.MSG_NO_ES_TUYA);
         }
-        for (String idAP : ids) completarPulido(idAP);
+        Set<Integer> tecs = new LinkedHashSet<>();
+        for (String idAP : ids) tecs.add(completarPulido(idAP));
+        return tecs;
     }
 
     public void eliminarAsignacionPulido(String idAP) {
