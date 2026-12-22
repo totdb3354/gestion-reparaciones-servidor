@@ -57,6 +57,7 @@ public class Volcador {
     static final String MSG_COLUMNAS = "Las columnas del Simulador no están donde se esperan (L = IMEI, M = Rectifica)";
     static final String MSG_IMEI_EN_OTRA_FILA = "El IMEI ya está en otra fila del Simulador: no se escribe";
     static final String MSG_MAL_COLOCADA = "La fila nueva no quedó junto a su pedido: se reintenta";
+    static final String MSG_MOVIDA_ANTES = "La fila se movió en el Simulador antes de escribir: se reintenta";
     static final String MSG_MARCA_PERDIDA = "No se encuentra la marca de esta fila en el Simulador (¿copiada o movida a mano?)";
     static final String MSG_FUERA_DE_VENTANA = "El pedido está más arriba de las filas que lee el ERP: no se puede tocar esta línea";
     static final String MSG_COLUMNAS_ESTRUCTURA = "Las columnas del Simulador no están donde se esperan (A = Order id, B, C, D = Fecha,"

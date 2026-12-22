@@ -520,7 +520,7 @@ class VolcadorTest {
                         filaE(5, "6606", SKU2, 1, ""), filaE(6, "6601", SKU, 1, "")),
                 tablaE(filaE(2, "6600", SKU, 1, ""), filaE(3, "6606", SKU, 1, ""), filaE(4, "6650", SKU, 1, ""),
                         filaE(5, "6601", SKU, 1, "")));
-        marcas(Map.of(41, 3), Map.of(41, 3, 42, 5), Map.of(41, 3));
+        marcas(Map.of(41, 3), Map.of(41, 3, 42, 5), Map.of(41, 3, 42, 5), Map.of(41, 3));
 
         volcador(true).pasada(AHORA_T);
 
@@ -653,7 +653,9 @@ class VolcadorTest {
         v.pasada(AHORA_T);
 
         verify(estructura).aplicar(HOJA, 55, List.of(new OpHoja.Cambiar(2, SKU2, 2)));
-        verify(dao).falloFila(41, Volcador.MSG_NO_CONFIRMA, AHORA_T);
+        // I-1: su fila marcada no muestra la G y la H escritas → se escribió en otra fila: conflicto, no se reintenta solo
+        verify(dao).conflictoFila(41, "*", "2", AHORA_T);
+        verify(dao, never()).falloFila(anyInt(), any(), any());
         verify(dao, never()).enHoja(anyInt(), any(), anyInt());
 
         v.pasada(AHORA_T.plusSeconds(20));
@@ -667,20 +669,17 @@ class VolcadorTest {
         when(dao.filasDeVenta(7)).thenReturn(List.of(borrar));
         when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
         TablaHoja antes = tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6606", SKU2, 1, ""));
-        leer(antes, antes, antes, tablaE(filaE(2, "6606", SKU2, 1, "")));
-        marcas(Map.of(41, 2), Map.of(41, 2), Map.of(41, 2), Map.of());
-        Volcador v = volcador(true);
+        leer(antes, tablaE(filaE(2, "6606", SKU2, 1, "")));
+        // al leer, justo antes de escribir (I-1) y al releer
+        marcas(Map.of(41, 2), Map.of(41, 2), Map.of());
 
-        v.pasada(AHORA_T);
+        volcador(true).pasada(AHORA_T);
 
         verify(estructura).aplicar(HOJA, 55, List.of(new OpHoja.Borrar(2)));
-        verify(dao).falloFila(41, Volcador.MSG_NO_CONFIRMA, AHORA_T);
-        verify(dao, never()).borrada(anyInt(), any(), any());
-
-        v.pasada(AHORA_T.plusSeconds(20));
-
         // arreglo del aviso 1 (Task 7): al darla por borrada se cierra tambien la Pedido_fila del movil (941)
-        verify(dao).borrada(41, 941, AHORA_T.plusSeconds(20));
+        verify(dao).borrada(41, 941, AHORA_T);
+        verify(dao, never()).falloFila(anyInt(), any(), any());
+        verify(dao, never()).conflictoFila(anyInt(), any(), any(), any());
     }
 
     @Test void losDemasMotivosSeApuntanSinEscribir() throws Exception {
@@ -754,7 +753,8 @@ class VolcadorTest {
         when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
         leer(tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6650", SKU, 1, ""), filaE(4, "6606", SKU2, 1, ""),
                 filaE(5, "6651", SKU, 1, "")));
-        marcas(Map.of(41, 2, 42, 4), Map.of(41, 2));
+        // al leer, justo antes de escribir (I-1) y al releer
+        marcas(Map.of(41, 2, 42, 4), Map.of(41, 2, 42, 4), Map.of(41, 2));
 
         volcador(true).pasada(AHORA_T);
 
@@ -871,7 +871,9 @@ class VolcadorTest {
         volcador(true).pasada(AHORA_T);
 
         verify(estructura).aplicar(HOJA, 55, List.of(new OpHoja.Borrar(5)));
-        verify(dao).falloFila(42, Volcador.MSG_NO_CONFIRMA, AHORA_T);
+        // I-1: borrada sin error y su marca sigue en la 5 → se borró otra fila: conflicto, no se reintenta sola
+        verify(dao).conflictoFila(42, "*", "5", AHORA_T);
+        verify(dao, never()).falloFila(eq(42), any(), any());
         verify(dao, never()).enHoja(eq(42), any(), anyInt());
     }
 
@@ -1451,5 +1453,129 @@ class VolcadorTest {
 
         verify(dao).falloFila(41, Volcador.MSG_MARCA_PERDIDA, AHORA_T);
         verify(dao, never()).borrada(anyInt(), any(), any());
+    }
+
+    // ---- I-1: borrar o cambiar por número de fila de una lectura vieja ----
+
+    /** Un borrado cuya fila se ha movido entre la lectura y la escritura (alguien insertó o borró filas encima) no se escribe: se
+     *  reintenta en la pasada siguiente. */
+    @Test void unBorradoCuyaFilaSeMovioAntesDeEscribirNoSeEscribe() throws Exception {
+        VentaFila borrar = vf(41, 7, "6606", SKU, 1, 1, VentaFila.EstadoFila.BORRAR, SKU, 1, true);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(borrar));
+        when(dao.filasDeVenta(7)).thenReturn(List.of(borrar));
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6607", SKU2, 1, "")));
+        marcas(Map.of(41, 2), Map.of(41, 3));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(estructura, never()).aplicar(any(), anyInt(), anyList());
+        verify(dao).falloFila(41, Volcador.MSG_MOVIDA_ANTES, AHORA_T);
+        verify(dao, never()).borrada(anyInt(), any(), any());
+        verify(dao, never()).conflictoFila(anyInt(), any(), any(), any());
+    }
+
+    /** Con todas las filas objetivo movidas no se escribe nada. */
+    @Test void siTodasLasFilasSeMovieronNoSeEscribeNada() throws Exception {
+        VentaFila cambiar = vf(41, 7, "6606", SKU2, 2, 1, VentaFila.EstadoFila.EN_HOJA, SKU, 1, true);
+        VentaFila borrar = vf(42, 7, "6606", SKU2, 1, 2, VentaFila.EstadoFila.BORRAR, SKU2, 1, true);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(cambiar, borrar));
+        when(dao.filasDeVenta(7)).thenReturn(List.of(cambiar, borrar));
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6606", SKU2, 1, "")));
+        // alguien insertó una fila encima entre la lectura y la escritura: las dos bajan una
+        marcas(Map.of(41, 2, 42, 3), Map.of(41, 3, 42, 4));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(estructura, never()).aplicar(any(), anyInt(), anyList());
+        verify(dao).falloFila(41, Volcador.MSG_MOVIDA_ANTES, AHORA_T);
+        verify(dao).falloFila(42, Volcador.MSG_MOVIDA_ANTES, AHORA_T);
+    }
+
+    /** De dos operaciones, la de la fila que no se ha movido sí se escribe. */
+    @Test void laOperacionDeUnaFilaQueNoSeMovioSiSeEscribe() throws Exception {
+        VentaFila cambiar = vf(41, 7, "6606", SKU2, 2, 1, VentaFila.EstadoFila.EN_HOJA, SKU, 1, true);
+        VentaFila borrar = vf(42, 7, "6606", SKU2, 1, 2, VentaFila.EstadoFila.BORRAR, SKU2, 1, true);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(cambiar, borrar));
+        when(dao.filasDeVenta(7)).thenReturn(List.of(cambiar, borrar));
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", SKU, 1, ""), filaE(4, "6606", SKU2, 1, "")),
+                tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6650", SKU, 1, "")));
+        // alguien borró la 3 entre medias: la 42 sube a la 3; la 41 sigue en la 2
+        marcas(Map.of(41, 2, 42, 4), Map.of(41, 2, 42, 3), Map.of(41, 2, 42, 3));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(estructura).aplicar(HOJA, 55, List.of(new OpHoja.Cambiar(2, SKU2, 2)));
+        verify(dao).falloFila(42, Volcador.MSG_MOVIDA_ANTES, AHORA_T);
+        verify(dao, never()).borrada(anyInt(), any(), any());
+        verify(dao, times(1)).falloFila(anyInt(), any(), any());
+    }
+
+    /** Un borrado escrito cuya marca sigue en la hoja al releer: Google borró otra fila. Conflicto (no se reintenta solo). */
+    @Test void unBorradoCuyaMarcaSigueTrasEscribirEsPosibleFilaEquivocada() throws Exception {
+        VentaFila borrar = vf(41, 7, "6606", SKU, 1, 1, VentaFila.EstadoFila.BORRAR, SKU, 1, true);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(borrar));
+        when(dao.filasDeVenta(7)).thenReturn(List.of(borrar));
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", SKU, 1, ""), filaE(3, "6607", SKU2, 1, "")), tablaE(filaE(2, "6606", SKU, 1, "")));
+        marcas(Map.of(41, 2));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(estructura).aplicar(HOJA, 55, List.of(new OpHoja.Borrar(2)));
+        verify(dao).conflictoFila(41, "*", "2", AHORA_T);
+        verify(dao, never()).falloFila(anyInt(), any(), any());
+        verify(dao, never()).borrada(anyInt(), any(), any());
+    }
+
+    /** Un cambio escrito cuya fila marcada ya no está (o no se ve) no es fila equivocada: sin confirmar, se reintenta. */
+    @Test void unCambioCuyaMarcaYaNoSeVeAlReleerQuedaSinConfirmar() throws Exception {
+        VentaFila cambiar = vf(41, 7, "6606", SKU2, 2, 1, VentaFila.EstadoFila.EN_HOJA, SKU, 1, true);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(cambiar));
+        when(dao.filasDeVenta(7)).thenReturn(List.of(cambiar));
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        TablaHoja antes = tablaE(filaE(2, "6606", SKU, 1, ""));
+        leer(antes, antes);
+        marcas(Map.of(41, 2), Map.of(41, 2), Map.of());
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).falloFila(41, Volcador.MSG_NO_CONFIRMA, AHORA_T);
+        verify(dao, never()).conflictoFila(anyInt(), any(), any(), any());
+    }
+
+    /** Si una fila del arreglo (segunda petición) se ha movido, no se arregla nada: se deshace la renumeración de la base y sus
+     *  filas no se confirman (la pasada siguiente decide). */
+    @Test void siUnaFilaDelArregloSeMovioNoSeEscribeLaSegundaPeticionYSeDeshaceLaRenumeracion() throws Exception {
+        choque(null);
+        marcas(Map.of(), Map.of(31, 4), Map.of(31, 5));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(estructura, times(1)).aplicar(any(), anyInt(), anyList());
+        verify(dao).renumerar(9, "6611", "6610");
+        verify(dao).deshacerRenumerar(9, "6610", "6611");
+        verify(dao).falloFila(31, Volcador.MSG_NO_CONFIRMA, AHORA_T);
+        verify(dao, never()).enHoja(anyInt(), any(), anyInt());
+    }
+
+    /** Si falla la búsqueda de marcas de justo antes de escribir, no se escribe y el volcador para (como al leer). */
+    @Test void unFalloAlBuscarLasMarcasAntesDeEscribirParaElVolcadorSinEscribir() throws Exception {
+        VentaFila borrar = vf(41, 7, "6606", SKU, 1, 1, VentaFila.EstadoFila.BORRAR, SKU, 1, true);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(borrar));
+        when(dao.filasDeVenta(7)).thenReturn(List.of(borrar));
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", SKU, 1, "")));
+        when(estructura.marcas(HOJA, 55)).thenReturn(Marcas.unicas(Map.of(41, 2))).thenThrow(new IOException("Google Sheets respondió 503"));
+        Volcador v = volcador(true);
+
+        v.pasada(AHORA_T);
+
+        verify(estructura, never()).aplicar(any(), anyInt(), anyList());
+        verify(dao, never()).borrada(anyInt(), any(), any());
+        verify(dao, never()).falloFila(anyInt(), any(), any());
+        assertEquals(Volcador.MSG_NO_LEE, v.estado().ultimoError());
     }
 }
