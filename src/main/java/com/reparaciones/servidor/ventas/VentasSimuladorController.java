@@ -475,12 +475,15 @@ public class VentasSimuladorController {
                 case "A" -> "su fila tiene otro Order id (columna A)";
                 case "G" -> "su fila tiene otro SKU (columna G), cambiado a mano";
                 case "H" -> "su fila tiene otra cantidad (columna H), cambiada a mano";
-                case "L" -> "su fila tiene un IMEI (columna L)";
-                case "M" -> "su fila tiene el OK (columna M)";
+                // Minor-1: una línea quitada con IMEI u OK no se borra; para quitarla de verdad hay que quitarle antes el IMEI o el OK
+                case "L" -> "su fila tiene un IMEI (columna L). Para quitarla, quita antes el IMEI (en el ERP o en el Simulador) y vuelve"
+                        + " a quitar la línea cuando el Simulador ya no lo tenga";
+                case "M" -> "su fila tiene el OK (columna M). Para quitarla, quita antes el OK (en el ERP o en el Simulador) y vuelve a"
+                        + " quitar la línea cuando el Simulador ya no lo tenga";
                 case "*" -> "posible fila equivocada" + filaEquivocada(vf.conflictoHoja());
                 default -> "su fila no es como la espera el ERP";
             };
-            return "Conflicto con el Simulador: " + que + ". Revisar a mano.";
+            return "Conflicto con el Simulador: " + que + ("L".equals(col) || "M".equals(col) ? "." : ". Revisar a mano.");
         }
         if (!vf.pendiente() || vf.ultimoError() == null) return null;
         return (vf.intentos() >= VentasDAO.MAX_INTENTOS ? "No se pudo escribir en el Simulador: " : "Se reintenta en el Simulador: ")

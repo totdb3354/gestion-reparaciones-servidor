@@ -101,8 +101,11 @@ public class VentasDAO {
             + " l.PENDIENTE_DESDE, l.INTENTOS, l.CONFLICTO_EN, l.CONFLICTO_HOJA, l.CONFLICTO_COL FROM Venta_linea l JOIN Venta_pedido v ON v.ID_VENTA = l.ID_VENTA";
     /** Las que toca intentar ya: sin conflicto, sin error final y pasada la espera creciente desde el ultimo fallo. */
     /** Una linea cuya fila del ERP (Venta_fila) esta en conflicto no se escribe: su fila puede no ser la que dice el ERP (p. ej. la G
-     *  cambiada a mano). */
-    static final String SIN_FILA_EN_CONFLICTO = " AND NOT EXISTS (SELECT 1 FROM Venta_fila vf WHERE vf.ID_FILA = l.ID_FILA AND vf.CONFLICTO_EN IS NOT NULL)";
+     *  cambiada a mano). Salvo un conflicto en la L o la M (un movil quitado con IMEI u OK): ahi la A y la G ya se comprobaron y la
+     *  fila es la suya; sus celdas se escriben (si en el ERP se quita el IMEI o el OK, llega a la hoja y la linea se puede volver a
+     *  quitar: Minor-1). */
+    static final String SIN_FILA_EN_CONFLICTO = " AND NOT EXISTS (SELECT 1 FROM Venta_fila vf WHERE vf.ID_FILA = l.ID_FILA AND vf.CONFLICTO_EN IS NOT NULL"
+            + " AND COALESCE(vf.CONFLICTO_COL, '') NOT IN ('L', 'M'))";
     static final String SQL_PENDIENTES = SQL_ESTADOS + " WHERE l.PENDIENTE_DESDE IS NOT NULL AND l.CONFLICTO_EN IS NULL AND l.INTENTOS < " + MAX_INTENTOS
             + SIN_FILA_EN_CONFLICTO + " AND " + espera("l")
             + " ORDER BY l.INTENTOS, l.PENDIENTE_DESDE LIMIT ?";

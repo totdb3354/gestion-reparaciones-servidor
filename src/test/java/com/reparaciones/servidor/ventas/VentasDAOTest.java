@@ -137,7 +137,8 @@ class VentasDAOTest {
         when(jdbc.queryForObject(anyString(), eq(Integer.class))).thenReturn(4);
         assertEquals(4, dao.contarPendientes());
         verify(jdbc).queryForObject("SELECT (SELECT COUNT(*) FROM Venta_linea l WHERE l.PENDIENTE_DESDE IS NOT NULL AND l.CONFLICTO_EN IS NULL"
-                + " AND l.INTENTOS < 10 AND NOT EXISTS (SELECT 1 FROM Venta_fila vf WHERE vf.ID_FILA = l.ID_FILA AND vf.CONFLICTO_EN IS NOT NULL))"
+                + " AND l.INTENTOS < 10 AND NOT EXISTS (SELECT 1 FROM Venta_fila vf WHERE vf.ID_FILA = l.ID_FILA AND vf.CONFLICTO_EN IS NOT NULL"
+                + " AND COALESCE(vf.CONFLICTO_COL, '') NOT IN ('L', 'M')))"
                 + " + (SELECT COUNT(*) FROM Venta_fila f WHERE f.PENDIENTE_DESDE IS NOT NULL AND f.CONFLICTO_EN IS NULL AND f.INTENTOS < 10)",
                 Integer.class);
     }
@@ -146,7 +147,17 @@ class VentasDAOTest {
      *  y el OK de un modelo irían a una fila que dice otro). */
     @Test void pendientesNoTraeLasLineasConSuFilaDelErpEnConflicto() {
         assertTrue(VentasDAO.SQL_PENDIENTES.contains(
-                " AND NOT EXISTS (SELECT 1 FROM Venta_fila vf WHERE vf.ID_FILA = l.ID_FILA AND vf.CONFLICTO_EN IS NOT NULL)"));
+                " AND NOT EXISTS (SELECT 1 FROM Venta_fila vf WHERE vf.ID_FILA = l.ID_FILA AND vf.CONFLICTO_EN IS NOT NULL"));
+    }
+
+    /** Minor-1 (2.ª ronda): una fila del ERP en conflicto en la L o la M (quitada con IMEI u OK: su fila sí es la suya, la A y la G
+     *  ya se comprobaron) no bloquea las celdas de su línea: si en el ERP se quita el IMEI o el OK, se escribe en la hoja y la línea
+     *  se puede volver a quitar. Un conflicto en la A, la G, la H o «*» sí las bloquea. */
+    @Test void unConflictoEnLaLOLaMDeLaFilaDelErpNoBloqueaLasCeldas() {
+        String bloqueo = " AND NOT EXISTS (SELECT 1 FROM Venta_fila vf WHERE vf.ID_FILA = l.ID_FILA AND vf.CONFLICTO_EN IS NOT NULL"
+                + " AND COALESCE(vf.CONFLICTO_COL, '') NOT IN ('L', 'M'))";
+        assertTrue(VentasDAO.SQL_PENDIENTES.contains(bloqueo), VentasDAO.SQL_PENDIENTES);
+        assertTrue(VentasDAO.SQL_CONTAR_PENDIENTES.contains(bloqueo), VentasDAO.SQL_CONTAR_PENDIENTES);
     }
 
     /** I-3: la vista necesita el detalle del conflicto y el último error de cada Venta_fila. */

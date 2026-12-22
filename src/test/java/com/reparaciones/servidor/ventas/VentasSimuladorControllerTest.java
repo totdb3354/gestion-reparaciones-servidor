@@ -726,6 +726,19 @@ class VentasSimuladorControllerTest {
                 && aviso.contains("la fila del ERP está en la 43"), aviso);
     }
 
+    /** Minor-1 (2.ª ronda): el conflicto en la L o la M de una línea quitada dice qué hacer para salir de él. */
+    @Test void unConflictoEnLaLOLaMDeUnaLineaQuitadaDiceQueHacer() {
+        pedidoErp(cabeceraErp(null, false), List.of(conAviso(11, 7, "i13128AzulA", VentaFila.EstadoFila.BORRAR, true, 0, "L", "", null)),
+                List.of(), linea(7, null, false, null, null));
+        String l = controller.pedidoVista(PEDIDO).lineas().get(0).avisoHoja();
+        assertTrue(l.contains("columna L") && l.contains("quita antes el IMEI") && l.contains("vuelve a quitar la línea"), l);
+
+        pedidoErp(cabeceraErp(null, false), List.of(conAviso(11, 7, "i13128AzulA", VentaFila.EstadoFila.BORRAR, true, 0, "M", "", null)),
+                List.of(), linea(7, null, false, null, null));
+        String m = controller.pedidoVista(PEDIDO).lineas().get(0).avisoHoja();
+        assertTrue(m.contains("columna M") && m.contains("quita antes el OK") && m.contains("vuelve a quitar la línea"), m);
+    }
+
     @Test void unaLineaConErrorFinalOReintentandoLlevaElUltimoError() {
         pedidoErp(cabeceraErp(null, false), List.of(conAviso(11, 7, "i13128AzulA", VentaFila.EstadoFila.CREAR, true, VentasDAO.MAX_INTENTOS,
                 null, null, "No se encuentra el pedido de esta fila en el ERP")), List.of(), linea(7, null, false, null, null));
