@@ -2,13 +2,17 @@ package com.reparaciones.servidor.pedidos;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.reparaciones.servidor.nsys.NsysDAO;
 import com.reparaciones.servidor.ventas.AjustesVentas;
+import com.reparaciones.servidor.ventas.AltaPedidos;
 import com.reparaciones.servidor.ventas.EstadoLinea;
 import com.reparaciones.servidor.ventas.PlanVolcado;
 import com.reparaciones.servidor.ventas.SincroVentas;
+import com.reparaciones.servidor.ventas.VentaFila;
 import com.reparaciones.servidor.ventas.VentasDAO;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -17,6 +21,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -56,7 +61,40 @@ class SimuladorFase2ParejasTest {
         final java.util.Set<String> porEscribir = new java.util.LinkedHashSet<>();
         final java.util.Set<Integer> porCrear = new java.util.LinkedHashSet<>();
 
+        /** Un pedido del ERP (ID_VENTA 9) para cancelarlo con {@link AltaPedidos} (Important-2): su número, su cliente, sus Venta_fila
+         *  y si está cancelado; {@code renombrarFilas} cambia el PEDIDO de sus Pedido_fila (número de antes, número nuevo). */
+        String erpNumero;
+        String erpCliente;
+        boolean erpCancelado;
+        final Map<Integer, VentaFila> erpFilas = new LinkedHashMap<>();
+        java.util.function.BiConsumer<String, String> renombrarFilas = (antes, despues) -> {};
+
         VentasEnMemoria() { super(mock(JdbcTemplate.class)); }
+
+        private boolean esErp(String orderId) { return erpNumero != null && erpNumero.equals(orderId); }
+
+        @Override public Optional<Integer> idVentaDe(String orderId) { return esErp(orderId) ? Optional.of(9) : Optional.empty(); }
+        @Override public void bloquearPedido(int idVenta) {}
+        @Override public Abiertos pedido(String orderId) {
+            if (!esErp(orderId)) return new Abiertos(List.of(), Map.of(), Map.of());
+            return new Abiertos(List.of(new PedidoAbierto(9, erpNumero, erpCliente, AHORA.toLocalDate(), "ERP", null, null, null, null,
+                    null, null, null, erpCancelado)), Map.of(), Map.of());
+        }
+        @Override public List<VentaFila> filasDeVenta(int idVenta) { return idVenta == 9 ? List.copyOf(erpFilas.values()) : List.of(); }
+        @Override public void quererBorrar(int idVFila, LocalDateTime ahora) {
+            VentaFila f = erpFilas.get(idVFila);
+            erpFilas.put(idVFila, new VentaFila(f.idVFila(), f.idVenta(), f.orderId(), f.idFila(), f.sku(), f.cantidad(), f.orden(),
+                    VentaFila.EstadoFila.BORRAR, f.skuHoja(), f.cantidadHoja(), ahora, 0, null));
+            porCrear.remove(f.idFila());
+            if (erpFilas.values().stream().noneMatch(x -> x.estado() == VentaFila.EstadoFila.CREAR)) porEscribir.remove(erpNumero);
+        }
+        @Override public void cancelar(int idVenta, LocalDateTime ahora) { if (idVenta == 9) erpCancelado = true; }
+        @Override public String liberarNumero(int idVenta, String orderId) {
+            if (idVenta != 9 || !esErp(orderId)) return null;
+            erpNumero = VentasDAO.lapida(orderId, idVenta);
+            renombrarFilas.accept(orderId, erpNumero);
+            return erpNumero;
+        }
 
         @Override public java.util.Set<String> pedidosErpPorEscribir() { return java.util.Set.copyOf(porEscribir); }
         @Override public java.util.Set<Integer> filasPorCrear() { return java.util.Set.copyOf(porCrear); }
@@ -65,6 +103,11 @@ class SimuladorFase2ParejasTest {
             return lineas.values().stream().filter(e -> orderIds.contains(e.orderId())).toList();
         }
         @Override public int guardarCabecera(Cabecera c, LocalDateTime ahora) {
+            // como el ON DUPLICATE KEY de la base: la cabecera de un pedido del ERP con ese número se queda con su cliente
+            if (esErp(c.orderId())) {
+                cabeceras.put(c.orderId(), erpCliente);
+                return 9;
+            }
             cabeceras.put(c.orderId(), c.cliente());
             return 4;
         }
@@ -251,5 +294,63 @@ class SimuladorFase2ParejasTest {
         assertEquals("Cliente Dos SL", ventas.cabeceras.get("6605"));
         assertEquals("6606", filas.get(1).pedido());
         assertTrue(filas.get(1).viva());
+    }
+
+    /** Important-2 (2.ª ronda): el ERP crea el 6605 (su móvil aún por crear en la hoja), un script escribe su propio 6605 con otro
+     *  cliente (retenido: no entra) y una persona cancela el del ERP antes de que el volcador lo escriba. El número queda libre en la
+     *  misma transacción (lápida en el pedido y su Pedido_fila): la lectura siguiente da de alta el 6605 del script como un pedido suyo,
+     *  con su cliente, en vez de meterlo bajo la cabecera cancelada del ERP (que se quedaría con el cliente del ERP y oculto). */
+    @Test void unPedidoDelErpCanceladoSinEscribirSueltaSuNumeroYElDelScriptEntraComoUnPedidoSuyo() throws Exception {
+        String otroSku = "i15-256-B";
+        filas.put(1, filaDe(1, "6605", CLIENTE, SKU, 1));
+        ventas.erpNumero = "6605";
+        ventas.erpCliente = CLIENTE;
+        ventas.erpFilas.put(31, new VentaFila(31, 9, "6605", 1, SKU, 1, 1, VentaFila.EstadoFila.CREAR, null, null, AHORA, 0, null));
+        ventas.porEscribir.add("6605");
+        ventas.porCrear.add(1);
+        ventas.renombrarFilas = (antes, despues) -> filas.replaceAll((id, f) -> antes.equals(f.pedido())
+                ? filaDe(id, despues, f.plataforma(), f.sku(), f.posicion()) : f);
+        Object[] v = new Object[19];
+        v[0] = "6605"; v[1] = "X"; v[2] = "Transferencia"; v[3] = "14/12/2026"; v[5] = "Cliente Dos SL"; v[6] = otroSku; v[7] = 1;
+        v[11] = "";
+        hoja.put(2, v);
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenAnswer(i -> tabla());
+        // como la base: solo las Pedido_fila de los números pedidos
+        when(filasDao.deSimulador(any())).thenAnswer(i -> {
+            Collection<String> pedidos = i.getArgument(0);
+            return filas.values().stream().filter(f -> pedidos.contains(f.pedido())).collect(java.util.stream.Collectors.toList());
+        });
+        int[] siguiente = {100};
+        doAnswer(i -> {
+            for (FilaPedido f : i.<List<FilaPedido>>getArgument(0)) {
+                int id = siguiente[0]++;
+                filas.put(id, filaDe(id, f.pedido(), f.plataforma(), f.sku(), f.posicion()));
+            }
+            return null;
+        }).when(filasDao).insertar(anyList());
+        AjustesVentas ajustes = new AjustesVentas(true, "Reventa Dos SL", "Marketplace B2B SL", "hoja-de-prueba", "Registro actividad");
+        SincroVentas sincro = new SincroVentas(ajustes, ventas, sheets);
+        LecturaSimulador lectura = new LecturaSimulador(sheets, filasDao, true, "hoja-de-prueba", "Registro actividad", "", 14, 5000, sincro);
+
+        // 1. Retenido mientras el del ERP está por escribir.
+        assertNotNull(lectura.pasada(AHORA));
+        verify(filasDao, never()).insertar(anyList());
+
+        // 2. Una persona cancela el del ERP antes de que el volcador lo escriba (el servicio real).
+        AltaPedidos alta = new AltaPedidos(ventas, filasDao, mock(NsysDAO.class), sincro, ajustes, mock(PlatformTransactionManager.class));
+        assertEquals(0, alta.cancelar("6605", 3));
+        assertTrue(ventas.erpCancelado);
+        assertNotEquals("6605", ventas.erpNumero);
+        assertEquals(ventas.erpNumero, filas.get(1).pedido(), "su Pedido_fila suelta también el número");
+
+        // 3. La lectura siguiente da de alta el 6605 del script como un pedido suyo, con su cliente.
+        assertNull(lectura.pasada(AHORA.plusMinutes(2)));
+        List<FilaPedido> delScript = filas.values().stream().filter(f -> f.id() >= 100).toList();
+        assertEquals(1, delScript.size());
+        assertEquals("6605", delScript.get(0).pedido());
+        assertEquals(otroSku, delScript.get(0).sku());
+        assertEquals(1, delScript.get(0).posicion(), "un pedido nuevo, no una línea más del pedido del ERP");
+        assertEquals("Cliente Dos SL", ventas.cabeceras.get("6605"));
+        assertTrue(filas.get(1).viva(), "la del ERP la cierra el volcador al darla por borrada");
     }
 }

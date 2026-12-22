@@ -352,11 +352,9 @@ public class VentasSimuladorController {
                                    @AuthenticationPrincipal UsuarioPrincipal principal,
                                    @RequestHeader(value = RegistroIdempotencia.CABECERA, required = false) String claveIdempotencia) {
         exigirFase2();
-        idempotencia.ejecutar(principal.getIdUsu(), "ventas-editar", claveIdempotencia, new CambioEditar(orderId, req.lineas()), () -> {
-            alta.editar(orderId, req.lineas(), principal.getIdUsu());
-            return Boolean.TRUE;
-        });
-        return pedidoVista(orderId);
+        int idVenta = idempotencia.ejecutar(principal.getIdUsu(), "ventas-editar", claveIdempotencia,
+                new CambioEditar(orderId, req.lineas()), () -> alta.editar(orderId, req.lineas(), principal.getIdUsu()));
+        return pedidoVistaPorId(idVenta, orderId);
     }
 
     /** Quita una linea del pedido del ERP (sin OK ni IMEI): queda por borrar hasta que el volcador la quite de la hoja. */
@@ -370,11 +368,9 @@ public class VentasSimuladorController {
                                    @AuthenticationPrincipal UsuarioPrincipal principal,
                                    @RequestHeader(value = RegistroIdempotencia.CABECERA, required = false) String claveIdempotencia) {
         exigirFase2();
-        idempotencia.ejecutar(principal.getIdUsu(), "ventas-quitar", claveIdempotencia, new CambioQuitar(orderId, idVFila), () -> {
-            alta.quitar(orderId, idVFila, principal.getIdUsu());
-            return Boolean.TRUE;
-        });
-        return pedidoVista(orderId);
+        int idVenta = idempotencia.ejecutar(principal.getIdUsu(), "ventas-quitar", claveIdempotencia, new CambioQuitar(orderId, idVFila),
+                () -> alta.quitar(orderId, idVFila, principal.getIdUsu()));
+        return pedidoVistaPorId(idVenta, orderId);
     }
 
     /** Cancela el pedido del ERP: quita las lineas sin OK ni IMEI. 204 si no queda ninguna (el pedido ya no se ve); si quedan lineas
@@ -395,6 +391,14 @@ public class VentasSimuladorController {
     }
 
     // ---------------------------------------------------------------- vistas
+
+    /** La vista por su ID_VENTA (no cambia): tras editar o quitar, el pedido puede haber cambiado de número (renumerado por el
+     *  volcador, o cancelado sin llegar a la hoja con el número soltado: sale con la lápida y sin poder editarse). */
+    private PedidoVentaVista pedidoVistaPorId(int idVenta, String orderId) {
+        List<PedidoVentaVista> p = vistas(dao.pedidoPorId(idVenta));
+        if (p.isEmpty()) throw pedidoNoExiste(orderId);
+        return p.get(0);
+    }
 
     PedidoVentaVista pedidoVista(String orderId) {
         List<PedidoVentaVista> p = vistas(dao.pedido(orderId));

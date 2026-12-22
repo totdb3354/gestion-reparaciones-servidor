@@ -172,9 +172,10 @@ public class AltaPedidos {
     /** Aplica la lista deseada a un pedido del ERP sin facturar: las que no vienen se quitan (solo sin OK), las nuevas se crean
      *  detrás de las que hay (ORDEN y POSICION siguientes, nunca reutilizadas), los complementos con SKU o cantidad distintos se
      *  cambian. Un móvil existente con SKU o cantidad distintos → 400. Una ya quitada (BORRAR) que venga se ignora. Todo se
-     *  comprueba antes de escribir nada. */
+     *  comprueba antes de escribir nada. Si deja sin líneas un pedido nunca escrito en la hoja, se cancela y suelta su número
+     *  (Important-2). Devuelve su ID_VENTA (para leer la vista aunque cambie de número). */
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public void editar(String orderId, List<LineaPedidoVenta> lineas, Integer idUsu) {
+    public int editar(String orderId, List<LineaPedidoVenta> lineas, Integer idUsu) {
         if (lineas == null || lineas.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, MSG_SIN_LINEAS);
         LocalDateTime ahora = LocalDateTime.now(clock);
         Editable p = editable(orderId);
@@ -234,6 +235,12 @@ public class AltaPedidos {
         }
         log.info("Ventas: pedido del ERP editado (ID_VENTA {}: {} quitada(s), {} cambiada(s), {} móvil(es) y {} complemento(s) nuevos)",
                 p.idVenta(), quitar.size(), cambios.size(), moviles, anadidas.size() - moviles);
+        if (anadidas.isEmpty()) {
+            Set<Integer> quitadas = new HashSet<>();
+            for (VentaFila f : quitar) quitadas.add(f.idVFila());
+            soltarSiQuedaVacio(p, quitadas, ahora);
+        }
+        return p.idVenta();
     }
 
     // ------------------------------------------------------------------------------------------------------------ quitar y cancelar
@@ -242,22 +249,26 @@ public class AltaPedidos {
      *  EN_HOJA). Cuando el volcador la da por borrada, la Pedido_fila del móvil se cierra conservando el IMEI que tenga (solo
      *  CERRADA_EN; con el control de arriba, normalmente ninguno) y la pasada de reservas suelta su reserva (Reservas: una fila
      *  del Simulador cerrada sin IMEI se suelta como CANCELADA). Una ya quitada no hace nada, salvo si su borrado quedó en
-     *  conflicto o en error final: se vuelve a pedir desde cero (con los mismos controles). */
+     *  conflicto o en error final: se vuelve a pedir desde cero (con los mismos controles). Quitar la última de un pedido nunca escrito
+     *  en la hoja lo cancela y suelta su número (Important-2). Devuelve su ID_VENTA (para leer la vista aunque cambie de número). */
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public void quitar(String orderId, int idVFila, Integer idUsu) {
+    public int quitar(String orderId, int idVFila, Integer idUsu) {
         LocalDateTime ahora = LocalDateTime.now(clock);
         Editable p = editable(orderId);
         VentaFila f = p.filas().stream().filter(x -> x.idVFila() == idVFila).findFirst()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, MSG_LINEA_NO_ESTA));
         // una ya quitada no hace nada, salvo si su borrado en la hoja quedó en conflicto o en error final: se vuelve a pedir
-        if (!viva(f) && !borradoAtascado(f)) return;
+        if (!viva(f) && !borradoAtascado(f)) return p.idVenta();
         exigirSinOk(f, p.lineas(), f.esMovil() ? conImeiPicado(p.orderId()) : Set.of());
         quitarFila(f, ahora);
         log.info("Ventas: línea {} quitada del pedido del ERP (ID_VENTA {})", idVFila, p.idVenta());
+        soltarSiQuedaVacio(p, Set.of(idVFila), ahora);
+        return p.idVenta();
     }
 
     /** Quita todas las líneas sin OK ni IMEI picado; si no queda ninguna, el pedido se cancela (dao.cancelar). Con alguna con el OK
-     *  o el IMEI, el pedido sigue con ellas. Devuelve cuántas se quedan por eso: 0 = pedido cancelado. */
+     *  o el IMEI, el pedido sigue con ellas. Devuelve cuántas se quedan por eso: 0 = pedido cancelado. Cancelado sin haber llegado
+     *  a la hoja, suelta su número en la misma transacción (Important-2: lápida en el pedido y sus filas). */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public int cancelar(String orderId, Integer idUsu) {
         LocalDateTime ahora = LocalDateTime.now(clock);
@@ -272,7 +283,10 @@ public class AltaPedidos {
             quitarFila(f, ahora);
             quitadas++;
         }
-        if (quedan == 0) dao.cancelar(p.idVenta(), ahora);
+        if (quedan == 0) {
+            dao.cancelar(p.idVenta(), ahora);
+            if (nuncaEscrito(p.filas())) liberarNumero(p);
+        }
         log.info("Ventas: cancelar el pedido del ERP (ID_VENTA {}): {} línea(s) quitada(s), {} con el OK{}", p.idVenta(), quitadas,
                 quedan, quedan == 0 ? "; cancelado" : "; no se cancela");
         return quedan;
@@ -297,6 +311,28 @@ public class AltaPedidos {
         Map<Integer, EstadoLinea> lineas = new HashMap<>();
         for (VentasDAO.LineaAbierta l : a.lineas().getOrDefault(p.idVenta(), List.of())) lineas.put(l.estado().idFila(), l.estado());
         return new Editable(p.idVenta(), p.orderId(), p.cliente(), dao.filasDeVenta(p.idVenta()), lineas);
+    }
+
+    /** Ninguna fila del pedido ha llegado a la hoja (ni EN_HOJA ni con el SKU de la hoja apuntado): como
+     *  {@link VentasDAO#pedidosErpPorEscribir}. */
+    private static boolean nuncaEscrito(List<VentaFila> filas) {
+        return filas.stream().noneMatch(f -> f.estado() == VentaFila.EstadoFila.EN_HOJA || f.skuHoja() != null);
+    }
+
+    /** Important-2: un pedido nunca escrito que se queda sin ninguna línea viva ({@code quitadas} eran las últimas) se cancela y
+     *  suelta su número, como al cancelarlo: si no, el número seguiría siendo suyo sin retener ya al pedido de un script con él. */
+    private void soltarSiQuedaVacio(Editable p, Set<Integer> quitadas, LocalDateTime ahora) {
+        if (!nuncaEscrito(p.filas())) return;
+        for (VentaFila f : p.filas()) if (viva(f) && !quitadas.contains(f.idVFila())) return;
+        dao.cancelar(p.idVenta(), ahora);
+        liberarNumero(p);
+    }
+
+    /** Suelta el número de un pedido cancelado sin llegar a la hoja (lápida en el pedido y sus filas), en la misma transacción. */
+    private void liberarNumero(Editable p) {
+        String lapida = dao.liberarNumero(p.idVenta(), p.orderId());
+        log.info("Ventas: pedido del ERP cancelado sin llegar al Simulador (ID_VENTA {}): {}", p.idVenta(),
+                lapida != null ? "su número queda libre" : "no se pudo soltar su número");
     }
 
     /** Escrita o por escribir en la hoja (no quitada). */

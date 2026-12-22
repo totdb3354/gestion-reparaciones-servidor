@@ -517,12 +517,14 @@ class VentasSimuladorControllerTest {
     }
 
     @Test void editarLlamaAlServicioConLoRecibidoSinElCliente() {
+        when(alta.editar(any(), any(), any())).thenReturn(4);
         pedidoErp(cabeceraErp(null, false), List.of(), List.of(), linea(7, null, false, null, null));
         controller.editar(PEDIDO, new PeticionPedidoVenta("ignorado", LINEAS), logistica, null);
         verify(alta).editar(PEDIDO, LINEAS, 1);
     }
 
     @Test void editarConLaMismaClaveEditaUnaVez() {
+        when(alta.editar(any(), any(), any())).thenReturn(4);
         pedidoErp(cabeceraErp(null, false), List.of(), List.of(), linea(7, null, false, null, null));
         PeticionPedidoVenta req = new PeticionPedidoVenta(null, LINEAS);
         controller.editar(PEDIDO, req, logistica, "k");
@@ -531,10 +533,28 @@ class VentasSimuladorControllerTest {
     }
 
     @Test void quitarLlamaAlServicioYUnaRepeticionNoLoRepite() {
+        when(alta.quitar(PEDIDO, 12, 1)).thenReturn(4);
         pedidoErp(cabeceraErp(null, false), List.of(), List.of(), linea(7, null, false, null, null));
         controller.quitar(PEDIDO, 12, logistica, "k");
         controller.quitar(PEDIDO, 12, logistica, "k");
         verify(alta, times(1)).quitar(PEDIDO, 12, 1);
+    }
+
+    /** Important-2 (2.ª ronda): quitar la última línea de un pedido nunca escrito lo cancela y suelta su número: la vista se lee por
+     *  su ID_VENTA (por el número de antes ya no está) y sale con la lápida, sin poder editarse. Igual al editar. */
+    @Test void quitarOEditarDevuelveElPedidoLeidoPorSuIdAunqueYaNoTengaEseNumero() {
+        String lapida = VentasDAO.lapida(PEDIDO, 4);
+        VentasDAO.PedidoAbierto cancelado = new VentasDAO.PedidoAbierto(4, lapida, "Cliente Uno SL", HOY, "ERP", null, null, null, null,
+                null, null, PEDIDO, true);
+        when(dao.pedido(PEDIDO)).thenReturn(new VentasDAO.Abiertos(List.of(), Map.of(), Map.of()));
+        when(dao.pedidoPorId(4)).thenReturn(new VentasDAO.Abiertos(List.of(cancelado), Map.of(), Map.of()));
+        when(alta.quitar(PEDIDO, 12, 1)).thenReturn(4);
+        when(alta.editar(any(), any(), any())).thenReturn(4);
+        PedidoVentaVista q = controller.quitar(PEDIDO, 12, logistica, null);
+        assertEquals(lapida, q.orderId());
+        assertEquals(PEDIDO, q.numeroCambiadoDe());
+        assertFalse(q.editable());
+        assertEquals(lapida, controller.editar(PEDIDO, new PeticionPedidoVenta(null, LINEAS), logistica, null).orderId());
     }
 
     @Test void cancelarSinLineasQueQuedenDa204() {
@@ -660,9 +680,10 @@ class VentasSimuladorControllerTest {
     }
 
     @Test void siLaVistaFallaTrasEditarElReintentoConLaMismaClaveNoEditaDeNuevo() {
+        when(alta.editar(any(), any(), any())).thenReturn(4);
         pedidoErp(cabeceraErp(null, false), List.of(), List.of(), linea(7, null, false, null, null));
-        VentasDAO.Abiertos ok = dao.pedido(PEDIDO);
-        when(dao.pedido(PEDIDO)).thenThrow(new IllegalStateException("fallo de la base")).thenReturn(ok);
+        VentasDAO.Abiertos ok = dao.pedidoPorId(4);
+        when(dao.pedidoPorId(4)).thenThrow(new IllegalStateException("fallo de la base")).thenReturn(ok);
         PeticionPedidoVenta req = new PeticionPedidoVenta(null, LINEAS);
         assertThrows(IllegalStateException.class, () -> controller.editar(PEDIDO, req, logistica, "k"));
         assertEquals(PEDIDO, controller.editar(PEDIDO, req, logistica, "k").orderId());
@@ -671,9 +692,10 @@ class VentasSimuladorControllerTest {
 
     @Test void siLaVistaFallaTrasQuitarOCancelarElReintentoNoRepiteLaEscritura() {
         when(alta.cancelar(PEDIDO, 1)).thenReturn(1);
+        when(alta.quitar(PEDIDO, 12, 1)).thenReturn(4);
         pedidoErp(cabeceraErp(null, false), List.of(), List.of(), linea(7, null, false, null, null));
         VentasDAO.Abiertos ok = dao.pedido(PEDIDO);
-        when(dao.pedido(PEDIDO)).thenThrow(new IllegalStateException("x")).thenReturn(ok);
+        when(dao.pedidoPorId(4)).thenThrow(new IllegalStateException("x")).thenReturn(ok);
         assertThrows(IllegalStateException.class, () -> controller.quitar(PEDIDO, 12, logistica, "q"));
         controller.quitar(PEDIDO, 12, logistica, "q");
         verify(alta, times(1)).quitar(PEDIDO, 12, 1);

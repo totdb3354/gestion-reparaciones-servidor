@@ -194,6 +194,10 @@ public class VentasDAO {
     /** Deshace un renumerar: solo si el pedido sigue con el número puesto, y sin dejar un «número cambiado de» que ya no vale. */
     static final String SQL_DESHACER_RENUMERAR = "UPDATE Venta_pedido SET ORDER_ID = ?,"
             + " NUMERO_CAMBIADO_DE = CASE WHEN NUMERO_CAMBIADO_DE = ? THEN NULL ELSE NUMERO_CAMBIADO_DE END WHERE ID_VENTA = ? AND ORDER_ID = ?";
+    static final String SQL_LIBERAR_NUMERO = "UPDATE Venta_pedido SET ORDER_ID = ?, NUMERO_CAMBIADO_DE = COALESCE(NUMERO_CAMBIADO_DE, ?)"
+            + " WHERE ID_VENTA = ? AND ORDER_ID = ?";
+    static final String SEPARADOR_LAPIDA = "-cancelado-";
+    private static final java.util.regex.Pattern LAPIDA = java.util.regex.Pattern.compile("^([0-9]+)" + SEPARADOR_LAPIDA + "[0-9]+$");
     static final String SQL_RENUMERAR_FILAS = "UPDATE Pedido_fila SET PEDIDO = ? WHERE ID_FILA IN (SELECT ID_FILA FROM Venta_linea WHERE ID_VENTA = ?)";
     /** Un PEDIDO del Simulador en Pedido_fila (p. ej. un pedido viejo, que no está en Venta_pedido) con filas que no son de
      *  este pedido del ERP: ese número no se le puede dar (sus filas móviles chocarían con uq_fila_pedido o se mezclarían). */
@@ -624,6 +628,34 @@ public class VentasDAO {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void deshacerRenumerar(int idVenta, String anterior, String nuevo) {
         if (jdbc.update(SQL_DESHACER_RENUMERAR, anterior, anterior, idVenta, nuevo) > 0) jdbc.update(SQL_RENUMERAR_FILAS, anterior, idVenta);
+    }
+
+    /** El ORDER_ID de un pedido del ERP cancelado sin llegar a la hoja, para soltar su número (Important-2): {@code N-cancelado-ID},
+     *  o {@code cancelado-ID} si no cabe en la columna. Nunca es un número (no cuenta para numerar ni lo escribe un script) y es
+     *  único por su ID_VENTA (no choca con uk_venta_pedido_order). */
+    public static String lapida(String numero, int idVenta) {
+        String n = numero == null ? "" : numero.strip();
+        String l = n + SEPARADOR_LAPIDA + idVenta;
+        return n.isEmpty() || l.length() > ANCHO_ORDER_ID ? "cancelado-" + idVenta : l;
+    }
+
+    /** El número que tenía un pedido con {@code orderId} = {@link #lapida}; null si no es una lápida con su número. */
+    public static String numeroDeLapida(String orderId) {
+        if (orderId == null) return null;
+        java.util.regex.Matcher m = LAPIDA.matcher(orderId.strip());
+        return m.matches() ? m.group(1) : null;
+    }
+
+    /** Suelta el número {@code orderId} de un pedido del ERP cancelado sin llegar a la hoja: su ORDER_ID y el PEDIDO de sus filas
+     *  móviles pasan a la {@link #lapida} y NUMERO_CAMBIADO_DE recuerda el número (si no tenía ya otro). Solo si el pedido sigue con
+     *  ese número. Devuelve la lápida, o null si no se cambió. Así un pedido de un script con ese número entra como uno suyo, con su
+     *  cliente, en vez de fundirse con la cabecera cancelada del ERP. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public String liberarNumero(int idVenta, String orderId) {
+        String l = lapida(orderId, idVenta);
+        if (jdbc.update(SQL_LIBERAR_NUMERO, l, orderId, idVenta, orderId) == 0) return null;
+        jdbc.update(SQL_RENUMERAR_FILAS, l, idVenta);
+        return l;
     }
 
     /** Si el número {@code pedido} ya lo tienen en Pedido_fila (canal Simulador) filas que no son del pedido {@code idVenta}. */

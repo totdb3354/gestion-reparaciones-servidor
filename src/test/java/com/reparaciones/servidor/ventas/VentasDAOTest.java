@@ -575,6 +575,36 @@ class VentasDAOTest {
                 contains("ID_FILA IN (SELECT ID_FILA FROM Venta_linea WHERE ID_VENTA = ?)")), eq("7002"), eq(4));
     }
 
+    /** Important-2 (2.ª ronda): soltar el número de un pedido nunca escrito: su ORDER_ID pasa a una lápida no numérica y única (por
+     *  su ID_VENTA), recuerda el número en NUMERO_CAMBIADO_DE y sus Pedido_fila pasan a la lápida; solo si sigue con ese número. */
+    @Test void liberarNumeroPoneUnaLapidaUnicaEnElPedidoYSusFilas() {
+        when(jdbc.update(startsWith("UPDATE Venta_pedido SET ORDER_ID = ?"), eq("7001-cancelado-4"), eq("7001"), eq(4), eq("7001")))
+                .thenReturn(1);
+        assertEquals("7001-cancelado-4", dao.liberarNumero(4, "7001"));
+        var orden = inOrder(jdbc);
+        orden.verify(jdbc).update(and(startsWith("UPDATE Venta_pedido SET ORDER_ID = ?"),
+                and(contains("COALESCE(NUMERO_CAMBIADO_DE, ?)"), endsWith("WHERE ID_VENTA = ? AND ORDER_ID = ?"))),
+                eq("7001-cancelado-4"), eq("7001"), eq(4), eq("7001"));
+        orden.verify(jdbc).update(startsWith("UPDATE Pedido_fila SET PEDIDO = ?"), eq("7001-cancelado-4"), eq(4));
+    }
+
+    @Test void liberarNumeroDeUnPedidoQueYaNoTieneEseNumeroNoTocaSusFilas() {
+        assertNull(dao.liberarNumero(4, "7001"));
+        verify(jdbc, never()).update(startsWith("UPDATE Pedido_fila"), any(), any());
+    }
+
+    @Test void laLapidaNoEsUnNumeroCabeEnLaColumnaYDevuelveElNumero() {
+        assertEquals("7001-cancelado-4", VentasDAO.lapida("7001", 4));
+        assertFalse(VentasDAO.lapida("7001", 4).matches("^[0-9]{1,9}$"));
+        String larga = VentasDAO.lapida("123456789012345678901", 123456);
+        assertTrue(larga.length() <= VentasDAO.ANCHO_ORDER_ID, larga);
+        assertEquals("cancelado-123456", larga);
+        assertEquals("7001", VentasDAO.numeroDeLapida("7001-cancelado-4"));
+        assertNull(VentasDAO.numeroDeLapida("cancelado-123456"));
+        assertNull(VentasDAO.numeroDeLapida("7001"));
+        assertNull(VentasDAO.numeroDeLapida(null));
+    }
+
     @Test void deshacerRenumerarVuelveAlNumeroAnteriorYLimpiaElCambiadoDe() {
         when(jdbc.update(startsWith("UPDATE Venta_pedido SET ORDER_ID = ?, NUMERO_CAMBIADO_DE = CASE"), eq("7001"), eq("7001"), eq(4),
                 eq("7002"))).thenReturn(1);

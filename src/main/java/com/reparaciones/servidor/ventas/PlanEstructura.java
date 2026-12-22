@@ -266,7 +266,10 @@ public final class PlanEstructura {
         if (v.ambigua(fila)) return new Paso(p, Motivo.NO_ENCONTRADA, null, null, null);
         if (v.fila(fila) == null) return new Paso(p, Motivo.ESPERAR, null, null, null);
         String a = v.a(fila);
-        if (!mismoPedido(a, p.orderId())) return new Paso(p, Motivo.CONFLICTO, null, "A", a);
+        // Una quitada de un pedido cancelado con el número ya soltado (lápida) que el volcador llegó a escribir lleva en la A el
+        // número de antes: es suya (Important-2).
+        boolean deAntes = p.estado() == VentaFila.EstadoFila.BORRAR && mismoPedido(a, VentasDAO.numeroDeLapida(p.orderId()));
+        if (!mismoPedido(a, p.orderId()) && !deAntes) return new Paso(p, Motivo.CONFLICTO, null, "A", a);
         String g = v.texto(fila, COL_G);
         String skuVisto = p.skuHoja() != null ? p.skuHoja() : p.sku();
         if (p.estado() == VentaFila.EstadoFila.BORRAR) {

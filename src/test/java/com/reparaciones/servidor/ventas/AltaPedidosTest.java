@@ -574,6 +574,67 @@ class AltaPedidosTest {
         verify(dao, never()).cancelar(anyInt(), any());
     }
 
+    // ---------------------------------------------------------------- Important-2 (2.ª ronda): soltar el número de uno nunca escrito
+
+    /** El pedido 7001 aún sin ninguna fila en la hoja (todas por crear, ninguna con SKU_HOJA). */
+    private void pedidoSinEscribir(VentaFila... filas) {
+        pedidoDelErp();
+        when(dao.filasDeVenta(ID_VENTA)).thenReturn(List.of(filas));
+    }
+
+    /** Cancelado antes de escribirlo, su número queda libre en la misma transacción: si un script escribe el mismo número, la lectura
+     *  lo da de alta como un pedido suyo (con su cliente) en vez de fundirlo con la cabecera cancelada del ERP. */
+    @Test void cancelarUnPedidoNuncaEscritoSueltaSuNumero() {
+        pedidoSinEscribir(vfila(22, 102, MOVIL, 1, 2, VentaFila.EstadoFila.CREAR), vfila(26, null, "GLS24", 1, 3, VentaFila.EstadoFila.CREAR));
+        assertEquals(0, alta.cancelar(PEDIDO, 3));
+        var orden = inOrder(dao);
+        orden.verify(dao).quererBorrar(22, AHORA);
+        orden.verify(dao).quererBorrar(26, AHORA);
+        orden.verify(dao).cancelar(ID_VENTA, AHORA);
+        orden.verify(dao).liberarNumero(ID_VENTA, PEDIDO);
+    }
+
+    @Test void cancelarUnPedidoYaEscritoNoSueltaSuNumero() {
+        pedidoDelErp();
+        assertEquals(0, alta.cancelar(PEDIDO, 3));
+        verify(dao).cancelar(ID_VENTA, AHORA);
+        verify(dao, never()).liberarNumero(anyInt(), any());
+        // una por crear con el SKU de la hoja apuntado (se escribió y luego se quitó): también cuenta como escrito
+        pedidoSinEscribir(new VentaFila(22, ID_VENTA, PEDIDO, 102, MOVIL, 1, 2, VentaFila.EstadoFila.CREAR, MOVIL, 1, null, 0, null));
+        alta.cancelar(PEDIDO, 3);
+        verify(dao, never()).liberarNumero(anyInt(), any());
+    }
+
+    /** Quitar la última línea de uno nunca escrito lo deja sin nada en la hoja ni en el ERP: se cancela y suelta su número (si no, el
+     *  número seguiría siendo suyo sin retener ya al del script). Devuelve su ID_VENTA para leer la vista con el número nuevo. */
+    @Test void quitarLaUltimaLineaDeUnPedidoNuncaEscritoLoCancelaYSueltaSuNumero() {
+        pedidoSinEscribir(vfila(22, 102, MOVIL, 1, 2, VentaFila.EstadoFila.CREAR), vfila(24, 103, MOVIL, 1, 4, VentaFila.EstadoFila.BORRADA));
+        assertEquals(ID_VENTA, alta.quitar(PEDIDO, 22, 3));
+        verify(dao).quererBorrar(22, AHORA);
+        verify(dao).cancelar(ID_VENTA, AHORA);
+        verify(dao).liberarNumero(ID_VENTA, PEDIDO);
+    }
+
+    @Test void quitarUnaDeVariasOEnUnoYaEscritoNoCancelaNiSueltaElNumero() {
+        pedidoSinEscribir(vfila(22, 102, MOVIL, 1, 2, VentaFila.EstadoFila.CREAR), vfila(26, null, "GLS24", 1, 3, VentaFila.EstadoFila.CREAR));
+        assertEquals(ID_VENTA, alta.quitar(PEDIDO, 22, 3));
+        pedidoDelErp();
+        alta.quitar(PEDIDO, 21, 3);
+        alta.quitar(PEDIDO, 22, 3);
+        alta.quitar(PEDIDO, 23, 3);
+        verify(dao, never()).cancelar(anyInt(), any());
+        verify(dao, never()).liberarNumero(anyInt(), any());
+    }
+
+    /** Editar dejando sin ninguna línea viva uno nunca escrito (solo vuelven las ya quitadas) hace lo mismo que quitar la última. */
+    @Test void editarQueDejaSinLineasUnPedidoNuncaEscritoLoCancelaYSueltaSuNumero() {
+        pedidoSinEscribir(vfila(22, 102, MOVIL, 1, 2, VentaFila.EstadoFila.CREAR), vfila(25, null, "GLS24", 1, 3, VentaFila.EstadoFila.BORRAR));
+        assertEquals(ID_VENTA, alta.editar(PEDIDO, List.of(new LineaPedidoVenta(25, "GLS24", 1)), 3));
+        verify(dao).quererBorrar(22, AHORA);
+        verify(dao).cancelar(ID_VENTA, AHORA);
+        verify(dao).liberarNumero(ID_VENTA, PEDIDO);
+    }
+
     // ---------------------------------------------------------------- IMEI picado (se trata como el OK)
 
     @Test void quitarUnMovilConImeiPicadoEs409SinEscribirNada() {

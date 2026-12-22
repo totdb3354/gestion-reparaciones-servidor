@@ -268,6 +268,25 @@ class PlanEstructuraTest {
         assertEquals("6699", a.valorHoja());
     }
 
+    /** Important-2 (2.ª ronda): una fila quitada de un pedido cancelado sin escribir, con el número ya soltado (lápida): si el volcador
+     *  llegó a escribirla (insertada sin confirmar), su fila marcada aún lleva el número de antes en la A y se borra; una fila sin marca
+     *  con ese número y su SKU ya no es suya (la de un script con el número libre): se da por borrada. Otra A sigue siendo conflicto. */
+    @Test void borrarUnaFilaDeUnPedidoConElNumeroSoltadoAceptaElNumeroDeAntes() {
+        String lapida = VentasDAO.lapida("6606", 7);
+        VentaFila f = vf(3, 7, lapida, GLS, 1, 3, EstadoFila.BORRAR, null, null, true);
+        Plan p = plan(List.of(f), List.of(f), Map.of(3, 102), tabla(suya(101, MOVIL, 1), suya(102, GLS, 1)));
+        assertEquals(Motivo.BORRAR, uno(p).motivo());
+        assertEquals(List.of(new OpHoja.Borrar(102)), p.ops());
+
+        Plan sinMarca = plan(List.of(f), List.of(f), Map.of(), tabla(suya(102, GLS, 1)));
+        assertEquals(Motivo.YA_NO_ESTA, uno(sinMarca).motivo());
+
+        Paso a = uno(plan(List.of(f), List.of(f), Map.of(3, 102), tabla(otra(101, 6600), filaCompleta(102, "6699", "", "",
+                "Cliente Uno SL", GLS, 1))));
+        assertEquals(Motivo.CONFLICTO, a.motivo());
+        assertEquals("A", a.columna());
+    }
+
     // ── 7 ──
     @Test void borrarSinMarcaYaNoEsta() {
         VentaFila f = vf(3, 7, "6606", GLS, 1, 3, EstadoFila.BORRAR, GLS, 1, true);
