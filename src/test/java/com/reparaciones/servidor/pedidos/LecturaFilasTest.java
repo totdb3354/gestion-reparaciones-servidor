@@ -496,6 +496,48 @@ class LecturaFilasTest {
         verify(dao).terminarLectura(eq(5), eq(LecturaFilas.OK), anyInt(), any(), eq(LecturaFilas.AVISO_RESERVAS), any());
     }
 
+    /** Lo que LecturaFilas deja en el registro del servidor durante {@code accion}. */
+    private static List<ch.qos.logback.classic.spi.ILoggingEvent> registro(Runnable accion) {
+        ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(LecturaFilas.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> lineas =
+                new ch.qos.logback.core.read.ListAppender<>();
+        lineas.start();
+        logger.addAppender(lineas);
+        try {
+            accion.run();
+        } finally {
+            logger.detachAppender(lineas);
+        }
+        return List.copyOf(lineas.list);
+    }
+
+    @Test void elFalloDeLasReservasVaAlRegistroConSuTraza() throws Exception {
+        unPedidoBien();
+        when(reservas.pasada(any())).thenThrow(new org.springframework.dao.DataAccessResourceFailureException("x"));
+        var lineas = registro(() -> lecturaConReservas().pasada());
+        assertTrue(lineas.stream().anyMatch(e -> e.getLevel() == ch.qos.logback.classic.Level.WARN
+                && e.getFormattedMessage().contains("reservas de IMEI") && e.getThrowableProxy() != null));
+    }
+
+    private static PedidoShippyPro deMarketplace(String numero, String marketplace) {
+        return new PedidoShippyPro(numero, marketplace, AHORA.minusDays(1), null, "ES", List.of(new PedidoShippyPro.Articulo("i13128AzulA", 1)));
+    }
+
+    @Test void unMarketplaceSinCanalSeRegistraUnaVezYOtraSoloSiCambiaElRecuento() throws Exception {
+        when(dao.empezarLectura(any())).thenReturn(5);
+        var dos = new ClienteShippyPro.Leidos(List.of(deMarketplace("1", "900"), deMarketplace("2", "900")), List.of());
+        var tres = new ClienteShippyPro.Leidos(List.of(deMarketplace("1", "900"), deMarketplace("2", "900"), deMarketplace("3", "900")), List.of());
+        when(shippy.pendientes()).thenReturn(dos, dos, tres);
+        LecturaFilas l = lectura("100:AMAZON");
+        List<String> textos = registro(() -> { l.pasada(); l.pasada(); l.pasada(); }).stream()
+                .map(e -> e.getFormattedMessage()).filter(t -> t.contains("marketplace 900")).toList();
+        assertEquals(2, textos.size());
+        assertTrue(textos.get(0).contains(": 2 pedidos"));
+        assertTrue(textos.get(1).contains(": 3 pedidos"));
+        // No va a la pildora: el mensaje de la lectura queda limpio.
+        verify(dao, times(3)).terminarLectura(eq(5), eq(LecturaFilas.OK), anyInt(), any(), isNull(), any());
+    }
+
     @Test void lasReservasVanAunqueFallenLasSalidas() throws Exception {
         unPedidoBien();
         doThrow(new org.springframework.dao.DataAccessResourceFailureException("x")).when(dao).ponerSalidas(any());

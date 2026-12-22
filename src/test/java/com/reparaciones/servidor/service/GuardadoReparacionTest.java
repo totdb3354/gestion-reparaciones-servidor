@@ -222,8 +222,8 @@ class GuardadoReparacionTest {
     }
 
     @Test void completarPulidosLaQuitaACadaTecnico() {
-        when(dao.completarPulidoLote(List.of("AP1", "AP2"))).thenReturn(new LinkedHashSet<>(List.of(21, 22)));
-        guardado.completarPulidos(List.of("AP1", "AP2"));
+        when(dao.completarPulidoLote(List.of("AP1", "AP2"), 21)).thenReturn(new LinkedHashSet<>(List.of(21, 22)));
+        guardado.completarPulidos(List.of("AP1", "AP2"), 21);
         verify(ausencias).alRegistrar(21);
         verify(ausencias).alRegistrar(22);
     }
@@ -290,6 +290,6 @@ class GuardadoReparacionTest {
         assertNotNull(GuardadoReparacion.class.getMethod("editarReparacion", String.class, int.class, boolean.class,
                 String.class, int.class, LocalDateTime.class, int.class).getAnnotation(Transactional.class));
         assertNotNull(GuardadoReparacion.class.getMethod("eliminar", String.class, int.class).getAnnotation(Transactional.class));
-        assertNotNull(GuardadoReparacion.class.getMethod("completarPulidos", List.class).getAnnotation(Transactional.class));
+        assertNotNull(GuardadoReparacion.class.getMethod("completarPulidos", List.class, int.class).getAnnotation(Transactional.class));
     }
 }

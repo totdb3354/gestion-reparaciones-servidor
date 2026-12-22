@@ -124,8 +124,8 @@ class BotDAOTest {
         when(jdbc.query(eq(BotDAO.SQL_ULTIMA_CANCELACION), any(RowMapper.class), eq(imei))).thenReturn(List.of());
         assertEquals(Optional.empty(), dao.ultimaSalida(imei));
         assertTrue(BotDAO.SQL_ULTIMA_CANCELACION.contains("f.IMEI = ? AND f.ORIGEN = 'SHIPPYPRO' AND f.MARCA = 'CANCELADO'"));
-        // Una cancelada con etiqueta impresa salio: nunca lleva nota de «pedido cancelado» (igual que en la regla).
-        assertTrue(BotDAO.SQL_ULTIMA_CANCELACION.contains("AND f.MARCA_EN IS NOT NULL AND f.IMPRESA_EN IS NULL"));
+        // 1.17.2: cancelada es cancelada, tambien con la etiqueta impresa (igual que en la regla).
+        assertFalse(BotDAO.SQL_ULTIMA_CANCELACION.contains("IMPRESA_EN"));
     }
 
     @SuppressWarnings("unchecked")

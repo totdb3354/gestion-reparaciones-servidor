@@ -76,8 +76,8 @@ public class GuardadoReparacion {
 
     /** «Completar» de Pulidos: cierra los pulidos y quita la marca de hoy de cada técnico (spec §17). */
     @Transactional
-    public void completarPulidos(List<String> ids) {
-        for (int idTec : dao.completarPulidoLote(ids)) ausencias.alRegistrar(idTec);
+    public void completarPulidos(List<String> ids, int idTecLlamante) {
+        for (int idTec : dao.completarPulidoLote(ids, idTecLlamante)) ausencias.alRegistrar(idTec);
     }
 
     /** «Guardar cambios» de una reparación: la pieza de antes se lee antes de editar; si cambia, el taller deshace lo suyo y

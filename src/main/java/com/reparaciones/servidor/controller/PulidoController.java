@@ -5,6 +5,7 @@ import com.reparaciones.servidor.dao.ReparacionDAO;
 import com.reparaciones.servidor.dao.TelefonoDAO;
 import com.reparaciones.servidor.model.ReparacionResumen;
 import com.reparaciones.servidor.security.FiltroTecnico;
+import com.reparaciones.servidor.security.PropiedadAsignacion;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
 import com.reparaciones.servidor.service.GuardadoReparacion;
 import com.reparaciones.servidor.nsys.DescripcionMovil;
@@ -74,11 +75,14 @@ public class PulidoController {
         return Map.of("value", idRep);
     }
 
+    /** Solo pulidos propios (PropiedadAsignacion): en la web se completan desde «Mis pulidos pendientes». */
+    @PreAuthorize("hasRole('TECNICO')")
     @PostMapping("/asignaciones/completar-lote")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void completarLote(@RequestBody LoteRequest req,
                                @AuthenticationPrincipal UsuarioPrincipal principal) {
-        guardado.completarPulidos(req.ids());
+        int idTec = PropiedadAsignacion.tecnicoEfectivo(principal, null);   // el dueño de cada pulido lo mira el DAO
+        guardado.completarPulidos(req.ids(), idTec);
         logDao.insertar(principal.getIdUsu(), "COMPLETAR_PULIDO_LOTE",
                 "IDS: " + String.join(",", req.ids()));
     }
@@ -123,6 +127,6 @@ public class PulidoController {
 
     private record MotivoRequest(@Schema(nullable = true) String motivo) {}
     private record AsignacionPulidoRequest(String imei, int idTec, @Schema(nullable = true) String comentario) {}
-    private record LoteRequest(List<String> ids) {}
+    record LoteRequest(List<String> ids) {}
     private record ActualizarPulidoRequest(int idTec, @Schema(nullable = true) String comentario, LocalDateTime updatedAt) {}
 }
