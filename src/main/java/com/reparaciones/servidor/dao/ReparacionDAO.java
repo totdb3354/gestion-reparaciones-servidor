@@ -9,6 +9,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -970,22 +971,33 @@ public class ReparacionDAO {
         if (tieneAbiertaUrgente(imei)) propagarUrgente(imei, true);
     }
 
-    @Transactional
+    /**
+     * Quita las incidencias sin resolver del IMEI en esa categoría y las asignaciones abiertas que vienen de ellas. Las
+     * asignaciones normales del mismo IMEI no se tocan. Las incidencias se leen antes de desmarcarlas: después no habría
+     * forma de saber de cuáles venía cada asignación. READ COMMITTED: esa lectura no fija una foto que choque (error 1020
+     * de MariaDB 11.6+) con el cierre de un técnico al que quitarIncidencia haya esperado; aquí no se usa nextId.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void borrarIncidenciaPorImei(String imei, String categoria) {
-        String likeRep  = "G".equals(categoria) ? "G%" : "R%";
-        String likeAsig = "G".equals(categoria) ? "AG%" : "A%";
-        jdbc.update(
-                "UPDATE Reparacion_componente rc" +
-                " JOIN Reparacion r ON rc.ID_REP = r.ID_REP" +
-                " SET rc.ES_INCIDENCIA = 0, rc.INCIDENCIA = NULL" +
+        String likeRep = "G".equals(categoria) ? "G%" : "R%";
+        List<String> incidencias = jdbc.query(
+                "SELECT DISTINCT r.ID_REP FROM Reparacion r" +
+                " JOIN Reparacion_componente rc ON rc.ID_REP = r.ID_REP" +
                 " WHERE r.IMEI = ? AND r.ID_REP LIKE ?" +
                 " AND rc.ES_INCIDENCIA = 1 AND rc.ES_RESUELTO = 0",
-                imei, likeRep);
+                (rs, row) -> rs.getString(1), imei, likeRep);
+        for (String idRep : incidencias) quitarIncidencia(jdbc, idRep);
+    }
+
+    /**
+     * Borra las asignaciones abiertas que vienen de la incidencia de {@code idRep} y la desmarca si sigue sin resolver.
+     * Lo comparten el borrado por IMEI y ReparacionComponenteDAO.borrarIncidencia, que abren la transacción. Primero la
+     * asignación y después la incidencia, el mismo orden que insertarCompleta: al revés, las dos podrían esperarse.
+     */
+    static void quitarIncidencia(JdbcTemplate jdbc, String idRep) {
         List<String> asigs = jdbc.query(
-                "SELECT ID_REP FROM Reparacion WHERE IMEI = ? AND ID_REP LIKE ?" +
-                ("G".equals(categoria) ? "" : " AND ID_REP NOT LIKE 'AP%' AND ID_REP NOT LIKE 'AG%'") +
-                " AND FECHA_FIN IS NULL",
-                (rs, row) -> rs.getString(1), imei, likeAsig);
+                "SELECT ID_REP FROM Reparacion WHERE ID_REP_ANTERIOR = ? AND ID_REP LIKE 'A%' AND FECHA_FIN IS NULL",
+                (rs, row) -> rs.getString(1), idRep);
         for (String idAsig : asigs) {
             // FOR UPDATE: si insertarCompleta tiene la fila bloqueada, esperamos.
             // Tras el lock re-chequeamos FECHA_FIN: si el técnico ya cerró la A*, la saltamos.
@@ -996,6 +1008,11 @@ public class ReparacionDAO {
             jdbc.update("DELETE FROM Reparacion_componente WHERE ID_REP = ?", idAsig);
             jdbc.update("DELETE FROM Reparacion WHERE ID_REP = ?", idAsig);
         }
+        // Si el técnico la cerró mientras tanto, la incidencia ya está resuelta y se queda en el historial.
+        jdbc.update(
+                "UPDATE Reparacion_componente SET ES_INCIDENCIA = 0, INCIDENCIA = NULL" +
+                " WHERE ID_REP = ? AND ES_INCIDENCIA = 1 AND ES_RESUELTO = 0",
+                idRep);
     }
 
     @Transactional

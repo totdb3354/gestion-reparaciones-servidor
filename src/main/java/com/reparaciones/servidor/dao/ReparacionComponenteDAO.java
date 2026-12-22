@@ -5,6 +5,7 @@ import com.reparaciones.servidor.model.SolicitudResumen;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
@@ -77,18 +78,11 @@ public class ReparacionComponenteDAO {
                 Integer.class);
     }
 
-    @Transactional
+    /** Cancela la incidencia de una reparación o glass ya hecha y borra las asignaciones abiertas que vienen de ella, salvo
+     *  la que el técnico cierre en ese momento. READ COMMITTED: ver ReparacionDAO.borrarIncidenciaPorImei. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void borrarIncidencia(String idRep) {
-        jdbc.update(
-                "UPDATE Reparacion_componente SET ES_INCIDENCIA = 0, INCIDENCIA = NULL WHERE ID_REP = ?",
-                idRep);
-        List<String> asigs = jdbc.query(
-                "SELECT ID_REP FROM Reparacion WHERE ID_REP_ANTERIOR = ? AND ID_REP LIKE 'A%' AND FECHA_FIN IS NULL",
-                (rs, row) -> rs.getString(1), idRep);
-        for (String idAsig : asigs) {
-            jdbc.update("DELETE FROM Reparacion_componente WHERE ID_REP = ?", idAsig);
-            jdbc.update("DELETE FROM Reparacion WHERE ID_REP = ?", idAsig);
-        }
+        ReparacionDAO.quitarIncidencia(jdbc, idRep);
     }
 
     /** ID_COM de una solicitud urgente, o null si no existe o no tiene componente. El lote de pedidos lo usa para
