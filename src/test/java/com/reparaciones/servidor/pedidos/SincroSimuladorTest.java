@@ -547,4 +547,19 @@ class SincroSimuladorTest {
         var p = conErp(List.of(linea(100, "7004", SKU, "")), List.of(viva(1, "7004", SKU, 1)), Map.of(), Set.of(), Set.of());
         assertTrue(p.enEspera().isEmpty());
     }
+
+    /** C-1: un pedido del ERP aun sin ninguna fila en la hoja (todas por crear) deja su Order id en espera, como un pedido
+     *  cortado: las lineas de un script que han escrito ese mismo numero (otro SKU) no se dan de alta bajo el pedido del ERP ni
+     *  se cierra nada suyo. Cuando el volcador lo renumere, el numero queda libre y esas lineas entran como un pedido aparte. */
+    @Test void unPedidoDelErpPorEscribirDejaSuNumeroEnEspera() {
+        List<SincroSimulador.Linea> lineas = List.of(linea(100, "7020", "i15-256-A", ""), linea(101, "7020", SKU, ""));
+        List<FilaPedido> erp = List.of(viva(1, "7020", SKU, 1), viva(2, "7020", SKU, 2));
+        var p = SincroSimulador.de(lineas, erp, SincroSimulador.FiltroClientes.uno("Cli"), HOY, 14, 0, LocalDate.MIN,
+                new SincroSimulador.DelErp(Map.of(), Set.of(), Set.of(1, 2), Set.of("7020")));
+        assertTrue(vacio(p), p.toString());
+        assertTrue(p.enEspera().isEmpty(), p.toString());
+        // sin dejarlo en espera, la linea de otro SKU se meteria bajo el pedido del ERP
+        var sin = conErp(lineas, erp, Map.of(), Set.of(), Set.of(1, 2));
+        assertEquals(List.of("i15-256-A"), sin.insertar().stream().map(FilaPedido::sku).toList());
+    }
 }

@@ -78,15 +78,24 @@ public final class SincroSimulador {
     /** Las filas que crea el ERP (fase 2, entrega 2). {@code marcadas}: fila de la hoja → ID_FILA, por la marca oculta del ERP
      *  (solo marcas unicas de filas de movil). {@code filasAmbiguas}: filas de la hoja con una marca repetida (una fila copiada a
      *  mano la arrastra): no se emparejan ni entran como nuevas; las arregla una persona. {@code protegidas}: ID_FILA de las lineas
-     *  del ERP que aun no estan en la hoja (por crear) o de una marca repetida: nunca se cierran ni se les quita el IMEI. */
-    public record DelErp(Map<Integer, Integer> marcadas, Set<Integer> filasAmbiguas, Set<Integer> protegidas) {
+     *  del ERP que aun no estan en la hoja (por crear) o de una marca repetida: nunca se cierran ni se les quita el IMEI.
+     *  {@code pedidosPorEscribir}: Order id de los pedidos del ERP sin ninguna fila en la hoja todavia: se dejan en espera como
+     *  los pedidos cortados (C-1: un pedido de la hoja con el mismo numero no se funde con el del ERP). */
+    public record DelErp(Map<Integer, Integer> marcadas, Set<Integer> filasAmbiguas, Set<Integer> protegidas,
+                         Set<String> pedidosPorEscribir) {
         /** Sin filas del ERP: el plan de siempre. */
-        public static final DelErp NADA = new DelErp(Map.of(), Set.of(), Set.of());
+        public static final DelErp NADA = new DelErp(Map.of(), Set.of(), Set.of(), Set.of());
 
         public DelErp {
             marcadas = marcadas == null ? Map.of() : marcadas;
             filasAmbiguas = filasAmbiguas == null ? Set.of() : filasAmbiguas;
             protegidas = protegidas == null ? Set.of() : protegidas;
+            pedidosPorEscribir = pedidosPorEscribir == null ? Set.of() : pedidosPorEscribir;
+        }
+
+        /** Sin pedidos del ERP por escribir. */
+        public DelErp(Map<Integer, Integer> marcadas, Set<Integer> filasAmbiguas, Set<Integer> protegidas) {
+            this(marcadas, filasAmbiguas, protegidas, Set.of());
         }
     }
 
@@ -217,6 +226,10 @@ public final class SincroSimulador {
         if (primeraFila > 0)
             for (Linea l : lineas)
                 if (l.fila() == primeraFila && l.orderId() != null && !l.orderId().isBlank()) cortados.add(l.orderId().strip());
+        // Un pedido del ERP sin ninguna fila en la hoja todavia: su numero espera como un pedido cortado. Si la hoja ya tiene ese
+        // numero (un script lo escribio a la vez), sus lineas no se meten bajo el pedido del ERP; cuando el volcador lo renumere,
+        // el numero queda libre y entran como un pedido aparte.
+        for (String p : delErp.pedidosPorEscribir()) if (p != null && !p.isBlank()) cortados.add(p.strip());
 
         Map<String, List<FilaPedido>> erpPorPedido = new LinkedHashMap<>();
         for (FilaPedido f : existentes) {

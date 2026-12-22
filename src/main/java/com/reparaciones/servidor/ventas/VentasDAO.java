@@ -54,8 +54,10 @@ public class VentasDAO {
     static final int ANCHO_ORDER_ID = 30, ANCHO_CLIENTE = 150, ANCHO_LINEA_FACT = 10, ANCHO_FORMA_PAGO = 40, ANCHO_ORIGEN = 12,
             ANCHO_ID_MARKETPLACE = 60, ANCHO_SKU = 60, ANCHO_L = 60, ANCHO_AVISO = 250;
 
+    /** El cliente y la fecha de un pedido del ERP los pone el ERP (decision 5): la lectura no los pisa (C-1). */
     static final String SQL_CABECERA = "INSERT INTO Venta_pedido (ORDER_ID, CLIENTE, FECHA, LINEA_FACT, FORMA_PAGO, ORIGEN, ID_MARKETPLACE, FACTURADO_EN, VISTO_EN)"
-            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE CLIENTE = VALUES(CLIENTE), FECHA = VALUES(FECHA),"
+            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE CLIENTE = IF(ORIGEN = 'ERP', CLIENTE, VALUES(CLIENTE)),"
+            + " FECHA = IF(ORIGEN = 'ERP', FECHA, VALUES(FECHA)),"
             + " LINEA_FACT = VALUES(LINEA_FACT), FORMA_PAGO = VALUES(FORMA_PAGO),"
             + " ORIGEN = IF(ORIGEN = 'ERP', ORIGEN, VALUES(ORIGEN)), ID_MARKETPLACE = VALUES(ID_MARKETPLACE),"
             + " FACTURADO_EN = VALUES(FACTURADO_EN), VISTO_EN = VALUES(VISTO_EN)";
@@ -135,6 +137,11 @@ public class VentasDAO {
     static final String SQL_FILAS_DE_VENTA = SQL_FILAS_VENTA + " WHERE f.ID_VENTA = ? ORDER BY f.ORDEN, f.ID_VFILA";
     static final String SQL_ESTRUCTURA_PENDIENTE = SQL_FILAS_VENTA + " WHERE f.PENDIENTE_DESDE IS NOT NULL AND f.CONFLICTO_EN IS NULL AND f.INTENTOS < "
             + MAX_INTENTOS + " AND " + espera("f") + " ORDER BY f.ID_VENTA, f.ORDEN LIMIT ?";
+    /** Pedidos del ERP con alguna fila por crear y ninguna escrita todavia en la hoja (EN_HOJA, o quitada despues de escribirla:
+     *  con SKU_HOJA). */
+    static final String SQL_PEDIDOS_ERP_POR_ESCRIBIR = "SELECT v.ORDER_ID FROM Venta_pedido v WHERE v.ORIGEN = 'ERP'"
+            + " AND EXISTS (SELECT 1 FROM Venta_fila f WHERE f.ID_VENTA = v.ID_VENTA AND f.ESTADO = 'CREAR')"
+            + " AND NOT EXISTS (SELECT 1 FROM Venta_fila f WHERE f.ID_VENTA = v.ID_VENTA AND (f.ESTADO = 'EN_HOJA' OR f.SKU_HOJA IS NOT NULL))";
     static final String SQL_FILAS_POR_CREAR = "SELECT ID_FILA FROM Venta_fila WHERE ESTADO = 'CREAR' AND ID_FILA IS NOT NULL";
     static final String SQL_IDFILAS_DEL_ERP = "SELECT DISTINCT ID_FILA FROM Venta_fila WHERE ID_FILA IN (%s)";
     static final String SQL_IDFILA_DE_VFILA = "SELECT ID_VFILA, ID_FILA FROM Venta_fila WHERE ID_FILA IS NOT NULL AND ID_VFILA IN (%s)";
@@ -424,6 +431,14 @@ public class VentasDAO {
     /** ID_FILA de las filas que el ERP aun tiene por crear en la hoja. */
     public Set<Integer> filasPorCrear() {
         return new LinkedHashSet<>(jdbc.queryForList(SQL_FILAS_POR_CREAR, Integer.class));
+    }
+
+    /** Order id (sin espacios alrededor) de los pedidos del ERP con filas por crear y ninguna escrita todavia en la hoja: la
+     *  lectura los deja en espera (C-1). */
+    public Set<String> pedidosErpPorEscribir() {
+        Set<String> r = new LinkedHashSet<>();
+        for (String o : jdbc.queryForList(SQL_PEDIDOS_ERP_POR_ESCRIBIR, String.class)) if (o != null && !o.isBlank()) r.add(o.strip());
+        return r;
     }
 
     /** ID_VFILA a ID_FILA, solo de las filas moviles. */

@@ -50,13 +50,24 @@ class SimuladorFase2ParejasTest {
     /** Venta_linea en memoria: lo justo para la lectura y el volcado. */
     static final class VentasEnMemoria extends VentasDAO {
         final Map<Integer, EstadoLinea> lineas = new LinkedHashMap<>();
+        /** Order id → cliente de cada cabecera guardada por la lectura. */
+        final Map<String, String> cabeceras = new LinkedHashMap<>();
+        /** Pedidos del ERP aun sin ninguna fila en la hoja y sus filas de movil por crear. */
+        final java.util.Set<String> porEscribir = new java.util.LinkedHashSet<>();
+        final java.util.Set<Integer> porCrear = new java.util.LinkedHashSet<>();
 
         VentasEnMemoria() { super(mock(JdbcTemplate.class)); }
+
+        @Override public java.util.Set<String> pedidosErpPorEscribir() { return java.util.Set.copyOf(porEscribir); }
+        @Override public java.util.Set<Integer> filasPorCrear() { return java.util.Set.copyOf(porCrear); }
 
         @Override public List<EstadoLinea> estadosDePedidos(Collection<String> orderIds) {
             return lineas.values().stream().filter(e -> orderIds.contains(e.orderId())).toList();
         }
-        @Override public int guardarCabecera(Cabecera c, LocalDateTime ahora) { return 4; }
+        @Override public int guardarCabecera(Cabecera c, LocalDateTime ahora) {
+            cabeceras.put(c.orderId(), c.cliente());
+            return 4;
+        }
         @Override public void guardarComplementos(int idVenta, List<Complemento> lista) {}
         @Override public void guardarLinea(int idVenta, LineaLeida l, String lHoja, boolean okHoja) {
             EstadoLinea e = lineas.get(l.idFila());
@@ -183,5 +194,61 @@ class SimuladorFase2ParejasTest {
         // Nada pendiente que pudiera escribir X en la otra fila.
         assertNull(ventas.lineas.get(1).pendienteDesde());
         assertNull(ventas.lineas.get(2).lErp());
+    }
+
+    private static FilaPedido filaDe(int id, String pedido, String plataforma, String sku, int pos) {
+        return new FilaPedido(id, AHORA.toLocalDate(), plataforma, sku, null, pedido, AHORA.toLocalDate(), SincroSimulador.ORIGEN,
+                Canal.SIMULADOR, pos, null);
+    }
+
+    /** C-1 (revision final de la entrega 2): el ERP crea el pedido 6605 (su movil aun por crear en la hoja) y, antes de que el
+     *  volcador lo escriba, un script escribe su propio 6605 con otro cliente y otro SKU. La lectura no mete nada del script bajo el
+     *  pedido del ERP ni le cambia la cabecera; cuando el volcador renumera el del ERP (6605 → 6606), la fila del script entra sola
+     *  como el pedido 6605 y la del ERP sigue en el 6606. */
+    @Test void unPedidoDeScriptConElNumeroDeUnPedidoDelErpPorEscribirNoSeFundeConEl() throws Exception {
+        String otroSku = "i15-256-B";
+        filas.put(1, filaDe(1, "6605", CLIENTE, SKU, 1));
+        ventas.porEscribir.add("6605");
+        ventas.porCrear.add(1);
+        Object[] v = new Object[19];
+        v[0] = "6605"; v[1] = "X"; v[2] = "Transferencia"; v[3] = "14/12/2026"; v[5] = "Cliente Dos SL"; v[6] = otroSku; v[7] = 1;
+        v[11] = "";
+        hoja.put(2, v);
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenAnswer(i -> tabla());
+        when(filasDao.deSimulador(any())).thenAnswer(i -> new ArrayList<>(filas.values()));
+        int[] siguiente = {100};
+        doAnswer(i -> {
+            for (FilaPedido f : i.<List<FilaPedido>>getArgument(0)) {
+                int id = siguiente[0]++;
+                filas.put(id, filaDe(id, f.pedido(), f.plataforma(), f.sku(), f.posicion()));
+            }
+            return null;
+        }).when(filasDao).insertar(anyList());
+        SincroVentas sincro = new SincroVentas(new AjustesVentas(true, "Reventa Dos SL", "Marketplace B2B SL", "hoja-de-prueba",
+                "Registro actividad"), ventas, sheets);
+        LecturaSimulador lectura = new LecturaSimulador(sheets, filasDao, true, "hoja-de-prueba", "Registro actividad", "", 14, 5000, sincro);
+
+        // 1. El lector pasa antes que el volcador: nada del script entra bajo el 6605 del ERP ni toca su cabecera.
+        assertNull(lectura.pasada(AHORA));
+        assertNull(lectura.pasada(AHORA.plusMinutes(1)));
+        verify(filasDao, never()).insertar(anyList());
+        verify(filasDao, never()).cerrarSimulador(anyInt(), any(), any());
+        assertTrue(ventas.cabeceras.isEmpty(), ventas.cabeceras.toString());
+        assertTrue(ventas.lineas.isEmpty(), ventas.lineas.toString());
+
+        // 2. El volcador ve el 6605 ocupado por el script y renumera el del ERP: 6605 → 6606 (cabecera y su Pedido_fila).
+        filas.put(1, filaDe(1, "6606", CLIENTE, SKU, 1));
+        ventas.porEscribir.clear();
+        ventas.porEscribir.add("6606");
+
+        // 3. La lectura siguiente da de alta la fila del script como el pedido 6605, con su cliente; la del ERP sigue en el 6606.
+        assertNull(lectura.pasada(AHORA.plusMinutes(2)));
+        List<FilaPedido> delScript = filas.values().stream().filter(f -> f.id() >= 100).toList();
+        assertEquals(1, delScript.size());
+        assertEquals("6605", delScript.get(0).pedido());
+        assertEquals(otroSku, delScript.get(0).sku());
+        assertEquals("Cliente Dos SL", ventas.cabeceras.get("6605"));
+        assertEquals("6606", filas.get(1).pedido());
+        assertTrue(filas.get(1).viva());
     }
 }

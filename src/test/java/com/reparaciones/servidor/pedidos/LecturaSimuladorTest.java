@@ -685,4 +685,23 @@ class LecturaSimuladorTest {
             registro.detachAppender(eventos);
         }
     }
+
+    // ---- Revision final de la entrega 2 ----
+
+    /** C-1: un pedido del ERP aun sin filas en la hoja deja su numero en espera: la linea de un script con ese numero (otro SKU)
+     *  no se da de alta bajo el y no se cierra nada suyo, por muchas lecturas que pasen. */
+    @Test void unPedidoDelErpPorEscribirNoSeTocaEnLaLectura() throws Exception {
+        ParticipanteSimulador p = conFase2();
+        TablaHoja t = hoja(filaF2(2, "6605", "Cliente Dos SL", "i15256AzulA", ""));
+        when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(t);
+        when(p.protegidas()).thenReturn(Set.of(7));
+        when(p.pedidosPorEscribir()).thenReturn(Set.of("6605"));
+        when(dao.deSimulador(any())).thenReturn(List.of(vivaDe(7, "6605", 1)));
+        LecturaSimulador l = lectura(p);
+        assertNull(l.pasada(AHORA));
+        assertNull(l.pasada(AHORA));
+        verify(dao, never()).insertar(anyList());
+        verify(dao, never()).cerrarSimulador(anyInt(), any(), any());
+        verify(p, times(2)).despuesDeAplicar(anyList(), eq(Map.of()), any(), eq(AHORA));
+    }
 }

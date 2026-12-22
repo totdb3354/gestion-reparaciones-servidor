@@ -53,6 +53,13 @@ public interface ParticipanteSimulador {
         return Set.of();
     }
 
+    /** Order id de los pedidos del ERP que aun no tienen ninguna fila en la hoja (todas por crear): la lectura los deja en espera,
+     *  como un pedido cortado (ni alta, ni cierre, ni ventas), para no fundir con ellos un pedido de la hoja con el mismo numero.
+     *  Se pide con {@link #protegidas()}. Vacio con la fase 2 apagada. */
+    default Set<String> pedidosPorEscribir() {
+        return Set.of();
+    }
+
     /** La lectura con la fase 2 corre entera aqui dentro: ventas la hace exclusiva frente a su volcador (que escribe en la misma
      *  hoja), para no comparar con una foto de la hoja anterior a una escritura. Por defecto, sin cerrojo. */
     default <T> T enExclusiva(java.util.function.Supplier<T> lectura) {

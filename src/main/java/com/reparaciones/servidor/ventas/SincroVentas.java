@@ -133,6 +133,12 @@ public class SincroVentas implements ParticipanteSimulador {
         return r;
     }
 
+    /** Los pedidos del ERP sin ninguna fila en la hoja todavia: la lectura los deja en espera (C-1). Si falla la base, falla. */
+    @Override public Set<String> pedidosPorEscribir() {
+        if (!fase2()) return Set.of();
+        return dao.pedidosErpPorEscribir();
+    }
+
     /** La mayor A numerica leida en la ultima pasada (para numerar pedidos nuevos sin chocar con la hoja). */
     public OptionalInt ultimoMayorOrderId() {
         return ultimoMayorOrderId;
@@ -287,6 +293,8 @@ public class SincroVentas implements ParticipanteSimulador {
         for (SincroSimulador.Linea l : lineas) if (trabajable(l, filtro)) pedidos.add(l.orderId().strip());
         if (pedidos.isEmpty()) return lineas;
         Set<String> cortados = pedidosCortados(tabla);
+        // un pedido del ERP sin filas en la hoja espera como uno cortado (C-1): su numero en la hoja no es suyo todavia
+        cortados.addAll(dao.pedidosErpPorEscribir());
         pedidos.removeAll(cortados);
         if (pedidos.isEmpty()) return lineas;
         Map<String, EstadoLinea> porHuella = new HashMap<>();
@@ -398,6 +406,9 @@ public class SincroVentas implements ParticipanteSimulador {
                     .add(new Leida(f, orderId.strip(), cliente, TablaHoja.texto(tabla.celda(f, "SKU"))));
         }
         porPedido.keySet().removeAll(pedidosCortados(tabla));
+        // C-1: un pedido del ERP sin filas en la hoja todavia no se pone al dia con lo que la hoja tenga con su numero (seria de
+        // otro: un script que escribio el mismo); ni su cabecera ni sus lineas
+        if (!porPedido.isEmpty()) porPedido.keySet().removeAll(dao.pedidosErpPorEscribir());
         // solo los pedidos que sigue el ERP: con alguna linea movil mapeada a una fila de Pedidos
         porPedido.values().removeIf(ls -> ls.stream().noneMatch(
                 l -> l.sku() != null && SincroSimulador.esMovil(l.sku()) && filaAId.containsKey(l.fila().numero())));

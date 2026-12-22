@@ -187,7 +187,8 @@ public class LecturaSimulador {
             // Las lineas por crear, despues de las filas existentes (una creada entre medias sale en las dos). Sin saber cuales son,
             // el plan podria cerrarlas: mejor no planificar esta pasada.
             try {
-                delErp = new SincroSimulador.DelErp(delErp.marcadas(), delErp.filasAmbiguas(), participante.protegidas());
+                delErp = new SincroSimulador.DelErp(delErp.marcadas(), delErp.filasAmbiguas(), participante.protegidas(),
+                        participante.pedidosPorEscribir());
             } catch (RuntimeException e) {
                 log.warn("Pedidos: fallo de ventas al buscar sus filas por crear en el Simulador: {}", e.getClass().getSimpleName());
                 desaparecidasAntes = Set.of();

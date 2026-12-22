@@ -709,4 +709,32 @@ class SincroVentasTest {
         assertEquals("359000000000009", r.get(0).imeiOTexto());
         verify(dao, never()).conflicto(anyInt(), any(), any(), any());
     }
+
+    // ---- Revision final de la entrega 2 ----
+
+    /** C-1: un pedido del ERP aun sin filas en la hoja deja su Order id en espera tambien al poner al dia ventas: las filas que un
+     *  script haya escrito con ese numero no tocan su cabecera (cliente, fecha) ni se le enlazan como lineas. */
+    @Test void unPedidoDelErpPorEscribirNoSePoneAlDiaConLasFilasDeLaHoja() {
+        SincroVentas s = sincro(true);
+        TablaHoja t = tabla(fila(10, "6605", CLIENTE, "i14esim128RojoA100", 1, 280, "", "", "", ""));
+        when(dao.pedidosErpPorEscribir()).thenReturn(Set.of("6605"));
+        s.despuesDeAplicar(lineas(t), Map.of(10, 7), t, AHORA);
+        verify(dao, never()).guardarCabecera(any(), any());
+        verify(dao, never()).guardarLinea(anyInt(), any(), any(), anyBoolean());
+        verify(dao, never()).guardarComplementos(anyInt(), anyList());
+        assertEquals(Set.of("6605"), s.pedidosPorEscribir());
+    }
+
+    /** C-1: antes de planificar, las lineas de un pedido del ERP por escribir tampoco se comparan con lo que quiere el ERP. */
+    @Test void antesDePlanificarNoComparaUnPedidoDelErpPorEscribir() {
+        SincroVentas s = sincro(true);
+        TablaHoja t = tabla(fila(10, "6605", CLIENTE, "i14esim128RojoA100", 1, 280, "359000000000009", "", "", ""));
+        when(dao.pedidosErpPorEscribir()).thenReturn(Set.of("6605"));
+        when(dao.estadosDePedidos(any())).thenReturn(List.of(
+                estado(7, "6605", "i14esim128RojoA100", 1, "", false, "359000000000001", null, true)));
+        List<SincroSimulador.Linea> ls = lineas(t);
+        List<SincroSimulador.Linea> r = s.antesDePlanificar(ls, t, AHORA);
+        assertEquals("359000000000009", r.get(0).imeiOTexto());
+        verify(dao, never()).conflicto(anyInt(), any(), any(), any());
+    }
 }

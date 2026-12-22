@@ -564,4 +564,25 @@ class VentasDAOTest {
         verify(jdbc).queryForList(and(contains("DISTINCT SKU FROM Pedido_fila"), contains("CANAL = 'SIMULADOR'")), eq(String.class),
                 eq(java.sql.Date.valueOf("2026-11-01")));
     }
+
+    // ---- Revision final de la entrega 2 ----
+
+    /** C-1 (b): el ERP es dueño del cliente y la fecha de sus pedidos (decisión 5): la lectura de la hoja no los pisa. */
+    @Test void guardarCabeceraNoPisaClienteNiFechaDeUnPedidoDelErp() {
+        assertTrue(VentasDAO.SQL_CABECERA.contains("CLIENTE = IF(ORIGEN = 'ERP', CLIENTE, VALUES(CLIENTE))"), VentasDAO.SQL_CABECERA);
+        assertTrue(VentasDAO.SQL_CABECERA.contains("FECHA = IF(ORIGEN = 'ERP', FECHA, VALUES(FECHA))"), VentasDAO.SQL_CABECERA);
+        assertFalse(VentasDAO.SQL_CABECERA.contains("CLIENTE = VALUES(CLIENTE)"), VentasDAO.SQL_CABECERA);
+    }
+
+    /** C-1 (a): los pedidos del ERP con filas por crear y ninguna escrita todavía en la hoja (sin espacios alrededor). */
+    @Test void pedidosErpPorEscribirSonLosDelErpConFilasPorCrearYNingunaEscrita() {
+        when(jdbc.queryForList(anyString(), eq(String.class))).thenReturn(List.of(" 7001 ", "7002"));
+        assertEquals(java.util.Set.of("7001", "7002"), dao.pedidosErpPorEscribir());
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).queryForList(sql.capture(), eq(String.class));
+        assertTrue(sql.getValue().contains("v.ORIGEN = 'ERP'"), sql.getValue());
+        assertTrue(sql.getValue().contains("f.ESTADO = 'CREAR'"), sql.getValue());
+        assertTrue(sql.getValue().contains("NOT EXISTS (SELECT 1 FROM Venta_fila f WHERE f.ID_VENTA = v.ID_VENTA AND (f.ESTADO = 'EN_HOJA' OR f.SKU_HOJA IS NOT NULL))"),
+                sql.getValue());
+    }
 }
