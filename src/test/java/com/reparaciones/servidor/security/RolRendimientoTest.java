@@ -18,12 +18,17 @@ class RolRendimientoTest {
         assertEquals(EnumSet.of(Rol.RENDIMIENTO), RolesEfectivos.efectivos(EnumSet.of(Rol.RENDIMIENTO)));
     }
 
-    @Test void rendimientoYTecnicoNoSeJuntan() {
-        assertEquals(ReglasRoles.MSG_RENDIMIENTO_CON_TECNICO, ReglasRoles.validarAlta(EnumSet.of(Rol.TECNICO, Rol.RENDIMIENTO)));
-        assertEquals(ReglasRoles.MSG_RENDIMIENTO_CON_TECNICO,
-                ReglasRoles.comprobarCambio(EnumSet.of(Rol.LOGISTICA), EnumSet.of(Rol.TECNICO, Rol.RENDIMIENTO), 0));
+    @Test void rendimientoYTecnicoSeJuntan() {
+        assertNull(ReglasRoles.validarAlta(EnumSet.of(Rol.TECNICO, Rol.RENDIMIENTO)));
+        assertNull(ReglasRoles.comprobarCambio(EnumSet.of(Rol.TECNICO), EnumSet.of(Rol.TECNICO, Rol.RENDIMIENTO), 4));
+        assertNull(ReglasRoles.comprobarCambio(EnumSet.of(Rol.LOGISTICA), EnumSet.of(Rol.TECNICO, Rol.RENDIMIENTO), 0));
         assertNull(ReglasRoles.validarAlta(EnumSet.of(Rol.LOGISTICA, Rol.RENDIMIENTO)));
         assertNull(ReglasRoles.comprobarCambio(EnumSet.of(Rol.LOGISTICA), EnumSet.of(Rol.RENDIMIENTO), 0));
+    }
+
+    @Test void tecnicoConRendimientoTieneLosDosRoles() {
+        assertEquals(EnumSet.of(Rol.TECNICO, Rol.RENDIMIENTO),
+                RolesEfectivos.efectivos(EnumSet.of(Rol.TECNICO, Rol.RENDIMIENTO)));
     }
 
     @Test void haciaElRolAntiguoRendimientoNoDaPermisos() {
