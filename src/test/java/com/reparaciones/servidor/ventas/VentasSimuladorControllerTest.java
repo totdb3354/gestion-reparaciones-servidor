@@ -682,10 +682,13 @@ class VentasSimuladorControllerTest {
         verify(alta, times(1)).cancelar(PEDIDO, 1);
     }
 
-    @Test void unComplementoBorradaConsumeSuParejaLeidaYNoSale() {
-        VentasDAO.Complemento leido = new VentasDAO.Complemento(30, "GLS24", 2, new BigDecimal("5"));
-        pedidoErp(cabeceraErp(null, false), List.of(vfila(12, null, "GLS24", 2, VentaFila.EstadoFila.BORRADA, "GLS24", 2)), List.of(leido),
+    @Test void unComplementoBorradaNoConsumeLaParejaLeida() {
+        VentasDAO.Complemento leido = new VentasDAO.Complemento(30, "GLS24", 1, new BigDecimal("5"));
+        pedidoErp(cabeceraErp(null, false), List.of(vfila(12, null, "GLS24", 1, VentaFila.EstadoFila.BORRADA, "GLS24", 1)), List.of(leido),
                 linea(7, null, false, null, null));
-        assertEquals(List.of(), controller.pedidoVista(PEDIDO).complementos());
+        List<ComplementoVista> c = controller.pedidoVista(PEDIDO).complementos();
+        assertEquals(1, c.size(), "el de la hoja puesto a mano sigue saliendo");
+        assertNull(c.get(0).idVFila());
+        assertEquals("GLS24", c.get(0).sku());
     }
 }

@@ -430,13 +430,14 @@ public class VentasSimuladorController {
     }
 
     /** Los complementos que lee la hoja y los del ERP aun por escribir. Cada Venta_fila de complemento ya en la hoja (EN_HOJA o por
-     *  borrar) se empareja con el leido de su SKU y cantidad de la hoja (se ve una vez, con su ID_VFILA; por borrar o borrada no se ve, pero consume su pareja); una
+     *  borrar) se empareja con el leido de su SKU y cantidad de la hoja (se ve una vez, con su ID_VFILA; por borrar no se ve, pero consume su pareja; una borrada ni se ve ni consume); una
      *  en CREAR sale con {@code porCrear}; una en la hoja que la lectura aun no trae sale con lo del ERP. Los leidos sin pareja salen tal cual. */
     static List<ComplementoVista> complementos(List<VentasDAO.Complemento> leidos, List<VentaFila> vfilas) {
         List<VentasDAO.Complemento> libres = new ArrayList<>(leidos);
         List<ComplementoVista> propios = new ArrayList<>();
         for (VentaFila vf : vfilas) {
-            if (vf.esMovil()) continue;
+            // una BORRADA se queda asi para siempre: no consume pareja (taparia un complemento igual que se ponga luego a mano)
+            if (vf.esMovil() || vf.estado() == VentaFila.EstadoFila.BORRADA) continue;
             if (vf.estado() == VentaFila.EstadoFila.CREAR) {
                 propios.add(new ComplementoVista(vf.sku(), vf.cantidad(), null, vf.idVFila(), true));
                 continue;
@@ -448,7 +449,7 @@ public class VentasSimuladorController {
                 if (c.sku() != null && c.sku().strip().toUpperCase(Locale.ROOT).equals(skuHoja)
                         && c.cantidad() != null && c.cantidad() == cantidadHoja) { par = c; break; }
             if (par != null) libres.remove(par);
-            if (vf.estado() == VentaFila.EstadoFila.BORRAR || vf.estado() == VentaFila.EstadoFila.BORRADA) continue;
+            if (vf.estado() == VentaFila.EstadoFila.BORRAR) continue;
             propios.add(new ComplementoVista(vf.sku(), vf.cantidad(), par == null ? null : par.precio(), vf.idVFila(), false));
         }
         List<ComplementoVista> r = new ArrayList<>();
