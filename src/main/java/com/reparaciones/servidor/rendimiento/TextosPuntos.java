@@ -19,7 +19,7 @@ public final class TextosPuntos {
         t.put("pantalla", new Texto("Pantalla", "Pieza «lcd…» (también las acabadas en «ic»)", true));
         t.put("puerto_carga", new Texto("Puerto de carga", "Pieza «carg…», u «otro» que dice «puerto» o «carga» (no «puerto sim»)", true));
         t.put("bateria", new Texto("Batería", "Pieza «bat…»", true));
-        t.put("tapa", new Texto("Tapa trasera", "Pieza «tapa…», o «otro» que dice «tapa»; con un chasis no suma", true));
+        t.put("tapa", new Texto("Tapa trasera", "Pieza «tapa…»; con un chasis no suma", true));
         t.put("face_id", new Texto("Face ID", "Pieza «face…»", true));
         t.put("digitalizador", new Texto("Digitalizador", "Pieza «dg…»", true));
         t.put("camara", new Texto("Cámara", "Pieza «cam…» o «flexcam…», u «otro» que dice «cámara» o «cam frontal» (no «lente»)", true));

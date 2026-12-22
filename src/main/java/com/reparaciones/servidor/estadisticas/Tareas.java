@@ -45,7 +45,7 @@ public final class Tareas {
     /** «cerar», «cerrar», «cerrrar»… al principio de una palabra («cerrado» y «encerar» no). */
     private static final Pattern CERRAR = Pattern.compile("\\bcer+ar");
     /** «puerto sim», «puerto esim»: no es el puerto de carga. */
-    private static final Pattern PUERTO_SIM = Pattern.compile("puerto\\s*e?sim");
+    private static final Pattern PUERTO_SIM = Pattern.compile("puerto\\s*e?sim|puerto\\b.{0,15}?\\be?sim\\b");
 
     static boolean diceAbrir(String c) { return c.contains("abrir") || ABRIR.matcher(c).find(); }
 

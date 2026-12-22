@@ -120,6 +120,14 @@ class TareasTest {
         assertEquals("lavado/limpieza", uno(r("otroi13", "limpieza puerto carga")).detalle());
     }
 
+    @Test void elPuertoSimConPalabrasIntermediasTampocoEsPuertoDeCarga() {
+        // «puerto de la sim» / «puerto tarjeta sim» siguen siendo un otro, no la tarea puerto de carga
+        for (String t : List.of("puerto de la sim", "puerto tarjeta sim", "puerto para sim", "puerto de sim")) {
+            assertEquals(Tarea.OTRO, uno(r("otroi13", t)).tarea(), t);
+        }
+        assertEquals(Tarea.PUERTO_CARGA, uno(r("otroi13", "puerto de carga")).tarea());
+    }
+
     @Test void elVibradorEsUnOtro() {
         for (String t : List.of("vibrador", "taptic engine")) {
             var e = uno(r("otroi13", t));
