@@ -1262,7 +1262,7 @@ class VolcadorTest {
         verify(dao).enHoja(31, SKU, 1);
     }
 
-    @Test void siLaBaseNoDejaAdoptarElNumeroEsConflictoYLosDemasPedidosSiguen() throws Exception {
+    @Test void siLaBaseNoDejaAdoptarElNumeroEsFalloYLosDemasPedidosSiguen() throws Exception {
         VentaFila c1 = crear(31, 9, "6610", SKU, 1);
         VentaFila otro = crear(51, 10, "6620", SKU2, 1);
         when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(c1, otro));
@@ -1278,7 +1278,9 @@ class VolcadorTest {
 
         volcador(true).pasada(AHORA_T);
 
-        verify(dao).conflictoFila(31, "A", "7000", AHORA_T);
+        // m-2: un error de la base al adoptar un número libre no es un conflicto pegajoso: falla y se reintenta
+        verify(dao).falloFila(31, Volcador.MSG_NUMERO_NO_GUARDADO, AHORA_T);
+        verify(dao, never()).conflictoFila(anyInt(), any(), any(), any());
         verify(dao, never()).enHoja(eq(31), any(), anyInt());
         OpHoja.Insertar ins = assertInstanceOf(OpHoja.Insertar.class, aplicadas().get(0).get(0));
         assertEquals(1, ins.filas().size());

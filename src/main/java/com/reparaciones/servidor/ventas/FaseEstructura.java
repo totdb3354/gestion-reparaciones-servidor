@@ -195,17 +195,22 @@ final class FaseEstructura {
 
     /** Un pedido nuevo cuyas filas marcadas tienen en la A otro número que el de la base (p. ej. una renumeración que llegó a la
      *  hoja pero se deshizo en la base, o una A cambiada a mano): si es un número libre (solo cifras, en ninguna fila sin marca y
-     *  de ningún otro pedido de la base), el ERP lo adopta (base primero) y sigue; si no, sus filas marcadas quedan en conflicto en
-     *  la A (lo resuelve una persona) y las demás fallan. Devuelve los datos con los números adoptados y sin esos pedidos. */
+     *  de ningún otro pedido de la base), el ERP lo adopta (base primero) y sigue (si la base no lo deja, sus filas fallan y se
+     *  reintenta); si no, sus filas marcadas quedan en conflicto en la A (lo resuelve una persona) y las demás fallan. Devuelve los datos con los números adoptados y sin esos pedidos. */
     private Datos numeroDeLaHoja(Datos d, Lectura l, LocalDateTime ahora, Map<Integer, String> adoptados) {
         List<PlanEstructura.ADistinta> distintas = PlanEstructura.aDistinta(d.pendientes(), d.delPedido(), l.marcas(), l.t());
         if (distintas.isEmpty()) return d;
         Map<Integer, String> enConflicto = new HashMap<>();
+        Set<Integer> sinGuardar = new HashSet<>();
         for (PlanEstructura.ADistinta a : distintas) {
-            if (a.adoptable() && !tomado.tomado(a.numeroHoja(), a.idVenta())
-                    && renumerar(a.idVenta(), a.numeroHoja(), a.numeroBase())) {
-                adoptados.put(a.idVenta(), a.numeroHoja());
-                log.warn("Ventas: el pedido {} del ERP tiene otro Order id en el Simulador (libre): se adopta", a.idVenta());
+            if (a.adoptable() && !tomado.tomado(a.numeroHoja(), a.idVenta())) {
+                if (renumerar(a.idVenta(), a.numeroHoja(), a.numeroBase())) {
+                    adoptados.put(a.idVenta(), a.numeroHoja());
+                    log.warn("Ventas: el pedido {} del ERP tiene otro Order id en el Simulador (libre): se adopta", a.idVenta());
+                } else {
+                    // un error de la base no es un conflicto: sus filas fallan y la pasada siguiente lo vuelve a intentar
+                    sinGuardar.add(a.idVenta());
+                }
             } else {
                 enConflicto.put(a.idVenta(), a.numeroHoja());
                 log.warn("Ventas: el pedido {} del ERP tiene otro Order id en el Simulador: conflicto en la A", a.idVenta());
@@ -214,7 +219,9 @@ final class FaseEstructura {
         List<VentaFila> pendientes = new ArrayList<>();
         for (VentaFila f : d.pendientes()) {
             String hoja = enConflicto.get(f.idVenta());
-            if (hoja == null) {
+            if (sinGuardar.contains(f.idVenta())) {
+                dao.falloFila(f.idVFila(), Volcador.MSG_NUMERO_NO_GUARDADO, ahora);
+            } else if (hoja == null) {
                 pendientes.add(f);
             } else if (f.estado() == VentaFila.EstadoFila.CREAR && l.marcas().filas().containsKey(f.idVFila())) {
                 dao.conflictoFila(f.idVFila(), "A", hoja, ahora);
