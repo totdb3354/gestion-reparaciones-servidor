@@ -375,6 +375,8 @@ class OpenApiContractTest {
         assertNoNullable(esquemas, "LineaVentaVista", "porCrear", "porBorrar");
         assertNullable(esquemas, "ComplementoVista", "idVFila");
         assertNoNullable(esquemas, "ComplementoVista", "porCrear");
+        // Línea del formulario: idVFila nulo = línea nueva (la web manda null al crear y en las añadidas al editar)
+        assertNullable(esquemas, "LineaPedidoVenta", "idVFila");
         assertNoNullable(esquemas, "EstadoVolcadoVista", "escribir", "pendientes", "pendientesViejas");
         assertNullable(esquemas, "EstadoVolcadoVista", "ultimaLectura", "ultimaPasadaBuena", "ultimoError");
     }
