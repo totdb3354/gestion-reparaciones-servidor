@@ -40,20 +40,40 @@ public final class Tareas {
         return x.replaceAll("\\p{M}", "");
     }
 
-    /** La tarea real de un «otro», por su texto ya normalizado (programa externo, _categoria_otro). */
+    /** «abri», «abrir», «abrirr»… al principio de una palabra (spec 2026-12-22-calibracion-dias-mezclados §5.4). */
+    private static final Pattern ABRIR = Pattern.compile("\\babrir*\\b");
+    /** «cerar», «cerrar», «cerrrar»… al principio de una palabra («cerrado» y «encerar» no). */
+    private static final Pattern CERRAR = Pattern.compile("\\bcer+ar");
+    /** «puerto sim», «puerto esim»: no es el puerto de carga. */
+    private static final Pattern PUERTO_SIM = Pattern.compile("puerto\\s*e?sim");
+
+    static boolean diceAbrir(String c) { return c.contains("abrir") || ABRIR.matcher(c).find(); }
+
+    static boolean diceCerrar(String c) { return c.contains("cerrar") || CERRAR.matcher(c).find(); }
+
+    /** La tarea real de un «otro», por su texto ya normalizado (programa externo, _categoria_otro, con los cambios del spec
+     *  2026-12-22-calibracion-dias-mezclados §5: puerto de carga y cámara son su tarea, vibrador es un «otro» y las faltas de
+     *  abrir y cerrar se reconocen). */
     public static String categoriaOtro(String c) {
         c = c.replace("maq.laser", "maq. laser").replace("maq laser", "maq. laser");
         if (c.isEmpty()) return "sin comentario";
-        if (c.contains("abrir") && c.contains("cerrar")) return "abrir+cerrar";
-        if (c.contains("abrir")) return "abrir";
-        if (c.contains("cerrar")) return "cerrar";
+        boolean abrir = diceAbrir(c), cerrar = diceCerrar(c);
+        if (abrir && cerrar) return "abrir+cerrar";
+        if (abrir) return "abrir";
+        if (cerrar) return "cerrar";
         if (c.contains("laser")) return "maq. laser";
         if (c.contains("lav") || c.contains("limp")) return "lavado/limpieza";
-        String[][] reglas = {{"alt", "altavoz"}, {"boton", "botonera"}, {"puerto", "puerto de carga (otro)"},
-                {"carga", "puerto de carga (otro)"}, {"tapa", "tapa trasera"}, {"calib", "calibrar bateria"},
+        if ((c.contains("camara") || c.contains("cam frontal")) && !c.contains("lente")) return "camara";
+        boolean puertoSim = PUERTO_SIM.matcher(c).find();
+        String[][] reglas = {{"alt", "altavoz"}, {"boton", "botonera"}, {"puerto", "puerto de carga"},
+                {"carga", "puerto de carga"}, {"tapa", "tapa trasera"}, {"calib", "calibrar bateria"},
                 {"lente", "lente camara"}, {"flex", "flex"}, {"sensor", "sensor"}, {"prox", "sensor"},
                 {"mic", "microfono"}, {"pulir", "pulir"}};
-        for (String[] r : reglas) if (c.contains(r[0])) return r[1];
+        for (String[] r : reglas) {
+            if (r[0].equals("puerto") && puertoSim) continue;
+            if (c.contains(r[0])) return r[1];
+        }
+        if (c.contains("vibr") || c.contains("taptic")) return "vibrador";
         return "otro: " + c.substring(0, Math.min(20, c.length()));
     }
 
@@ -74,6 +94,8 @@ public final class Tareas {
             case "abrir+cerrar" -> new Object[]{Tarea.ABRIR_CERRAR, null};
             case "maq. laser" -> new Object[]{Tarea.LASER, null};
             case "pulir" -> new Object[]{Tarea.PULIR, null};
+            case "puerto de carga" -> new Object[]{Tarea.PUERTO_CARGA, null};
+            case "camara" -> new Object[]{Tarea.CAMARA, null};
             default -> new Object[]{Tarea.OTRO, cat};
         };
     }

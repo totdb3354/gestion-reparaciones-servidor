@@ -17,13 +17,13 @@ public final class TextosPuntos {
         LinkedHashMap<String, Texto> t = new LinkedHashMap<>();
         t.put("chasis", new Texto("Chasis", "Pieza «cha…»", true));
         t.put("pantalla", new Texto("Pantalla", "Pieza «lcd…» (también las acabadas en «ic»)", true));
-        t.put("puerto_carga", new Texto("Puerto de carga", "Pieza «carg…»", true));
+        t.put("puerto_carga", new Texto("Puerto de carga", "Pieza «carg…», u «otro» que dice «puerto» o «carga» (no «puerto sim»)", true));
         t.put("bateria", new Texto("Batería", "Pieza «bat…»", true));
         t.put("tapa", new Texto("Tapa trasera", "Pieza «tapa…», o «otro» que dice «tapa»; con un chasis no suma", true));
         t.put("face_id", new Texto("Face ID", "Pieza «face…»", true));
         t.put("digitalizador", new Texto("Digitalizador", "Pieza «dg…»", true));
-        t.put("camara", new Texto("Cámara", "Pieza «cam…» o «flexcam…»", true));
-        t.put("otro", new Texto("Otro", "«Otro» con cualquier otro texto: lavado, altavoz, botonera… (máximo 1,5 por teléfono)", false));
+        t.put("camara", new Texto("Cámara", "Pieza «cam…» o «flexcam…», u «otro» que dice «cámara» o «cam frontal» (no «lente»)", true));
+        t.put("otro", new Texto("Otro", "«Otro» con cualquier otro texto: lavado, altavoz, botonera, vibrador… (máximo 1,5 por teléfono)", false));
         t.put("pulido", new Texto("Pulido", "Trabajo de pulido, u «otro» que dice «pulir»", false));
         t.put("glass", new Texto("Glass", "Pieza «gi…» o «gix…» en un trabajo de glass", false));
         t.put("marco", new Texto("Marco", "Pieza «mc…» en un trabajo de glass", false));
