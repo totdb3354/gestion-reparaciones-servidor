@@ -396,7 +396,7 @@ class VentasDAOTest {
 
     @Test void borradaQuitaElPendiente() {
         LocalDateTime ahora = LocalDateTime.of(2026, 12, 21, 12, 0);
-        dao.borrada(3, null, ahora);
+        assertTrue(dao.borrada(3, null, ahora));
         verify(jdbc).update(and(startsWith("UPDATE Venta_fila SET ESTADO = 'BORRADA'"), contains("PENDIENTE_DESDE = NULL")), eq(3));
         // un complemento no tiene Pedido_fila
         verify(jdbc, never()).update(contains("Pedido_fila"), any(Object[].class));
@@ -406,10 +406,37 @@ class VentasDAOTest {
      *  transaccion (como FilasDAO.cerrarSimulador con IMEI nulo: solo una viva del Simulador; el IMEI no se toca). */
     @Test void borradaDeUnMovilCierraSuPedidoFila() {
         LocalDateTime ahora = LocalDateTime.of(2026, 12, 21, 12, 0);
-        dao.borrada(3, 903, ahora);
+        when(jdbc.update(startsWith("UPDATE Pedido_fila SET CERRADA_EN"), any(Object[].class))).thenReturn(1);
+        assertTrue(dao.borrada(3, 903, ahora));
         verify(jdbc).update(startsWith("UPDATE Venta_fila SET ESTADO = 'BORRADA'"), eq(3));
-        verify(jdbc).update(eq("UPDATE Pedido_fila SET CERRADA_EN = ? WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' AND CERRADA_EN IS NULL"),
-                eq(Timestamp.valueOf(ahora)), eq(903));
+        verify(jdbc).update(eq("UPDATE Pedido_fila SET CERRADA_EN = ? WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' AND CERRADA_EN IS NULL"
+                + " AND (IMEI IS NULL OR IMEI = '')"), eq(Timestamp.valueOf(ahora)), eq(903));
+    }
+
+    /** I-2: un móvil quitado al que han picado un IMEI después (su Pedido_fila lo tiene) no se cierra ni se da por borrado. */
+    @Test void borradaDeUnMovilConImeiNoLaDaPorBorrada() {
+        LocalDateTime ahora = LocalDateTime.of(2026, 12, 21, 12, 0);
+        when(jdbc.queryForObject(startsWith("SELECT COUNT(*) FROM Pedido_fila WHERE ID_FILA = ? AND IMEI IS NOT NULL"), eq(Integer.class),
+                eq(903))).thenReturn(1);
+        assertFalse(dao.borrada(3, 903, ahora));
+        verify(jdbc, never()).update(startsWith("UPDATE Venta_fila SET ESTADO = 'BORRADA'"), any(Object[].class));
+        verify(jdbc, never()).update(startsWith("UPDATE Venta_linea"), any(Object[].class));
+    }
+
+    /** I-2: si su Pedido_fila ya estaba cerrada sin IMEI (p. ej. la cerró la lectura), se da por borrada igual. */
+    @Test void borradaDeUnMovilYaCerradoSinImeiSeDaPorBorrada() {
+        LocalDateTime ahora = LocalDateTime.of(2026, 12, 21, 12, 0);
+        when(jdbc.queryForObject(startsWith("SELECT COUNT(*) FROM Pedido_fila"), eq(Integer.class), eq(903))).thenReturn(0);
+        assertTrue(dao.borrada(3, 903, ahora));
+        verify(jdbc).update(startsWith("UPDATE Venta_fila SET ESTADO = 'BORRADA'"), eq(3));
+    }
+
+    /** T7-4: al dar por borrado un móvil, su Venta_linea sale de la cola de volcado (una L pendiente ya no tiene fila). */
+    @Test void borradaDeUnMovilQuitaElPendienteDeSuLinea() {
+        LocalDateTime ahora = LocalDateTime.of(2026, 12, 21, 12, 0);
+        when(jdbc.update(startsWith("UPDATE Pedido_fila SET CERRADA_EN"), any(Object[].class))).thenReturn(1);
+        assertTrue(dao.borrada(3, 903, ahora));
+        verify(jdbc).update("UPDATE Venta_linea SET PENDIENTE_DESDE = NULL WHERE ID_FILA = ?", 903);
     }
 
     @Test void idFilasQuitadasSonLasDeFilasEnBorrarOBorrada() {

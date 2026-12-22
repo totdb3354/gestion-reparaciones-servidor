@@ -151,7 +151,12 @@ public class VentasDAO {
             + " AND SKU <=> ? AND CANTIDAD <=> ?";
     static final String SQL_BORRADA = "UPDATE Venta_fila SET ESTADO = 'BORRADA', PENDIENTE_DESDE = NULL WHERE ID_VFILA = ?";
     /** Cierra la Pedido_fila de un movil quitado, sin tocar su IMEI (solo CERRADA_EN; solo una viva del Simulador). */
-    static final String SQL_CERRAR_MOVIL_BORRADO = "UPDATE Pedido_fila SET CERRADA_EN = ? WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' AND CERRADA_EN IS NULL";
+    static final String SQL_CERRAR_MOVIL_BORRADO = "UPDATE Pedido_fila SET CERRADA_EN = ? WHERE ID_FILA = ? AND ORIGEN = 'SIMULADOR' AND CERRADA_EN IS NULL"
+            + " AND (IMEI IS NULL OR IMEI = '')";
+    /** La Pedido_fila del movil tiene ya un IMEI (picado despues de quitarlo en el ERP). */
+    static final String SQL_MOVIL_CON_IMEI = "SELECT COUNT(*) FROM Pedido_fila WHERE ID_FILA = ? AND IMEI IS NOT NULL AND IMEI <> ''";
+    /** La linea de un movil borrado sale de la cola de volcado: su fila ya no esta en la hoja. */
+    static final String SQL_LINEA_SIN_PENDIENTE = "UPDATE Venta_linea SET PENDIENTE_DESDE = NULL WHERE ID_FILA = ?";
     static final String SQL_IDFILAS_QUITADAS = "SELECT ID_FILA FROM Venta_fila WHERE ESTADO IN ('BORRAR', 'BORRADA') AND ID_FILA IN (%s)";
     static final String SQL_VFILAS_BORRADAS = "SELECT ID_VFILA FROM Venta_fila WHERE ESTADO = 'BORRADA' AND ID_VFILA IN (%s)";
     static final String SQL_QUERER_BORRAR = "UPDATE Venta_fila SET ESTADO = 'BORRAR', PENDIENTE_DESDE = COALESCE(PENDIENTE_DESDE, ?),"
@@ -481,11 +486,18 @@ public class VentasDAO {
     }
 
     /** La fila ya no esta en la hoja: BORRADA, sin pendiente. Si es un movil ({@code idFila} no nulo), en la misma transaccion su
-     *  Pedido_fila se cierra (si sigue viva) conservando el IMEI que tenga: solo CERRADA_EN (AltaPedidos no deja quitar un movil con IMEI); la pasada de reservas suelta su reserva (CANCELADA). */
+     *  Pedido_fila se cierra (si sigue viva y sin IMEI: solo CERRADA_EN; la pasada de reservas suelta su reserva, CANCELADA) y su
+     *  Venta_linea sale de la cola de volcado. Si su Pedido_fila tiene ya un IMEI (picado despues de quitarlo en el ERP) no se
+     *  toca nada y devuelve false: lo resuelve una persona (el volcador lo deja en conflicto). */
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public void borrada(int idVFila, Integer idFila, LocalDateTime ahora) {
+    public boolean borrada(int idVFila, Integer idFila, LocalDateTime ahora) {
+        if (idFila != null && jdbc.update(SQL_CERRAR_MOVIL_BORRADO, ts(ahora), idFila) == 0) {
+            Integer conImei = jdbc.queryForObject(SQL_MOVIL_CON_IMEI, Integer.class, idFila);
+            if (conImei != null && conImei > 0) return false;
+        }
         jdbc.update(SQL_BORRADA, idVFila);
-        if (idFila != null) jdbc.update(SQL_CERRAR_MOVIL_BORRADO, ts(ahora), idFila);
+        if (idFila != null) jdbc.update(SQL_LINEA_SIN_PENDIENTE, idFila);
+        return true;
     }
 
     /** De esos ID_FILA, los de moviles quitados (Venta_fila en BORRAR o BORRADA): la hoja ya no los cuenta (o dejara de contarlos)

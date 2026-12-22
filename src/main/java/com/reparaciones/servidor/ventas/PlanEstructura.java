@@ -1,5 +1,7 @@
 package com.reparaciones.servidor.ventas;
 
+import com.reparaciones.servidor.pedidos.LecturaSimulador;
+import com.reparaciones.servidor.pedidos.SincroSimulador;
 import com.reparaciones.servidor.pedidos.TablaHoja;
 
 import java.time.LocalDate;
@@ -30,6 +32,7 @@ public final class PlanEstructura {
     static final String COL_F = "Cliente";
     static final String COL_G = "SKU";
     static final String COL_H = "Cantidad";
+    static final String COL_L = "IMEI";
     /** Un Order id numérico que cuenta para «el mayor» (como {@code VentasDAO.SQL_MAYOR_ORDER_ID}). */
     private static final Pattern NUMERO = Pattern.compile("[0-9]{1,9}");
     /** Cualquier Order id solo de cifras que cabe en un long: ocupa ese número. */
@@ -244,7 +247,11 @@ public final class PlanEstructura {
     /** Una fila BORRAR o EN_HOJA, con o sin marca. */
     private static Paso marcada(VentaFila p, Integer fila, Ventana v) {
         if (fila == null) {
-            return new Paso(p, p.estado() == VentaFila.EstadoFila.BORRAR ? Motivo.YA_NO_ESTA : Motivo.NO_ENCONTRADA, null, null, null);
+            if (p.estado() != VentaFila.EstadoFila.BORRAR) return new Paso(p, Motivo.NO_ENCONTRADA, null, null, null);
+            // Sin marca solo se da por borrada si no queda una fila sin marca de su pedido y su SKU: la marca se pudo perder
+            // con la fila aun ahi (copiar y pegar la fila entera, borrar la marca a mano).
+            String skuVisto = p.skuHoja() != null ? p.skuHoja() : p.sku();
+            return new Paso(p, v.filaSinMarca(p.orderId(), skuVisto) ? Motivo.NO_ENCONTRADA : Motivo.YA_NO_ESTA, null, null, null);
         }
         if (v.ambigua(fila)) return new Paso(p, Motivo.NO_ENCONTRADA, null, null, null);
         if (v.fila(fila) == null) return new Paso(p, Motivo.ESPERAR, null, null, null);
@@ -254,6 +261,14 @@ public final class PlanEstructura {
         String skuVisto = p.skuHoja() != null ? p.skuHoja() : p.sku();
         if (p.estado() == VentaFila.EstadoFila.BORRAR) {
             if (!mismoSku(g, skuVisto)) return new Paso(p, Motivo.CONFLICTO, null, "G", g);
+            // Un movil quitado en el ERP cuya fila ya tiene IMEI en la L o el OK en la M (picado o enviado despues de quitarlo)
+            // no se borra: lo resuelve una persona. Un complemento puede llevar el OK del envio: ese si se borra.
+            if (p.esMovil()) {
+                String l = v.texto(fila, COL_L);
+                if (SincroSimulador.esImei(l)) return new Paso(p, Motivo.CONFLICTO, null, "L", l);
+                String m = v.texto(fila, LecturaSimulador.COLUMNA_M);
+                if (ComparadorHoja.esOk(m)) return new Paso(p, Motivo.CONFLICTO, null, "M", m);
+            }
             return new Paso(p, Motivo.BORRAR, new OpHoja.Borrar(fila), null, null);
         }
         String hTexto = v.texto(fila, COL_H);
@@ -530,6 +545,17 @@ public final class PlanEstructura {
         boolean ocupadoSinMarca(String orderId) {
             for (TablaHoja.Fila f : t.filas()) {
                 if (!filasMarcadas.contains(f.numero()) && mismoPedido(TablaHoja.texto(t.celda(f, COL_A)), orderId)) return true;
+            }
+            return false;
+        }
+
+        /** Hay una fila sin marca del ERP con ese Order id en la A y ese SKU en la G (sin distinguir mayusculas ni espacios). */
+        boolean filaSinMarca(String orderId, String sku) {
+            for (TablaHoja.Fila f : t.filas()) {
+                if (filasMarcadas.contains(f.numero()) || f.numero() < primera) continue;
+                if (mismoPedido(TablaHoja.texto(t.celda(f, COL_A)), orderId) && mismoSku(TablaHoja.texto(t.celda(f, COL_G)), sku)) {
+                    return true;
+                }
             }
             return false;
         }

@@ -258,7 +258,7 @@ final class FaseEstructura {
                     dao.enHoja(f.idVFila(), f.sku(), f.cantidad());
                 }
             }
-            case YA_NO_ESTA -> dao.borrada(f.idVFila(), f.idFila(), ahora);
+            case YA_NO_ESTA -> borrada(f, ahora);
             case ADOPTAR -> dao.adoptarHoja(f.idVFila(), paso.skuLeido(), paso.cantidadLeida());
             case CONFLICTO -> dao.conflictoFila(f.idVFila(), paso.columna(), paso.valorHoja(), ahora);
             case NO_ENCONTRADA -> dao.falloFila(f.idVFila(), Volcador.MSG_MARCA_PERDIDA, ahora);
@@ -269,6 +269,15 @@ final class FaseEstructura {
             }
         }
         return true;
+    }
+
+    /** Da la fila por borrada. Si la base no la deja (su móvil tiene ya un IMEI picado en el ERP después de quitarlo), queda en
+     *  conflicto en la L: lo resuelve una persona. */
+    private void borrada(VentaFila f, LocalDateTime ahora) {
+        if (!dao.borrada(f.idVFila(), f.idFila(), ahora)) {
+            log.warn("Ventas: la fila {} quitada en el ERP tiene un IMEI picado: conflicto en la L", f.idVFila());
+            dao.conflictoFila(f.idVFila(), "L", null, ahora);
+        }
     }
 
     /** Tras escribir: relee y arregla en una segunda petición lo que haga falta (fila nueva fuera de su pedido o huérfana → Borrar;
@@ -398,7 +407,7 @@ final class FaseEstructura {
                 default -> hecha = false;
             }
             if (hecha) {
-                if (paso.motivo() == PlanEstructura.Motivo.BORRAR) dao.borrada(id, f.idFila(), ahora);
+                if (paso.motivo() == PlanEstructura.Motivo.BORRAR) borrada(f, ahora);
                 else dao.enHoja(id, f.sku(), f.cantidad());
                 confirmadas++;
             } else {

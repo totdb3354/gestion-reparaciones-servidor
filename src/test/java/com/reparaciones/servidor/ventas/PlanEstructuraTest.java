@@ -634,4 +634,54 @@ class PlanEstructuraTest {
                 tabla(suya(100, MOVIL, 1), suya(101, MOVIL2, 1)), cab(7, "6606"));
         assertTrue(conEscrita.nuevos().isEmpty());
     }
+
+    // ── revision final de la entrega 2 ──
+
+    /** Las columnas de siempre más la L (IMEI) y la M. */
+    static TablaHoja tablaLM(TablaHoja.Fila... filas) {
+        Map<String, Integer> c = new HashMap<>(COLUMNAS);
+        c.put("IMEI", 8);
+        c.put(com.reparaciones.servidor.pedidos.LecturaSimulador.COLUMNA_M, 9);
+        return new TablaHoja(c, List.of(filas));
+    }
+
+    static TablaHoja.Fila suyaLM(int n, String sku, String l, String m) {
+        List<JsonNode> celdas = new ArrayList<>(suya(n, sku, 1).celdas());
+        celdas.add(JSON.valueToTree(l));
+        celdas.add(JSON.valueToTree(m));
+        return new TablaHoja.Fila(n, celdas);
+    }
+
+    /** I-2: un móvil quitado en el ERP cuya fila tiene ya un IMEI en la L o el OK en la M (picado o enviado después de quitarlo)
+     *  no se borra: conflicto en esa columna. Una nota en la L no es un IMEI. */
+    @Test void borrarUnMovilConImeiEnLaLOElOkEnLaMEsConflicto() {
+        VentaFila f = vf(3, 7, "6606", MOVIL, 1, 3, EstadoFila.BORRAR, MOVIL, 1, true);
+        Paso l = uno(plan(List.of(f), List.of(f), Map.of(3, 102), tablaLM(suyaLM(102, MOVIL, "359000000000031", ""))));
+        assertEquals(Motivo.CONFLICTO, l.motivo());
+        assertNull(l.op());
+        assertEquals("L", l.columna());
+        assertEquals("359000000000031", l.valorHoja());
+
+        Paso m = uno(plan(List.of(f), List.of(f), Map.of(3, 102), tablaLM(suyaLM(102, MOVIL, "", "ok"))));
+        assertEquals(Motivo.CONFLICTO, m.motivo());
+        assertEquals("M", m.columna());
+        assertEquals("ok", m.valorHoja());
+
+        Paso nota = uno(plan(List.of(f), List.of(f), Map.of(3, 102), tablaLM(suyaLM(102, MOVIL, "Llega 29", ""))));
+        assertEquals(Motivo.BORRAR, nota.motivo());
+        assertEquals(new OpHoja.Borrar(102), nota.op());
+    }
+
+    /** T7-1: una fila por borrar sin marca no se da por borrada si en la ventana queda una fila sin marca de su pedido y su SKU
+     *  (la marca se pudo perder con la fila aún ahí): no se encuentra. Una fila marcada (de otra línea del ERP) o de otro pedido no
+     *  cuenta. */
+    @Test void borrarSinMarcaConUnaFilaSinMarcaDeSuPedidoYSkuNoSeEncuentra() {
+        VentaFila f = vf(3, 7, "6606", MOVIL, 1, 3, EstadoFila.BORRAR, MOVIL, 1, true);
+        assertEquals(Motivo.NO_ENCONTRADA, uno(plan(List.of(f), List.of(f), Map.of(), tabla(suya(100, " " + MOVIL.toLowerCase() + " ", 1))))
+                .motivo());
+        VentaFila otra = enHoja(4, MOVIL, 1, 4);
+        assertEquals(Motivo.YA_NO_ESTA, uno(plan(List.of(f), List.of(f, otra), Map.of(4, 100), tabla(suya(100, MOVIL, 1)))).motivo());
+        assertEquals(Motivo.YA_NO_ESTA, uno(plan(List.of(f), List.of(f), Map.of(),
+                tabla(filaCompleta(100, 6699, "", "", "Cliente Uno SL", MOVIL, 1)))).motivo());
+    }
 }

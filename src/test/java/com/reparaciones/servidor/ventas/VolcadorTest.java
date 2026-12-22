@@ -43,6 +43,8 @@ class VolcadorTest {
     /** Sin marcas mientras el test no diga otra cosa. */
     @BeforeEach void sinMarcas() throws Exception {
         when(estructura.marcas(any(), anyInt())).thenReturn(Marcas.unicas(Map.of()));
+        // la base da por borrada la fila salvo que el test diga otra cosa (I-2)
+        when(dao.borrada(anyInt(), any(), any())).thenReturn(true);
     }
 
     private void leer(TablaHoja primera, TablaHoja... siguientes) throws Exception {
@@ -1399,5 +1401,55 @@ class VolcadorTest {
             salir.countDown();
             lectura.join(5000);
         }
+    }
+
+    // ---- Revision final de la entrega 2 ----
+
+    /** I-2: un móvil quitado cuya fila ya tiene un IMEI en la L no se borra de la hoja: conflicto en la L. */
+    @Test void unMovilQuitadoConImeiEnLaLNoSeBorraEsConflicto() throws Exception {
+        VentaFila borrar = vf(41, 7, "6606", SKU, 1, 1, VentaFila.EstadoFila.BORRAR, SKU, 1, true);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(borrar));
+        when(dao.filasDeVenta(7)).thenReturn(List.of(borrar));
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", SKU, 1, 359000000000009L)));
+        marcas(Map.of(41, 2));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).conflictoFila(41, "L", "359000000000009", AHORA_T);
+        verify(estructura, never()).aplicar(any(), anyInt(), anyList());
+        verify(dao, never()).borrada(anyInt(), any(), any());
+    }
+
+    /** I-2: si al darla por borrada su Pedido_fila tiene un IMEI (picado en el ERP después de quitarla), la base no la da por
+     *  borrada y la fila queda en conflicto en la L (no se reintenta sola). */
+    @Test void unMovilQuitadoConImeiPicadoEnElErpQuedaEnConflicto() throws Exception {
+        VentaFila yaNoEsta = vf(44, 7, "6606", SKU, 1, 4, VentaFila.EstadoFila.BORRAR, SKU, 1, true);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(yaNoEsta));
+        when(dao.filasDeVenta(7)).thenReturn(List.of(yaNoEsta));
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6607", SKU2, 1, "")));
+        when(dao.borrada(44, 944, AHORA_T)).thenReturn(false);
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).borrada(44, 944, AHORA_T);
+        verify(dao).conflictoFila(44, "L", null, AHORA_T);
+        verify(dao, never()).falloFila(anyInt(), any(), any());
+    }
+
+    /** T7-1: una fila por borrar cuya marca se ha perdido con la fila aún en la hoja (misma A y G, sin marca) no se da por
+     *  borrada: no se encuentra (la lectura la recrearía). */
+    @Test void unaFilaPorBorrarSinMarcaPeroConSuFilaEnLaHojaNoSeDaPorBorrada() throws Exception {
+        VentaFila borrar = vf(41, 7, "6606", SKU, 1, 1, VentaFila.EstadoFila.BORRAR, SKU, 1, true);
+        when(dao.estructuraPendiente(eq(200), any())).thenReturn(List.of(borrar));
+        when(dao.filasDeVenta(7)).thenReturn(List.of(borrar));
+        when(hoja.idPestana(HOJA, PESTANA)).thenReturn(55);
+        leer(tablaE(filaE(2, "6606", SKU, 1, "")));
+
+        volcador(true).pasada(AHORA_T);
+
+        verify(dao).falloFila(41, Volcador.MSG_MARCA_PERDIDA, AHORA_T);
+        verify(dao, never()).borrada(anyInt(), any(), any());
     }
 }
