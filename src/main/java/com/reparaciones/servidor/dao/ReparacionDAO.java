@@ -81,6 +81,11 @@ public class ReparacionDAO {
             JOIN_CLIENTES +
             " WHERE r.ID_REP LIKE 'R%'";
 
+    /** De qué solicitud hablan ESTADO_SOL, TIPO_SOL y STOCK_SOL: una pendiente manda sobre una gestionada, y una rechazada
+     *  solo sale si no hay otra (no tapa a la pieza que ya llegó). El ID_RC desempata para que las tres elijan la misma. */
+    private static final String ORDEN_SOLICITUD =
+            "  ORDER BY CASE rc2.ESTADO_SOLICITUD WHEN 'PENDIENTE' THEN 0 WHEN 'GESTIONADA' THEN 1 ELSE 2 END, rc2.ID_RC";
+
     private static final String ASIGNACION_SELECT =
             "SELECT r.ID_REP, r.IMEI, t.NOMBRE AS NOMBRE_TEC," +
             " r.FECHA_ASIG, r.FECHA_FIN," +
@@ -90,17 +95,17 @@ public class ReparacionDAO {
             " COUNT(rc.ID_RC) AS ES_SOLICITUD, NULL AS DESC_SOL," +
             " (SELECT rc2.ESTADO_SOLICITUD FROM Reparacion_componente rc2" +
             "  WHERE rc2.ID_REP = r.ID_REP AND rc2.ES_SOLICITUD = 1" +
-            "  ORDER BY CASE rc2.ESTADO_SOLICITUD WHEN 'PENDIENTE' THEN 0 WHEN 'RECHAZADA' THEN 1 ELSE 2 END LIMIT 1) AS ESTADO_SOL," +
+            ORDEN_SOLICITUD + " LIMIT 1) AS ESTADO_SOL," +
             " (SELECT c2.TIPO FROM Reparacion_componente rc2" +
             "  JOIN Componente c2 ON rc2.ID_COM = c2.ID_COM" +
             "  WHERE rc2.ID_REP = r.ID_REP AND rc2.ES_SOLICITUD = 1" +
-            "  ORDER BY CASE rc2.ESTADO_SOLICITUD WHEN 'PENDIENTE' THEN 0 WHEN 'RECHAZADA' THEN 1 ELSE 2 END LIMIT 1) AS TIPO_SOL," +
+            ORDEN_SOLICITUD + " LIMIT 1) AS TIPO_SOL," +
             " (SELECT COALESCE(master2.STOCK, c2.STOCK)" +
             "  FROM Reparacion_componente rc2" +
             "  JOIN Componente c2 ON rc2.ID_COM = c2.ID_COM" +
             "  LEFT JOIN Componente master2 ON c2.ID_COM_MASTER = master2.ID_COM" +
             "  WHERE rc2.ID_REP = r.ID_REP AND rc2.ES_SOLICITUD = 1" +
-            "  ORDER BY CASE rc2.ESTADO_SOLICITUD WHEN 'PENDIENTE' THEN 0 WHEN 'RECHAZADA' THEN 1 ELSE 2 END LIMIT 1) AS STOCK_SOL," +
+            ORDEN_SOLICITUD + " LIMIT 1) AS STOCK_SOL," +
             " (SELECT CASE WHEN COUNT(*) > 0 THEN 1 ELSE 0 END FROM Compra_componente cc" +
             "  WHERE cc.ESTADO = 'en_camino' AND cc.ID_COM IN (" +
             "   SELECT rc2.ID_COM FROM Reparacion_componente rc2" +
@@ -1163,17 +1168,17 @@ public class ReparacionDAO {
             " COUNT(rc.ID_RC) AS ES_SOLICITUD, NULL AS DESC_SOL," +
             " (SELECT rc2.ESTADO_SOLICITUD FROM Reparacion_componente rc2" +
             "  WHERE rc2.ID_REP = r.ID_REP AND rc2.ES_SOLICITUD = 1" +
-            "  ORDER BY CASE rc2.ESTADO_SOLICITUD WHEN 'PENDIENTE' THEN 0 WHEN 'RECHAZADA' THEN 1 ELSE 2 END LIMIT 1) AS ESTADO_SOL," +
+            ORDEN_SOLICITUD + " LIMIT 1) AS ESTADO_SOL," +
             " (SELECT c2.TIPO FROM Reparacion_componente rc2" +
             "  JOIN Componente c2 ON rc2.ID_COM = c2.ID_COM" +
             "  WHERE rc2.ID_REP = r.ID_REP AND rc2.ES_SOLICITUD = 1" +
-            "  ORDER BY CASE rc2.ESTADO_SOLICITUD WHEN 'PENDIENTE' THEN 0 WHEN 'RECHAZADA' THEN 1 ELSE 2 END LIMIT 1) AS TIPO_SOL," +
+            ORDEN_SOLICITUD + " LIMIT 1) AS TIPO_SOL," +
             " (SELECT COALESCE(master2.STOCK, c2.STOCK)" +
             "  FROM Reparacion_componente rc2" +
             "  JOIN Componente c2 ON rc2.ID_COM = c2.ID_COM" +
             "  LEFT JOIN Componente master2 ON c2.ID_COM_MASTER = master2.ID_COM" +
             "  WHERE rc2.ID_REP = r.ID_REP AND rc2.ES_SOLICITUD = 1" +
-            "  ORDER BY CASE rc2.ESTADO_SOLICITUD WHEN 'PENDIENTE' THEN 0 WHEN 'RECHAZADA' THEN 1 ELSE 2 END LIMIT 1) AS STOCK_SOL," +
+            ORDEN_SOLICITUD + " LIMIT 1) AS STOCK_SOL," +
             " (SELECT CASE WHEN COUNT(*) > 0 THEN 1 ELSE 0 END FROM Compra_componente cc" +
             "  WHERE cc.ESTADO = 'en_camino' AND cc.ID_COM IN (" +
             "   SELECT rc2.ID_COM FROM Reparacion_componente rc2" +
