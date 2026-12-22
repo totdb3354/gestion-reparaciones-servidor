@@ -47,6 +47,17 @@ class AvisoEscriturasTallerFilterTest {
         verifyNoInteractions(avisos);
     }
 
+    @Test void elBorradorDelFormularioNoAvisa() throws Exception {
+        pasar("PUT", "/api/reparaciones/A20261130_1/borrador", 204);
+        pasar("DELETE", "/api/reparaciones/A20261130_1/borrador", 204);
+        verifyNoInteractions(avisos);
+    }
+
+    @Test void unCalculoNoAvisa() throws Exception {
+        pasar("POST", "/api/glass/prediccion", 200);
+        verifyNoInteractions(avisos);
+    }
+
     @Test void rutasDelTaller() {
         for (String r : new String[] {"/api/reparaciones", "/api/glass/asignaciones", "/api/pulidos/asignaciones/AP1",
                 "/api/asignaciones/lote", "/api/solicitudes/3", "/api/solicitudes-stock/4", "/api/reparacion-componentes/R1/incidencia",
