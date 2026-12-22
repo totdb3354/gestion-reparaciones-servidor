@@ -475,7 +475,7 @@ public class AsociacionAmazon {
             if (deB.stream().noneMatch(h -> h.abierto() && !h.cancelada()) && deB.stream().anyMatch(Hueco::corregible))
                 return conEtiqueta(pedido, imei);
             // 2. Esta en una fila de otro pedido.
-            // Las filas con etiqueta o canceladas de otro pedido se quedan con X (la celda avisa «en otro pedido», salvo canceladas que no salieron).
+            // Las filas con etiqueta o canceladas de otro pedido se quedan con X (la celda avisa «en otro pedido», salvo las canceladas).
             Set<Hueco> fuera = new LinkedHashSet<>(fuera(imei));
             fuera.removeIf(h -> h.conEtiqueta || h.cancelada());
             if (!fuera.isEmpty()) {
@@ -522,7 +522,7 @@ public class AsociacionAmazon {
                 }
             }
             if (destino == null && !candidatos.isEmpty()) destino = candidatos.get(0);
-            // Las filas de otros pedidos que se quedan con X (la celda de las dos avisa «en otro pedido», salvo canceladas que no salieron): asociadas, canceladas o con la
+            // Las filas de otros pedidos que se quedan con X (la celda de las dos avisa «en otro pedido», salvo las canceladas): asociadas, canceladas o con la
             // etiqueta impresa y fuera del libro de la pasada. A las demas se les quita (con etiqueta y en el libro) o se intercambia.
             Set<Hueco> fuera = new LinkedHashSet<>(fuera(imei));
             fuera.removeIf(h -> h.confirmada() || h.cancelada() || (h.conEtiqueta && h.impresa && !delLibro.containsKey(h.pedido)));

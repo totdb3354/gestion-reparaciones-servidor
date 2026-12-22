@@ -328,19 +328,19 @@ class VistaFilasTest {
                 "CANCELADO", null, marcaEn, "super");
     }
 
-    @Test void elImeiDeUnaCanceladaSinImprimirNoCuentaComoPuesto() {
+    @Test void elImeiDeUnaCanceladaNoCuentaComoPuesto() {
         LocalDateTime cuando = AHORA.minusHours(3);
         when(nsys.porImeis(any())).thenReturn(List.of(movil(IMEI1)));
         assertEquals(Map.of(), VistaFilas.puestos(List.of(cancelada(8, "SHIPPYPRO", cuando, null)), nsys), "sin imprimir");
-        assertEquals(Map.of(IMEI1, Set.of(8)), VistaFilas.puestos(List.of(cancelada(8, "SHIPPYPRO", cuando, cuando.plusHours(1))), nsys),
-                "impresa despues de cancelar: pudo salir");
-        assertEquals(Map.of(IMEI1, Set.of(8)), VistaFilas.puestos(List.of(cancelada(8, "SHIPPYPRO", cuando, cuando.minusHours(1))), nsys),
-                "impresa antes de cancelar: pudo salir");
+        assertEquals(Map.of(), VistaFilas.puestos(List.of(cancelada(8, "SHIPPYPRO", cuando, cuando.plusHours(1))), nsys),
+                "impresa despues de cancelar");
+        assertEquals(Map.of(), VistaFilas.puestos(List.of(cancelada(8, "SHIPPYPRO", cuando, cuando.minusHours(1))), nsys),
+                "impresa antes de cancelar");
         assertEquals(Map.of(IMEI1, Set.of(8)), VistaFilas.puestos(List.of(cancelada(8, "SIMULADOR", cuando, null)), nsys),
                 "en el Simulador el IMEI de la hoja es la venta");
     }
 
-    @Test void elImeiDeUnaCanceladaSinImprimirNoAvisaEnOtraFilaYSeRecomienda() {
+    @Test void elImeiDeUnaCanceladaNoAvisaEnOtraFilaYSeRecomienda() {
         FilaPedido propia = fila(1, IMEI1, null);
         FilaPedido otra = cancelada(8, "SHIPPYPRO", AHORA.minusHours(3), null);
         when(dao.delPeriodo(any(), any())).thenReturn(List.of(propia));
