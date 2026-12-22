@@ -35,6 +35,8 @@ public class LecturaSimulador {
     static final String AVISO_ALTA = "No se pudo dar de alta un pedido del Simulador";
     static final String NOTA_IMEI_REPETIDO = SincroSimulador.PREFIJO_NOTA + "IMEI repetido";
     static final String AVISO_IMEI_REPETIDO = "IMEI repetido en el Simulador";
+    /** C-1 (fase 2): pedidos de la hoja con el numero de un pedido del ERP aun sin escribir; solo el recuento, nunca el pedido. */
+    static final String AVISO_RETENIDOS = "%d pedido(s) del Simulador sin dar de alta: su número es el de un pedido del ERP aún sin escribir";
     /** Columna M de «Registro actividad», donde se pone OK al enviar; una cancelacion ahi (el script de B2B escribe «cancelado»
      *  cuando el cliente quita el movil) cuenta como si la linea no estuviera (1.3.0). Opcional. */
     public static final String COLUMNA_M = "Rectifica a factura (si procede)";
@@ -62,6 +64,8 @@ public class LecturaSimulador {
     private Boolean columnaMVista;
     /** Pedidos cuyas lineas esperaban a una fila del ERP por crear en la ultima pasada planificada (para avisar una vez). */
     private Set<String> pedidosEnEspera = Set.of();
+    /** Pedidos retenidos por un pedido del ERP aun sin escribir en la ultima pasada planificada (para avisar una vez por cambio). */
+    private Set<String> retenidosAntes = Set.of();
 
     @Autowired
     public LecturaSimulador(ClienteSheets sheets, FilasDAO dao,
@@ -213,6 +217,7 @@ public class LecturaSimulador {
         Map<Integer, FilaPedido> porId = new HashMap<>();
         for (FilaPedido f : existentes) porId.put(f.id(), f);
         List<String> avisos = new ArrayList<>();
+        avisarRetenidos(plan.retenidos(), avisos);
         LocalDate desde = ahora.toLocalDate().minusDays(VistaFilas.DIAS_PUESTOS);
 
         // Lo que se hace porque una linea ya no esta, solo si faltaba tambien en la pasada buena anterior.
@@ -288,6 +293,19 @@ public class LecturaSimulador {
             }
         }
         return avisos.isEmpty() ? null : String.join("; ", avisos);
+    }
+
+    /** C-1 (fase 2): un pedido de la hoja con el numero de un pedido del ERP aun sin escribir no entra hasta que el ERP lo escriba o
+     *  lo renumere. No en silencio: el registro lo dice cuando cambia (solo el recuento) y el aviso de la lectura en cada pasada. */
+    private void avisarRetenidos(List<String> retenidos, List<String> avisos) {
+        Set<String> ahora = new HashSet<>(retenidos);
+        if (!ahora.isEmpty()) {
+            if (!ahora.equals(retenidosAntes))
+                log.warn("Pedidos: {} pedido(s) del Simulador con el número de un pedido del ERP aún sin escribir: no se dan de alta "
+                        + "hasta que el ERP lo escriba o lo renumere", ahora.size());
+            avisos.add(String.format(AVISO_RETENIDOS, ahora.size()));
+        }
+        retenidosAntes = ahora;
     }
 
     /** Una vez por pedido mientras siga esperando (sin el pedido en el registro: solo ids de fila del ERP y cantidades). */

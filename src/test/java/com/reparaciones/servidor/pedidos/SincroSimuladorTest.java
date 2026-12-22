@@ -551,6 +551,23 @@ class SincroSimuladorTest {
     /** C-1: un pedido del ERP aun sin ninguna fila en la hoja (todas por crear) deja su Order id en espera, como un pedido
      *  cortado: las lineas de un script que han escrito ese mismo numero (otro SKU) no se dan de alta bajo el pedido del ERP ni
      *  se cierra nada suyo. Cuando el volcador lo renumere, el numero queda libre y esas lineas entran como un pedido aparte. */
+    /** Important-1 (2.ª ronda): un pedido de la hoja que se queda sin dar de alta porque su número es el de un pedido del ERP aún sin
+     *  escribir se apunta (para avisar); si sus líneas son las del ERP (con su marca), no. */
+    @Test void unPedidoRetenidoPorUnPedidoDelErpPorEscribirSeApunta() {
+        List<SincroSimulador.Linea> lineas = List.of(linea(100, "7020", "i15-256-A", ""), linea(101, "7021", SKU, ""));
+        var p = SincroSimulador.de(lineas, List.of(), SincroSimulador.FiltroClientes.uno("Cli"), HOY, 14, 0, LocalDate.MIN,
+                new SincroSimulador.DelErp(Map.of(), Set.of(), Set.of(), Set.of("7020")));
+        assertEquals(List.of("7020"), p.retenidos());
+        assertEquals(List.of("7021"), p.insertar().stream().map(FilaPedido::pedido).toList());
+        // las líneas de la hoja con el 7020 son las del propio pedido del ERP (marcadas): no retiene nada ajeno
+        var marcadas = SincroSimulador.de(List.of(linea(100, "7020", SKU, "")), List.of(viva(1, "7020", SKU, 1)),
+                SincroSimulador.FiltroClientes.uno("Cli"), HOY, 14, 0, LocalDate.MIN,
+                new SincroSimulador.DelErp(Map.of(100, 1), Set.of(), Set.of(1), Set.of("7020")));
+        assertTrue(marcadas.retenidos().isEmpty(), marcadas.toString());
+        // sin pedidos del ERP por escribir, nada
+        assertTrue(SincroSimulador.de(lineas, List.of(), "Cli", HOY, 14).retenidos().isEmpty());
+    }
+
     @Test void unPedidoDelErpPorEscribirDejaSuNumeroEnEspera() {
         List<SincroSimulador.Linea> lineas = List.of(linea(100, "7020", "i15-256-A", ""), linea(101, "7020", SKU, ""));
         List<FilaPedido> erp = List.of(viva(1, "7020", SKU, 1), viva(2, "7020", SKU, 2));

@@ -698,11 +698,38 @@ class LecturaSimuladorTest {
         when(p.pedidosPorEscribir()).thenReturn(Set.of("6605"));
         when(dao.deSimulador(any())).thenReturn(List.of(vivaDe(7, "6605", 1)));
         LecturaSimulador l = lectura(p);
-        assertNull(l.pasada(AHORA));
-        assertNull(l.pasada(AHORA));
+        // Important-1 (2.ª ronda): no en silencio: la lectura lo dice en su aviso (solo el recuento)
+        assertEquals("1 pedido(s) del Simulador sin dar de alta: su número es el de un pedido del ERP aún sin escribir", l.pasada(AHORA));
+        assertEquals("1 pedido(s) del Simulador sin dar de alta: su número es el de un pedido del ERP aún sin escribir", l.pasada(AHORA));
         verify(dao, never()).insertar(anyList());
         verify(dao, never()).cerrarSimulador(anyInt(), any(), any());
         verify(p, times(2)).despuesDeAplicar(anyList(), eq(Map.of()), any(), eq(AHORA));
+    }
+
+    /** Important-1 (2.ª ronda): el registro lo dice una vez mientras siga igual, con el recuento y sin el número del pedido. */
+    @Test void unPedidoRetenidoSeAvisaEnElRegistroUnaVezSinElPedido() throws Exception {
+        ch.qos.logback.classic.Logger registro = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(LecturaSimulador.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> eventos = new ch.qos.logback.core.read.ListAppender<>();
+        eventos.start();
+        registro.addAppender(eventos);
+        try {
+            ParticipanteSimulador p = conFase2();
+            when(sheets.leerUltimas(any(), any(), any(), anyInt())).thenReturn(hoja(filaF2(2, "6605", "Cliente Dos SL", "i15256AzulA", "")));
+            when(p.pedidosPorEscribir()).thenReturn(Set.of("6605"));
+            when(dao.deSimulador(any())).thenReturn(List.of());
+            LecturaSimulador l = lectura(p);
+            l.pasada(AHORA);
+            l.pasada(AHORA);
+            List<String> avisos = eventos.list.stream()
+                    .filter(e -> e.getLevel().isGreaterOrEqual(ch.qos.logback.classic.Level.WARN))
+                    .map(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage)
+                    .filter(m -> m.contains("pedido del ERP")).toList();
+            assertEquals(1, avisos.size(), avisos.toString());
+            assertFalse(avisos.get(0).contains("6605"), "el registro no lleva el pedido");
+            assertTrue(avisos.get(0).contains("1 pedido"), avisos.get(0));
+        } finally {
+            registro.detachAppender(eventos);
+        }
     }
 
     /** I-4: con el interruptor de escribir apagado pero con filas del ERP vivas (se apago con la cola sin vaciar), la lectura sigue

@@ -61,13 +61,21 @@ public final class SincroSimulador {
     public record Correccion(int idFila, String imei) {}
     /** {@code insertar}: filas nuevas; traen el IMEI si la L lo tiene (se cierran al insertarlas) y {@code marca}/{@code marcaNota}
      *  si la L es una cancelacion (se marcan al insertarlas). {@code quitarImei}: ids de filas cerradas con IMEI cuya linea ya no esta en
-     *  el Sheet; el ERP les quita el IMEI y siguen cerradas. */
+     *  el Sheet; el ERP les quita el IMEI y siguen cerradas. {@code retenidos}: pedidos de la hoja con lineas sin marca cuyo numero
+     *  es el de un pedido del ERP aun sin escribir (C-1): no se dan de alta hasta que el ERP lo escriba o lo renumere; la lectura
+     *  avisa de cuantos hay. */
     public record Plan(List<FilaPedido> insertar, List<Cierre> cerrar, List<Nota> notas, List<Correccion> corregir,
                        List<Integer> quitarImei, Map<Integer, Integer> emparejadas, Map<String, Integer> filaDeNueva,
-                       List<Espera> enEspera) {
+                       List<Espera> enEspera, List<String> retenidos) {
         public Plan(List<FilaPedido> insertar, List<Cierre> cerrar, List<Nota> notas, List<Correccion> corregir,
                     List<Integer> quitarImei, Map<Integer, Integer> emparejadas, Map<String, Integer> filaDeNueva) {
-            this(insertar, cerrar, notas, corregir, quitarImei, emparejadas, filaDeNueva, List.of());
+            this(insertar, cerrar, notas, corregir, quitarImei, emparejadas, filaDeNueva, List.of(), List.of());
+        }
+
+        public Plan(List<FilaPedido> insertar, List<Cierre> cerrar, List<Nota> notas, List<Correccion> corregir,
+                    List<Integer> quitarImei, Map<Integer, Integer> emparejadas, Map<String, Integer> filaDeNueva,
+                    List<Espera> enEspera) {
+            this(insertar, cerrar, notas, corregir, quitarImei, emparejadas, filaDeNueva, enEspera, List.of());
         }
     }
 
@@ -229,7 +237,18 @@ public final class SincroSimulador {
         // Un pedido del ERP sin ninguna fila en la hoja todavia: su numero espera como un pedido cortado. Si la hoja ya tiene ese
         // numero (un script lo escribio a la vez), sus lineas no se meten bajo el pedido del ERP; cuando el volcador lo renumere,
         // el numero queda libre y entran como un pedido aparte.
-        for (String p : delErp.pedidosPorEscribir()) if (p != null && !p.isBlank()) cortados.add(p.strip());
+        Set<String> porVentana = Set.copyOf(cortados);
+        List<String> retenidos = new ArrayList<>();
+        for (String p : delErp.pedidosPorEscribir()) {
+            if (p == null || p.isBlank()) continue;
+            String pedido = p.strip();
+            cortados.add(pedido);
+            // Retenido: la hoja tiene lineas de ese numero sin marca del ERP (las de un script) y no esta cortado por la ventana.
+            Map<String, List<Linea>> suyas = porPedido.get(pedido);
+            if (suyas != null && !porVentana.contains(pedido) && !retenidos.contains(pedido)
+                    && suyas.values().stream().flatMap(List::stream).anyMatch(l -> !marcadas.containsKey(l.fila())))
+                retenidos.add(pedido);
+        }
 
         Map<String, List<FilaPedido>> erpPorPedido = new LinkedHashMap<>();
         for (FilaPedido f : existentes) {
@@ -373,7 +392,7 @@ public final class SincroSimulador {
             for (FilaPedido f : e.getValue())
                 if (!protegidas.contains(f.id()) && dentroDeLaVentana(f, fechaMasAntigua)) sinLinea(f, cerrar, quitarImei);
         }
-        return new Plan(insertar, cerrar, notas, corregir, quitarImei, emparejadas, filaDeNueva, enEspera);
+        return new Plan(insertar, cerrar, notas, corregir, quitarImei, emparejadas, filaDeNueva, enEspera, retenidos);
     }
 
     /** Una fila del pedido a la que puede ir una linea por su marca: viva o cerrada con IMEI (las cerradas sin IMEI no se emparejan,

@@ -228,9 +228,10 @@ class SimuladorFase2ParejasTest {
                 "Registro actividad"), ventas, sheets);
         LecturaSimulador lectura = new LecturaSimulador(sheets, filasDao, true, "hoja-de-prueba", "Registro actividad", "", 14, 5000, sincro);
 
-        // 1. El lector pasa antes que el volcador: nada del script entra bajo el 6605 del ERP ni toca su cabecera.
-        assertNull(lectura.pasada(AHORA));
-        assertNull(lectura.pasada(AHORA.plusMinutes(1)));
+        // 1. El lector pasa antes que el volcador: nada del script entra bajo el 6605 del ERP ni toca su cabecera; no en silencio:
+        // la lectura avisa de que hay un pedido retenido (Important-1, 2.ª ronda).
+        assertNotNull(lectura.pasada(AHORA));
+        assertNotNull(lectura.pasada(AHORA.plusMinutes(1)));
         verify(filasDao, never()).insertar(anyList());
         verify(filasDao, never()).cerrarSimulador(anyInt(), any(), any());
         assertTrue(ventas.cabeceras.isEmpty(), ventas.cabeceras.toString());
