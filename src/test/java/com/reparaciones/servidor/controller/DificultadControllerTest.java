@@ -46,13 +46,13 @@ class DificultadControllerTest {
 
     @Test void putActualizaYLogueaSoloLosCambios() {
         when(dao.getValores()).thenReturn(Map.of("bateria", 1.0, "chasis", 2.0));
-        when(dao.actualizar("chasis", 3.0)).thenReturn(1);
+        when(dao.fijarAMano("chasis", 3.0)).thenReturn(1);
         ctl.actualizarValores(List.of(
                 new ValorDificultad("bateria", 1.0),   // sin cambio → ni update ni log
                 new ValorDificultad("chasis", 3.0)), admin);
         verify(dao, never()).actualizar(eq("bateria"), anyDouble());
-        verify(dao, never()).fijarAMano(anyString(), anyDouble());   // chasis ya no lo calcula el ERP: sin marca
-        verify(dao).actualizar("chasis", 3.0);
+        verify(dao, never()).actualizar(anyString(), anyDouble());
+        verify(dao).fijarAMano("chasis", 3.0);   // chasis lo calibra el ERP: queda a mano para que la calibración no lo pise
         verify(logDao).insertar(eq(1), eq("EDITAR_PUNTOS"), contains("chasis: 2,0 -> 3,0"));
     }
 
@@ -137,6 +137,7 @@ class DificultadControllerTest {
         when(rDao.parametros()).thenReturn(Niveles.Parametros.porDefecto());
         when(rDao.hayNiveles(any())).thenReturn(true);
         when(rDao.hayIgualacion(any())).thenReturn(true);
+        when(rDao.calibracionIntentada(any())).thenReturn(true);
         doThrow(new RuntimeException("sin base")).doNothing().when(rDao).guardarNiveles(any(), any(), any());
         RendimientoService real = new RendimientoService(rDao, dao, mock(HorarioDAO.class), mock(CalendarioLaboral.class),
                 mock(TecnicoDAO.class), logDao, mock(AusenciaDAO.class), est);

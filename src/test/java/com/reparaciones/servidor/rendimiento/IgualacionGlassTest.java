@@ -82,11 +82,10 @@ class IgualacionGlassTest {
         assertEquals(Set.of("glass", "marco", "laser"), v.keySet());
     }
 
-    @Test void elErpSoloCalculaLasTresIgualadas() {
-        // calibración por tiempo apagada desde el 22/12: las que medía (batería, chasis, otro…) son solo a mano
-        for (String c : List.of("glass", "marco", "laser")) assertTrue(IgualacionGlass.calculaElErp(c), c);
-        for (String c : CalibracionFilas.MEDIBLES.keySet()) assertFalse(IgualacionGlass.calculaElErp(c), c);
-        for (String c : List.of("abrir", "cerrar", "revision", "comb_segunda", "union_dias"))
+    @Test void elErpCalculaLasIgualadasYLasCalibrables() {
+        for (String c : IgualacionGlass.CLAVES) assertTrue(IgualacionGlass.calculaElErp(c), c);
+        for (String c : CalibracionDias.CALIBRABLES) assertTrue(IgualacionGlass.calculaElErp(c), c);
+        for (String c : List.of("bateria", "abrir", "cerrar", "revision", "comb_segunda", "union_dias"))
             assertFalse(IgualacionGlass.calculaElErp(c), c);
     }
 }

@@ -62,6 +62,8 @@ public class RendimientoService {
     private final AtomicLong gen = new AtomicLong();
     /** Un rehacerMes falló o se dejó para luego: la tarea de cada hora rehace el mes (spec §4 y §7). */
     private final AtomicBoolean rehacerPendiente = new AtomicBoolean();
+    /** Último día en que se anotó en el Log que la calibración falló (una anotación al día, aunque se reintente cada hora). */
+    private volatile LocalDate falloCalibracionAnotado;
     /** Un solo rehacerMes a la vez (una sola JVM): si se solapan, el que calculó con datos más viejos podría escribir el último y
      *  dejar Objetivo_mes desfasado. Este servicio no es {@code @Transactional}: la transacción de {@code guardarNiveles} se
      *  confirma dentro de {@code rehacerMes}, así que el cerrojo la envuelve entera. Reentrante (la tarea de cada hora lo llama). */
@@ -164,45 +166,63 @@ public class RendimientoService {
         invalidar();
     }
 
-    /** Calibración del día 1 (spec §10.1): los minutos de las últimas 13 semanas, hasta ayer.
-     *  Sin uso desde el 22/12 (ya no la llama la tarea): medida en producción, casi todos apuntan en tandas y el hueco entre
-     *  teléfonos daba valores falsos (otro 1,60, abrir como una batería); la tabla se queda en v7 y se cambia a mano. */
-    public void calibrar() {
-        LocalDate hasta = hoy().minusDays(1), desde = hasta.minusDays(7L * CalibracionFilas.SEMANAS - 1);
+    /** Calibración del mes por días mezclados (spec 2026-12-22-calibracion-dias-mezclados §3-§4): días de los técnicos del
+     *  grupo Taller, activos o no, en la ventana del nivel (6 meses, desde el suelo). Guarda la medida de la batería (sin
+     *  cambiar su valor) y de cada fila calibrable, y el valor del ERP de las que se aplican o están a mano (§4). Con pocos días
+     *  o pocas baterías no escribe nada. Va siempre al Log. No toca el cerrojo de rehacerMes: el rehacer va después. */
+    public CalibracionDias.Resultado calibrar(YearMonth mes) {
+        LocalDate desde = Niveles.desde(mes), hasta = Niveles.hasta(mes);
         Valores v = valores();
         Jornadas.Horarios h = horarios();
-        List<Evento> ev = datos(desde.minusDays(v.unionDias()), hasta, v, h, calendario.festivos()).eventos();
-        Map<String, CalibracionFilas.Medida> medidas = CalibracionFilas.medir(ev, hasta, equipo());
-        String detalle = detalleCalibracion(medidas, puntosDao.getFilas());
-        medidas.forEach((clave, m) -> puntosDao.guardarErp(clave, m.puntos(), m.minutos(), m.casos()));
-        logDao.insertarIntento(ACTOR, "CALIBRACION_PUNTOS", detalle);
+        Set<LocalDate> fest = calendario.festivos();
+        List<Evento> ev = hasta.isBefore(desde) ? List.of() : datos(desde.minusDays(v.unionDias()), hasta, v, h, fest).eventos();
+        List<DificultadPuntosDAO.FilaPuntos> antes = puntosDao.getFilas();
+        Map<String, DificultadPuntosDAO.FilaPuntos> filas = new HashMap<>();
+        for (DificultadPuntosDAO.FilaPuntos f : antes) filas.put(f.clave(), f);
+        DificultadPuntosDAO.FilaPuntos bat = filas.get("bateria");
+        CalibracionDias.Resultado r = CalibracionDias.medir(ev, h, fest, tallerConInactivos(), ausencias(desde, hasta), desde,
+                hasta, mes, bat == null ? 1.0 : bat.puntos());
+        Map<String, CalibracionDias.Accion> acciones = new LinkedHashMap<>();
+        if (r.calibra()) {
+            CalibracionDias.Medida mb = r.medidas().get("bateria");
+            if (bat != null) puntosDao.guardarMedida("bateria", null, null, mb.minutos(), mb.casos());
+            for (String clave : CalibracionDias.CALIBRABLES) {
+                DificultadPuntosDAO.FilaPuntos f = filas.get(clave);
+                CalibracionDias.Medida m = r.medidas().get(clave);
+                if (f == null || m == null) continue;
+                puntosDao.guardarMedida(clave, m.medido(), m.margen(), m.minutos(), m.casos());
+                CalibracionDias.Accion a = CalibracionDias.decidir(m, f.aMano(), f.puntosErp() == null ? f.puntos() : f.puntosErp());
+                acciones.put(clave, a);
+                if (a == CalibracionDias.Accion.APLICAR || a == CalibracionDias.Accion.A_MANO) puntosDao.guardarErp(clave, m.medido());
+            }
+        }
+        logDao.insertarIntento(ACTOR, "CALIBRACION_PUNTOS", detalleCalibracion(r, acciones, antes));
+        return r;
     }
 
-    /** Qué cambió en la calibración (spec §10.1): solo las claves cuyo valor vigente cambia, con el antes y el después. Las
-     *  fijadas a mano no cambian (solo se guarda su cifra del ERP) y no se listan. Sin cambios, una sola línea que lo dice. */
-    static String detalleCalibracion(Map<String, CalibracionFilas.Medida> medidas, List<DificultadPuntosDAO.FilaPuntos> antes) {
+    /** Qué hizo la calibración (§4): días usados, minutos de una batería y, de cada fila, el antes y el después si cambia o
+     *  por qué no (pocas, margen, a mano, igual). Sin calibrar, el motivo. */
+    static String detalleCalibracion(CalibracionDias.Resultado r, Map<String, CalibracionDias.Accion> acciones,
+                                     List<DificultadPuntosDAO.FilaPuntos> antes) {
+        if (!r.calibra()) return "Calibración por días mezclados: " + r.motivo() + ". Se quedan los valores de antes";
         Map<String, DificultadPuntosDAO.FilaPuntos> previas = new HashMap<>();
         for (DificultadPuntosDAO.FilaPuntos f : antes) previas.put(f.clave(), f);
-        StringBuilder det = new StringBuilder();
-        medidas.forEach((clave, m) -> {
-            DificultadPuntosDAO.FilaPuntos a = previas.get(clave);
-            if (a != null && a.aMano()) return;
-            if (a != null && Math.abs(a.puntos() - m.puntos()) < 1e-9) return;
-            if (det.length() > 0) det.append(", ");
-            det.append(clave).append(": ").append(a == null ? "nueva" : Formato.num(a.puntos())).append(" -> ")
-                    .append(Formato.num(m.puntos())).append(" (").append(Formato.num(m.minutos())).append(" min, ")
-                    .append(m.casos()).append(" casos)");
-        });
-        return det.length() == 0 ? "sin cambios en los puntos (medidas: " + medidas.size() + ")" : det.toString();
+        List<String> partes = new ArrayList<>();
+        acciones.forEach((clave, a) -> partes.add(switch (a) {
+            case APLICAR -> clave + " " + Formato.num(previas.get(clave).puntos()) + " → " + Formato.num(r.medidas().get(clave).medido());
+            case POCAS -> clave + ": pocas";
+            case MARGEN -> clave + ": margen";
+            case A_MANO -> clave + ": a mano";
+            case IGUAL -> clave + ": igual";
+        }));
+        return String.format(new Locale("es"), "Calibración por días mezclados: %d días de %d técnicos, batería %.1f min. ", r.dias(),
+                r.tecnicos(), r.minutosBateria()) + (partes.isEmpty() ? "Sin filas que calibrar" : String.join("; ", partes));
     }
 
-    /** Ya se calibró este mes: alguna clave medible por tiempo tiene CALCULADO_AT en el mes en curso (estado guardado, no
-     *  depende de los niveles). Las igualadas no cuentan: su CALCULADO_AT lo pone la igualación, no la calibración.
-     *  Sin uso desde el 22/12 (calibración por tiempo apagada); solo la usan los tests. */
-    boolean calibradoEsteMes() {
-        YearMonth mes = YearMonth.from(hoy());
-        return puntosDao.getFilas().stream().filter(f -> CalibracionFilas.MEDIBLES.containsKey(f.clave()))
-                .map(DificultadPuntosDAO.FilaPuntos::calculadoAt).anyMatch(t -> t != null && YearMonth.from(t).equals(mes));
+    /** Técnicos del grupo Taller, activos o no (§3.1): uno que se fue sigue aportando sus días a la calibración. */
+    Set<Integer> tallerConInactivos() {
+        return dao.papeles().entrySet().stream().filter(e -> Papel.de(e.getValue()).cuentaEnEquipo()).map(Map.Entry::getKey)
+                .collect(Collectors.toSet());
     }
 
     /** Técnicos activos del grupo Taller (el apoyo no entra en la calibración ni en la igualación). */
@@ -286,12 +306,11 @@ public class RendimientoService {
         invalidar();
     }
 
-    /** Cada hora (TareaRendimiento): igualación de glass (una vez al mes), base del mes y estimación del día si faltan. No
-     *  calibra por tiempo (apagada desde el 22/12, spec §10.1): la tabla se queda en v7 y se cambia a mano. La igualación va
-     *  fuera de «si no hay niveles»: si algo rehízo el mes el día 1 antes que la tarea (un cambio de grupo, por ejemplo), se
-     *  hace igual, y si intenta cambiar la tabla (aunque falle a medias o no guarde nada: una vez al mes) se avisa a la foto
-     *  de las estadísticas y se rehace el mes. También se rehace si quedó por rehacer ({@link #apuntarRehacer()}). Cada paso
-     *  va por separado: si uno falla se apunta y los demás siguen. Nunca lanza. */
+    /** Cada hora (TareaRendimiento), en este orden (spec 2026-12-22-calibracion-dias-mezclados §7): calibración (una vez al
+     *  mes: Parametro CALIBRACION_MES, que se apunta al terminar), igualación de glass (una vez al mes y solo con el mes ya
+     *  calibrado, para medir con la tabla nueva), aviso a la foto de las estadísticas y rehacer el mes si la tabla pudo cambiar,
+     *  y estimación del día si falta. También rehace el mes si no hay niveles o quedó por rehacer ({@link #apuntarRehacer()}).
+     *  Si la calibración falla, ni se apunta ni se iguala: las dos se reintentan en una hora. Nunca lanza. */
     public void tareaHoraria() {
         YearMonth mes = YearMonth.from(hoy());
         boolean hayNiveles;
@@ -301,14 +320,28 @@ public class RendimientoService {
             log.warn("Rendimiento: no se pudo leer si hay niveles del mes; se reintenta en una hora", e);
             return;
         }
-        boolean cambioTabla = false;
+        boolean cambioTabla = false, calibrado = false;
         try {
-            if (!dao.hayIgualacion(mes)) {
+            calibrado = dao.calibracionIntentada(mes);
+            if (!calibrado) {
                 cambioTabla = true;                 // pase lo que pase, puede haber escrito algo (autocommit)
-                igualarGlass(mes);
+                calibrar(mes);
+                dao.apuntarCalibracion(mes);
+                calibrado = true;
             }
         } catch (RuntimeException e) {
-            log.warn("Rendimiento: la igualación de glass falló; se reintenta en una hora", e);
+            log.warn("Rendimiento: la calibración falló; se reintenta en una hora", e);
+            anotarFalloCalibracion(e);
+        }
+        if (calibrado) {
+            try {
+                if (!dao.hayIgualacion(mes)) {
+                    cambioTabla = true;
+                    igualarGlass(mes);
+                }
+            } catch (RuntimeException e) {
+                log.warn("Rendimiento: la igualación de glass falló; se reintenta en una hora", e);
+            }
         }
         if (cambioTabla) estadisticas.invalidar();   // ya escrito (o a medias): la foto nueva verá lo que haya
         boolean pendiente = rehacerPendiente.getAndSet(false);
@@ -324,6 +357,21 @@ public class RendimientoService {
             if (ultima == null || ultima.isBefore(hoy())) recalcularEstimacion();
         } catch (RuntimeException e) {
             log.warn("Rendimiento: la estimación falló; se reintenta en una hora", e);
+        }
+    }
+
+    /** Una fila en el Log por día cuando la calibración falla (la igualación de glass espera). Nunca lanza. */
+    private void anotarFalloCalibracion(RuntimeException e) {
+        LocalDate hoy = hoy();
+        if (hoy.equals(falloCalibracionAnotado)) return;
+        try {
+            String m = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            if (m.length() > 150) m = m.substring(0, 150);
+            logDao.insertarIntento(ACTOR, "CALIBRACION_PUNTOS", "Calibración por días mezclados: falló: " + m
+                    + "; se reintenta cada hora y la igualación de glass espera");
+            falloCalibracionAnotado = hoy;
+        } catch (RuntimeException ex) {
+            log.warn("Rendimiento: no se pudo anotar en el Log el fallo de la calibración", ex);
         }
     }
 
@@ -554,7 +602,7 @@ public class RendimientoService {
             if (f == null) return;
             tareas.add(new VistasRendimiento.FilaPuntosVista(clave, t.nombre(), f.puntos(), f.puntosErp(), f.aMano(),
                     IgualacionGlass.calculaElErp(clave), t.principal(), f.minutos(), f.casos(), t.reconoce(),
-                    textoIgualado(clave, ig)));
+                    textoMedido(clave, f, ig)));
         });
         List<VistasRendimiento.Regla> reglas = new ArrayList<>();
         TextosPuntos.REGLAS.forEach((clave, r) -> {
@@ -575,6 +623,43 @@ public class RendimientoService {
                     + IgualacionGlass.MIN_DIAS + " de cada)";
         return String.format(new Locale("es"), "igualado: día de glass %.1f → día de reparación %.1f (factor %.2f; %d y %d días)",
                 ig.g(), ig.r(), ig.factor(), ig.diasG(), ig.diasR());
+    }
+
+    static final String ANTES_DE_CALIBRAR = "se mide el día 1 con los días de trabajo";
+
+    /** La columna «Medido» de cada fila (spec 2026-12-22-calibracion-dias-mezclados §8). Glass, marco y láser, lo de la
+     *  igualación; la batería, la referencia; las calibrables, su última medida y qué se hizo con ella; las demás, «a mano».
+     *  «aplicado el dd/MM» = el valor del ERP es el medido (fecha de la última medida). */
+    static String textoMedido(String clave, DificultadPuntosDAO.FilaPuntos f, IgualacionGlass.Medida ig) {
+        if (IgualacionGlass.CLAVES.contains(clave)) return textoIgualado(clave, ig);
+        Locale es = new Locale("es");
+        if (clave.equals("bateria")) {
+            if (f.minutos() == null || f.casos() == null || f.puntos() <= 0) return ANTES_DE_CALIBRAR;
+            return String.format(es, "referencia · 1 punto = %.1f min · %s casos", f.minutos() / f.puntos(), miles(f.casos()));
+        }
+        if (!CalibracionDias.CALIBRABLES.contains(clave)) return "a mano";
+        if (f.casos() == null) return ANTES_DE_CALIBRAR;
+        if (f.medido() == null) return "pocos casos (" + f.casos() + "; hacen falta " + CalibracionDias.MIN_CASOS + ")";
+        String medido = String.format(es, "medido %.2f", f.medido());
+        String margen = "±" + Math.round(f.margen() == null ? 0 : f.margen()) + " %";
+        if (f.margen() == null || f.margen() > CalibracionDias.MAX_MARGEN)
+            return medido + " · " + margen + " · " + miles(f.casos()) + " casos · poco preciso, no se aplica";
+        if (f.aMano()) return medido + " · " + margen + " · manda el valor a mano";
+        boolean aplicado = f.puntosErp() != null && Math.abs(f.puntosErp() - f.medido()) < 0.0005 && f.calculadoAt() != null;
+        return medido + (f.minutos() == null ? "" : " · " + String.format(es, "%.1f min", f.minutos())) + " · " + margen + " · " + miles(f.casos())
+                + " casos · " + (aplicado ? "aplicado el " + f.calculadoAt().format(java.time.format.DateTimeFormatter.ofPattern("dd/MM"))
+                : "igual");
+    }
+
+    /** 3175 → «3.175». */
+    static String miles(int n) {
+        String s = Integer.toString(n);
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) {
+            if (i > 0 && (s.length() - i) % 3 == 0) out.append('.');
+            out.append(s.charAt(i));
+        }
+        return out.toString();
     }
 
     public void cambiarPuntos(List<VistasRendimiento.CambioValor> cambios, int idUsu) {

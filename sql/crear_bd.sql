@@ -327,6 +327,8 @@ CREATE TABLE Dificultad_puntos (
     A_MANO       BOOLEAN      NOT NULL DEFAULT FALSE,
     MINUTOS      DECIMAL(5,1) NULL,
     CASOS        INT          NULL,
+    MEDIDO       DECIMAL(5,3) NULL,
+    MARGEN       DECIMAL(5,1) NULL,
     CALCULADO_AT DATETIME     NULL,
     UPDATED_AT   TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (CLAVE)
@@ -338,7 +340,7 @@ INSERT INTO Dificultad_puntos (CLAVE, PUNTOS) VALUES
     ('pantalla',             1.500),
     ('glass',                0.625),
     ('marco',                0.625),
-    ('puerto_carga',         1.500),
+    ('puerto_carga',         1.200),
     ('camara',               0.700),
     ('face_id',              1.000),
     ('digitalizador',        1.000),

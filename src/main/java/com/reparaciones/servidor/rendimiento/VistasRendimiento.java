@@ -10,13 +10,13 @@ public final class VistasRendimiento {
 
     private VistasRendimiento() {}
 
-    /** Una tarea de la tabla de puntos por fila. medible = el ERP la calcula: desde el 22/12 solo glass, marco y láser (las
-     *  demás, solo a mano y sin «×»). minutos y casos: los de la calibración por tiempo, apagada desde el 22/12 (la web ya no
-     *  los enseña). igualado = cómo se igualó con la línea de reparación (solo glass, marco y láser; spec §10.3). */
+    /** Una tarea de la tabla de puntos por fila. medible = el ERP le calcula un valor: glass, marco y láser (igualación) y las
+     *  calibrables (calibración por días mezclados); se puede devolver a él con «×». minutos y casos: los de la última
+     *  calibración. medido = el texto de la columna «Medido» (spec 2026-12-22-calibracion-dias-mezclados §8). */
     public record FilaPuntosVista(String clave, String nombre, double puntos, @Schema(nullable = true) Double puntosErp,
                                   boolean aMano, boolean medible, boolean principal,
                                   @Schema(nullable = true) Double minutos, @Schema(nullable = true) Integer casos,
-                                  String reconoce, @Schema(nullable = true) String igualado) {}
+                                  String reconoce, String medido) {}
 
     public record Regla(String clave, String nombre, double valor, String explicacion) {}
 
