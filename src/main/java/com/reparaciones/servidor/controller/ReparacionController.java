@@ -2,7 +2,6 @@ package com.reparaciones.servidor.controller;
 
 import com.reparaciones.servidor.dao.ComponenteDAO;
 import com.reparaciones.servidor.dao.LogDAO;
-import com.reparaciones.servidor.dao.PantallaRotaDAO;
 import com.reparaciones.servidor.dao.ReparacionComponenteDAO;
 import com.reparaciones.servidor.dao.ReparacionDAO;
 import com.reparaciones.servidor.dao.TecnicoDAO;
@@ -21,6 +20,7 @@ import com.reparaciones.servidor.service.CargaAsignacionesService;
 import com.reparaciones.servidor.service.CargaTecnicos;
 import com.reparaciones.servidor.service.EntregaGlassService;
 import com.reparaciones.servidor.service.GuardadoReparacion;
+import com.reparaciones.servidor.service.PantallaRotaService;
 import io.swagger.v3.oas.annotations.media.Schema;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
@@ -53,7 +53,7 @@ public class ReparacionController {
     /** 0.9.21: la capacidad y el color de NSYS en el historial y las asignaciones. */
     private final DescripcionMovil descripcion;
     private final RendimientoService rendimiento;
-    private final PantallaRotaDAO pantallaRotaDao;
+    private final PantallaRotaService pantallaRotaService;
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ReparacionController.class);
 
     public ReparacionController(ReparacionDAO dao, ReparacionComponenteDAO rcDao, LogDAO logDao,
@@ -61,7 +61,7 @@ public class ReparacionController {
                                 TecnicoDAO tecnicoDao, RegistroIdempotencia idempotencia,
                                 CargaAsignacionesService cargaAsignaciones, EntregaGlassService entregaGlass, GuardadoReparacion guardado,
                                 DescripcionMovil descripcion, RendimientoService rendimiento,
-                                PantallaRotaDAO pantallaRotaDao) {
+                                PantallaRotaService pantallaRotaService) {
         this.dao         = dao;
         this.rcDao       = rcDao;
         this.logDao      = logDao;
@@ -74,7 +74,7 @@ public class ReparacionController {
         this.guardado = guardado;
         this.descripcion = descripcion;
         this.rendimiento = rendimiento;
-        this.pantallaRotaDao = pantallaRotaDao;
+        this.pantallaRotaService = pantallaRotaService;
     }
 
     // Glass ≈ reparación: completar/editar/borrar se reutilizan; la acción de log
@@ -573,22 +573,7 @@ public class ReparacionController {
                         "Solo puedes marcar la pantalla rota desde tu propia asignación de glass");
             }
         }
-        String imei = asig.getImei();
-        PantallaRota nuevo = req.tipo();
-        PantallaRota antes = pantallaRotaDao.abierta(imei).map(MarcaPantalla::tipo).orElse(null);
-        if (antes == nuevo) return;
-        if (nuevo == null) {
-            pantallaRotaDao.quitar(imei, principal.getIdUsu());
-        } else {
-            pantallaRotaDao.poner(imei, nuevo, pantallaRotaDao.tecnicoCargado(imei, idRep, nuevo), principal.getIdUsu());
-        }
-        logDao.insertar(principal.getIdUsu(), "PANTALLA_ROTA", "IMEI: " + imei + ", ASIGNACION: " + idRep + ", "
-                + textoPantallaRota(antes) + " → " + textoPantallaRota(nuevo));
-    }
-
-    private static String textoPantallaRota(PantallaRota p) {
-        if (p == null) return "sin marca";
-        return p == PantallaRota.GLASS ? "rota en glass" : "rota al abrir";
+        pantallaRotaService.cambiar(asig.getImei(), idRep, req.tipo(), principal.getIdUsu());
     }
 
     /** Coletilla del log con lo que pasó con el «Abrir» automático (spec 2026-10-13 §4.1). */

@@ -6,6 +6,7 @@ import com.reparaciones.servidor.dao.ReparacionDAO;
 import com.reparaciones.servidor.model.FilaReparacion;
 import com.reparaciones.servidor.model.MarcaPantalla;
 import com.reparaciones.servidor.model.PantallaRota;
+import com.reparaciones.servidor.nsys.TallerDAO;
 import com.reparaciones.servidor.nsys.TallerReparaciones;
 import org.junit.jupiter.api.Test;
 
@@ -27,7 +28,8 @@ class GuardadoReparacionPantallaRotaTest {
     private final ReparacionDAO dao = mock(ReparacionDAO.class);
     private final PantallaRotaDAO pantallaRota = mock(PantallaRotaDAO.class);
     private final LogDAO log = mock(LogDAO.class);
-    private final GuardadoReparacion guardado = new GuardadoReparacion(dao, mock(TallerReparaciones.class),
+    private final TallerReparaciones taller = mock(TallerReparaciones.class);
+    private final GuardadoReparacion guardado = new GuardadoReparacion(dao, taller,
             mock(AusenciaAlRegistrar.class), pantallaRota, log);
 
     private static FilaReparacion fila(int idCom, boolean reutilizado) {
@@ -157,6 +159,30 @@ class GuardadoReparacionPantallaRotaTest {
 
         verify(pantallaRota, never()).cerrar(anyString(), anyString());
         verify(log, never()).insertar(anyInt(), anyString(), anyString());
+    }
+
+    @Test void editarSoloLaObservacionDeUnaFilaQueYaEraLcdNoCierraLaMarca() {
+        editando();
+        when(taller.pieza("R20261223_5")).thenReturn(Optional.of(new TallerDAO.PiezaDeReparacion("R20261223_5", IMEI, 202, false)));
+        when(dao.idComsDePantalla(Set.of(202))).thenReturn(Set.of(202));
+        hayMarca(PantallaRota.GLASS);
+
+        guardado.editarReparacion("R20261223_5", 202, false, "nota", 1, null, 8);
+
+        verify(pantallaRota, never()).cerrar(anyString(), anyString());
+        verify(log, never()).insertar(anyInt(), anyString(), anyString());
+    }
+
+    @Test void editarCambiandoDeOtraPiezaALcdCierraLaMarca() {
+        editando();
+        when(taller.pieza("R20261223_5")).thenReturn(Optional.of(new TallerDAO.PiezaDeReparacion("R20261223_5", IMEI, 201, false)));
+        when(dao.idComsDePantalla(Set.of(202))).thenReturn(Set.of(202));
+        hayMarca(PantallaRota.GLASS);
+        when(pantallaRota.cerrar(IMEI, "R20261223_5")).thenReturn(true);
+
+        guardado.editarReparacion("R20261223_5", 202, false, null, 1, null, 8);
+
+        verify(pantallaRota).cerrar(IMEI, "R20261223_5");
     }
 
     @Test void unaGlassConLcdNoCierra() {

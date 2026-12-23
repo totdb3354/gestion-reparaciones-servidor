@@ -126,8 +126,10 @@ public class GuardadoReparacion {
         Optional<TallerDAO.PiezaDeReparacion> antes = existe ? taller.pieza(idRep) : Optional.empty();
         dao.editarReparacion(idRep, idComNuevo, esReutilizadoNuevo, observacionNueva, nNuevas, updatedAt);
         antes.ifPresent(a -> taller.editar(a, new TallerReparaciones.PiezaGuardada(idRep, idComNuevo, esReutilizadoNuevo), idUsu));
-        // Si la pieza nueva es una pantalla, cierra la marca «Pantalla rota» del IMEI como al guardar (spec 2026-12-23 §3)
-        if (existe && idComNuevo > 0) {
+        // Si la pieza CAMBIA a una pantalla, cierra la marca «Pantalla rota» del IMEI como al guardar (spec 2026-12-23 §3);
+        // editar solo la observación, la cantidad o el reutilizado de una fila que ya era lcd no la cierra
+        boolean cambiaDeComponente = antes.map(a -> a.idCom() != idComNuevo).orElse(true);
+        if (existe && idComNuevo > 0 && cambiaDeComponente) {
             cerrarPantallaRota(imeiBloqueado.get(),
                     List.of(new TallerReparaciones.PiezaGuardada(idRep, idComNuevo, esReutilizadoNuevo)), null, idUsu);
         }

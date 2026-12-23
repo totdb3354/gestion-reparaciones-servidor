@@ -38,7 +38,7 @@ class ReparacionControllerPantallaRotaTest {
             mock(CargaAsignacionesService.class), mock(EntregaGlassService.class),
             new GuardadoReparacion(dao, mock(TallerReparaciones.class), mock(com.reparaciones.servidor.service.AusenciaAlRegistrar.class), mock(PantallaRotaDAO.class), mock(LogDAO.class)),
             mock(DescripcionMovil.class), mock(com.reparaciones.servidor.rendimiento.RendimientoService.class),
-            pantallaDao);
+            new com.reparaciones.servidor.service.PantallaRotaService(pantallaDao, logDao));
     private final UsuarioPrincipal tecnico = new UsuarioPrincipal(42, "tecnico_j", "x", "TECNICO", 7);
     private final UsuarioPrincipal logistica = new UsuarioPrincipal(5, "super", "x", "SUPERTECNICO", 3);
 

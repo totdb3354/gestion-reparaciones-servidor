@@ -30,7 +30,7 @@ class ReparacionControllerEntregaGlassTest {
             dao, mock(ReparacionComponenteDAO.class), logDao, mock(BorradorDAO.class), mock(ComponenteDAO.class),
             mock(TecnicoDAO.class), new RegistroIdempotencia(),
             mock(CargaAsignacionesService.class), servicio, new GuardadoReparacion(dao, mock(TallerReparaciones.class), mock(com.reparaciones.servidor.service.AusenciaAlRegistrar.class), mock(com.reparaciones.servidor.dao.PantallaRotaDAO.class), mock(com.reparaciones.servidor.dao.LogDAO.class)), mock(DescripcionMovil.class), mock(com.reparaciones.servidor.rendimiento.RendimientoService.class),
-            mock(com.reparaciones.servidor.dao.PantallaRotaDAO.class));
+            mock(com.reparaciones.servidor.service.PantallaRotaService.class));
     private final UsuarioPrincipal tecnico = new UsuarioPrincipal(42, "tecnico_j", "x", "TECNICO", 7);
 
     private ReparacionResumen asigDe(int idTec) {
