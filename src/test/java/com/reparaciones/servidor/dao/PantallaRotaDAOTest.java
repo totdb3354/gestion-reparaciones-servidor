@@ -51,6 +51,15 @@ class PantallaRotaDAOTest {
         verify(jdbc, never()).update(startsWith("INSERT"), any(), any(), any(), any());
     }
 
+    @Test void siElInsertChocaConLaUniqueReintentaElUpdateUnaVez() {
+        when(jdbc.update(startsWith("UPDATE"), any(), any(), any(), any())).thenReturn(0).thenReturn(1);
+        when(jdbc.update(startsWith("INSERT"), any(), any(), any(), any()))
+                .thenThrow(new org.springframework.dao.DuplicateKeyException("uq_pantalla_rota_abierta"));
+        dao.poner(IMEI, PantallaRota.ABRIR, 7, 3);
+        verify(jdbc, times(2)).update(startsWith("UPDATE"), eq("ABRIR"), eq(7), eq(3), eq(IMEI));
+        verify(jdbc, times(1)).update(startsWith("INSERT"), any(), any(), any(), any());
+    }
+
     // ------------------------------------------------------------------------------------------- quitar y cerrar
 
     @Test void quitarFiltraLasAbiertasYDiceSiCambioAlgo() {

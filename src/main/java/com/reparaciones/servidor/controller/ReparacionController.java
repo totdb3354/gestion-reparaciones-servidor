@@ -2,6 +2,7 @@ package com.reparaciones.servidor.controller;
 
 import com.reparaciones.servidor.dao.ComponenteDAO;
 import com.reparaciones.servidor.dao.LogDAO;
+import com.reparaciones.servidor.dao.PantallaRotaDAO;
 import com.reparaciones.servidor.dao.ReparacionComponenteDAO;
 import com.reparaciones.servidor.dao.ReparacionDAO;
 import com.reparaciones.servidor.dao.TecnicoDAO;
@@ -52,13 +53,15 @@ public class ReparacionController {
     /** 0.9.21: la capacidad y el color de NSYS en el historial y las asignaciones. */
     private final DescripcionMovil descripcion;
     private final RendimientoService rendimiento;
+    private final PantallaRotaDAO pantallaRotaDao;
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ReparacionController.class);
 
     public ReparacionController(ReparacionDAO dao, ReparacionComponenteDAO rcDao, LogDAO logDao,
                                 com.reparaciones.servidor.dao.BorradorDAO borradorDao, ComponenteDAO componenteDao,
                                 TecnicoDAO tecnicoDao, RegistroIdempotencia idempotencia,
                                 CargaAsignacionesService cargaAsignaciones, EntregaGlassService entregaGlass, GuardadoReparacion guardado,
-                                DescripcionMovil descripcion, RendimientoService rendimiento) {
+                                DescripcionMovil descripcion, RendimientoService rendimiento,
+                                PantallaRotaDAO pantallaRotaDao) {
         this.dao         = dao;
         this.rcDao       = rcDao;
         this.logDao      = logDao;
@@ -71,6 +74,7 @@ public class ReparacionController {
         this.guardado = guardado;
         this.descripcion = descripcion;
         this.rendimiento = rendimiento;
+        this.pantallaRotaDao = pantallaRotaDao;
     }
 
     // Glass ≈ reparación: completar/editar/borrar se reutilizan; la acción de log
@@ -537,79 +541,49 @@ public class ReparacionController {
         return resultado;
     }
 
-    /** «Pantalla rota» de una asignación de glass, desde «Terminar asignación» (spec 2026-12-21-captura-taller): la llama la
-     *  web ANTES de los agotados y de `completa`, si la marca cambió respecto a la guardada (null = quitarla). Mismas reglas
-     *  de propiedad que `completa`. Idempotente. */
+    /** «Pantalla rota» como etiqueta del IMEI (spec 2026-12-23-pantalla-rota-etiqueta §3): pone, cambia o quita (tipo null) la
+     *  marca abierta del IMEI de esta asignación. El técnico solo desde su propia AG abierta; logística y admin desde cualquier
+     *  asignación abierta (A… o AG…). Pulidos y cerradas: 422. Mismo tipo que ya tiene: no hace nada (ni log). El aviso en
+     *  directo lo da {@code AvisoEscriturasTallerFilter}, como en las demás escrituras de asignaciones. */
     @PreAuthorize("hasAnyRole('TECNICO','LOGISTICA')")
-    @PatchMapping("/asignaciones/{idRep}/pantalla-rota")
+    @PutMapping("/asignaciones/{idRep}/pantalla-rota")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void marcarPantallaRotaAsignacion(@PathVariable String idRep, @RequestBody PantallaRotaRequest req,
-                                             @AuthenticationPrincipal UsuarioPrincipal principal) {
-        if (idRep == null || !idRep.startsWith("AG")) {
-            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Solo aplica a asignaciones de glass");
+    public void ponerPantallaRota(@PathVariable String idRep, @RequestBody PantallaRotaRequest req,
+                                  @AuthenticationPrincipal UsuarioPrincipal principal) {
+        if (idRep == null || !idRep.startsWith("A") || idRep.startsWith("AP")) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "Solo aplica a asignaciones de reparación o de glass");
         }
-        PropiedadAsignacion.exigirTrabajoPropio(principal);
-        Integer dueno = dao.getIdTecDeAsignacion(idRep);
-        if (dueno == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Recurso no encontrado: " + idRep);
-        PropiedadAsignacion.tecnicoEfectivo(principal, dueno);
-        cambiarPantallaRota(idRep, idRep, req.pantallaRota(), principal);
-    }
-
-    /** Marca ya guardada en una asignación de glass, para que el formulario parta de ella al abrirlo (si «Terminar» solo
-     *  mandó agotados, o falló `completa` tras el PATCH). Mismas reglas que el PATCH de la asignación. */
-    @PreAuthorize("hasAnyRole('TECNICO','LOGISTICA')")
-    @GetMapping("/asignaciones/{idRep}/pantalla-rota")
-    public PantallaRotaVista getPantallaRotaAsignacion(@PathVariable String idRep,
-                                                       @AuthenticationPrincipal UsuarioPrincipal principal) {
-        if (idRep == null || !idRep.startsWith("AG")) {
-            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Solo aplica a asignaciones de glass");
+        Optional<ReparacionResumen> abierta = dao.getAsignacionAnyById(idRep);
+        if (abierta.isEmpty()) {
+            if (dao.getIdTecDeAsignacion(idRep) != null) {
+                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "La asignación ya está cerrada");
+            }
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Recurso no encontrado: " + idRep);
         }
-        PropiedadAsignacion.exigirTrabajoPropio(principal);
-        Integer dueno = dao.getIdTecDeAsignacion(idRep);
-        if (dueno == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Recurso no encontrado: " + idRep);
-        PropiedadAsignacion.tecnicoEfectivo(principal, dueno);
-        return dao.getPantallaRota(idRep)
-                .map(m -> new PantallaRotaVista(m.pantallaRota(), true, m.idTecCargado()))
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Recurso no encontrado: " + idRep));
-    }
-
-    /** Marca de un glass terminado (G…), para la edición desde Historial. Sin su asignación (datos antiguos): no editable. */
-    @PreAuthorize("hasRole('LOGISTICA')")
-    @GetMapping("/{idRep}/pantalla-rota")
-    public PantallaRotaVista getPantallaRota(@PathVariable String idRep) {
-        exigirGlassTerminado(idRep);
-        return dao.getAsignacionGlassDe(idRep)
-                .flatMap(dao::getPantallaRota)
-                .map(m -> new PantallaRotaVista(m.pantallaRota(), true, m.idTecCargado()))
-                .orElse(new PantallaRotaVista(null, false, null));
-    }
-
-    /** Cambia la marca de un glass terminado (G…) en su asignación, desde «Guardar cambios» de la edición. */
-    @PreAuthorize("hasRole('LOGISTICA')")
-    @PatchMapping("/{idRep}/pantalla-rota")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void editarPantallaRota(@PathVariable String idRep, @RequestBody PantallaRotaRequest req,
-                                   @AuthenticationPrincipal UsuarioPrincipal principal) {
-        exigirGlassTerminado(idRep);
-        String idAg = dao.getAsignacionGlassDe(idRep).orElseThrow(() -> new ResponseStatusException(
-                HttpStatus.UNPROCESSABLE_ENTITY, "Este glass no tiene su asignación: no se puede marcar la pantalla rota"));
-        cambiarPantallaRota(idRep, idAg, req.pantallaRota(), principal);
-    }
-
-    private static void exigirGlassTerminado(String idRep) {
-        if (idRep == null || !idRep.startsWith("G")) {
-            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Solo aplica a glass terminados");
+        ReparacionResumen asig = abierta.get();
+        if (asig.getFechaFin() != null) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "La asignación ya está cerrada");
         }
-    }
-
-    /** Guarda la marca en la AG y apunta en el log solo si cambia. */
-    private void cambiarPantallaRota(String idRep, String idAg, PantallaRota nueva, UsuarioPrincipal principal) {
-        PantallaRota antes = dao.getPantallaRota(idAg).map(ReparacionDAO.MarcaPantallaRota::pantallaRota).orElse(null);
-        dao.marcarPantallaRota(idAg, nueva);
-        if (antes != nueva) {
-            logDao.insertar(principal.getIdUsu(), "PANTALLA_ROTA", "ID_REP: " + idRep + ", ASIGNACION: " + idAg
-                    + ", IMEI: " + dao.getImeiByIdRep(idAg) + ", " + textoPantallaRota(antes) + " → " + textoPantallaRota(nueva));
+        if (!principal.tiene(Rol.LOGISTICA)) {
+            boolean esSuyaDeGlass = idRep.startsWith("AG") && principal.tiene(Rol.TECNICO)
+                    && principal.getIdTec() != null && principal.getIdTec().equals(asig.getIdTec());
+            if (!esSuyaDeGlass) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "Solo puedes marcar la pantalla rota desde tu propia asignación de glass");
+            }
         }
+        String imei = asig.getImei();
+        PantallaRota nuevo = req.tipo();
+        PantallaRota antes = pantallaRotaDao.abierta(imei).map(MarcaPantalla::tipo).orElse(null);
+        if (antes == nuevo) return;
+        if (nuevo == null) {
+            pantallaRotaDao.quitar(imei, principal.getIdUsu());
+        } else {
+            pantallaRotaDao.poner(imei, nuevo, pantallaRotaDao.tecnicoCargado(imei, idRep, nuevo), principal.getIdUsu());
+        }
+        logDao.insertar(principal.getIdUsu(), "PANTALLA_ROTA", "IMEI: " + imei + ", ASIGNACION: " + idRep + ", "
+                + textoPantallaRota(antes) + " → " + textoPantallaRota(nuevo));
     }
 
     private static String textoPantallaRota(PantallaRota p) {
@@ -865,10 +839,7 @@ private record ActualizarAsignacionRequest(int idTec, @Schema(nullable = true) S
     record CambiarTipoRespuesta(String idRep) {}
     private record PorCerrarRequest(boolean porCerrar) {}
     record EntregaGlassRequest(boolean entregado) {}   // package-private: lo construye el test
-    record PantallaRotaRequest(@Schema(nullable = true) PantallaRota pantallaRota) {}   // package-private: lo construye el test
-    /** Marca de un glass terminado para la edición: editable = se encontró su asignación de glass. */
-    public record PantallaRotaVista(@Schema(nullable = true) PantallaRota pantallaRota, boolean editable,
-                                    @Schema(nullable = true) Integer idTecCargado) {}
+    record PantallaRotaRequest(@Schema(nullable = true) PantallaRota tipo) {}   // package-private: lo construye el test
     record GuardarFilaRequest(List<FilaReparacion> filas, String imei, int idTec,
                               @Schema(nullable = true) String idRepAnterior) {}   // package-private: lo construye el test
     private record MotivoRequest(@Schema(nullable = true) String motivo) {}

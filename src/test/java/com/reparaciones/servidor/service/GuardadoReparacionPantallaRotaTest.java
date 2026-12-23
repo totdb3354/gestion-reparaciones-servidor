@@ -93,15 +93,69 @@ class GuardadoReparacionPantallaRotaTest {
         verifyNoInteractions(log);
     }
 
-    @Test void sinMarcaAbiertaNoDejaLog() {
+    @Test void sinMarcaAbiertaNoMiraLasPiezasNiCierraNiDejaLog() {
+        List<FilaReparacion> filas = List.of(fila(202, false));
+        when(dao.insertarCompleta(filas, IMEI, 4, null, ASIG, null)).thenReturn(List.of("R20261223_5"));
+
+        guardado.insertarCompleta(filas, IMEI, 4, null, ASIG, null, 8);
+
+        verify(pantallaRota).abierta(IMEI);
+        verify(dao, never()).idComsDePantalla(any());
+        verify(pantallaRota, never()).cerrar(anyString(), anyString());
+        verify(log, never()).insertar(anyInt(), anyString(), anyString());
+    }
+
+    @Test void siAlCerrarYaNoHabiaMarcaNoDejaLog() {
         List<FilaReparacion> filas = List.of(fila(202, false));
         when(dao.insertarCompleta(filas, IMEI, 4, null, ASIG, null)).thenReturn(List.of("R20261223_5"));
         when(dao.idComsDePantalla(any())).thenReturn(Set.of(202));
+        hayMarca(PantallaRota.GLASS);
         when(pantallaRota.cerrar(IMEI, "R20261223_5")).thenReturn(false);
 
         guardado.insertarCompleta(filas, IMEI, 4, null, ASIG, null, 8);
 
+        verify(log, never()).insertar(anyInt(), anyString(), anyString());
+    }
+
+    // ── «Guardar cambios» de una R… (editarReparacion)
+
+    private void editando() {
+        when(dao.bloquearReparacion("R20261223_5")).thenReturn(Optional.of(IMEI));
+        when(dao.imeiDe("R20261223_5")).thenReturn(Optional.of(IMEI));
+    }
+
+    @Test void editarConPantallaCierraLaMarcaConEsaRYLoApunta() {
+        editando();
+        when(dao.idComsDePantalla(Set.of(202))).thenReturn(Set.of(202));
+        hayMarca(PantallaRota.ABRIR);
+        when(pantallaRota.cerrar(IMEI, "R20261223_5")).thenReturn(true);
+
+        guardado.editarReparacion("R20261223_5", 202, false, null, 1, null, 8);
+
         verify(pantallaRota).cerrar(IMEI, "R20261223_5");
+        verify(log).insertar(8, "PANTALLA_ROTA",
+                "IMEI: " + IMEI + ", ASIGNACION: sin asignación, rota al abrir → cerrada por R20261223_5");
+    }
+
+    @Test void editarConPantallaReutilizadaTambienCierra() {
+        editando();
+        when(dao.idComsDePantalla(Set.of(202))).thenReturn(Set.of(202));
+        hayMarca(PantallaRota.GLASS);
+        when(pantallaRota.cerrar(IMEI, "R20261223_5")).thenReturn(true);
+
+        guardado.editarReparacion("R20261223_5", 202, true, null, 0, null, 8);
+
+        verify(pantallaRota).cerrar(IMEI, "R20261223_5");
+    }
+
+    @Test void editarConOtraPiezaNoCierra() {
+        editando();
+        when(dao.idComsDePantalla(Set.of(201))).thenReturn(Set.of());
+        hayMarca(PantallaRota.GLASS);
+
+        guardado.editarReparacion("R20261223_5", 201, false, null, 1, null, 8);
+
+        verify(pantallaRota, never()).cerrar(anyString(), anyString());
         verify(log, never()).insertar(anyInt(), anyString(), anyString());
     }
 

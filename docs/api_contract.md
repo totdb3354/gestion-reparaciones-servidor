@@ -320,13 +320,18 @@ de `model/` conservan su nombre.
   `completa`), la asignación queda con `esChasis = true`. El servidor nunca lo quita por sí solo; el cambio manual
   (`PATCH /api/reparaciones/asignaciones/{idRep}/chasis`) sigue igual.
 - Cambiar el tipo (1.7.0): `PATCH /api/reparaciones/asignaciones/{idRep}/tipo` (LOGISTICA), cuerpo `{ tipo: REPARACION | GLASS, updatedAt }` → `{ idRep }` (el ID nuevo). Cambia una asignación abierta de reparación a glass o al revés. 404 pulido/cerrada/inexistente; 409 mismo tipo, dato modificado o bloqueo (por cerrar, solicitud de pieza, glass entregada, ya hay una del otro tipo, viene de incidencia); 422 tipo no válido.
-- Pantalla rota (captura en el taller, spec raíz 2026-12-21): `PATCH /api/reparaciones/asignaciones/{idRep}/pantalla-rota`
-  (dueño de la asignación, como `completa`), cuerpo `{ pantallaRota: GLASS | ABRIR | null }` → 204; solo `AG…` (422), 404 si
-  no existe. `GET` en la misma ruta (mismas reglas) → `{ pantallaRota, editable: true, idTecCargado }`: el formulario de
-  glass parte de la marca ya guardada. `GET /api/reparaciones/{idRep}/pantalla-rota` (LOGISTICA) de una `G…` → `{ pantallaRota, editable, idTecCargado }`
-  (sin su asignación: `null, false, null`); `PATCH` en la misma ruta (LOGISTICA) la cambia en su asignación → 204 (422 sin
-  asignación o si no es `G…`). Se guarda en la `AG`: `GLASS` se carga a su técnico, `ABRIR` a quien firmó la entrega. Sin
-  `Idempotency-Key`: poner un valor es idempotente. Log `PANTALLA_ROTA` solo si cambia.
+- Pantalla rota (etiqueta del IMEI, spec raíz 2026-12-23): `PUT /api/reparaciones/asignaciones/{idRep}/pantalla-rota`
+  (TECNICO o LOGISTICA), cuerpo `{ tipo: GLASS | ABRIR | null }` → 204. Pone, cambia o quita (`null`) la marca abierta del
+  IMEI de esa asignación. El técnico solo desde su propia `AG…` abierta (403 si es una `A…` o la AG es de otro); logística y
+  admin desde cualquier asignación abierta (`A…` o `AG…`). 404 si no existe; 422 si es un pulido (`AP…`), no es una asignación
+  o ya está cerrada. Mismo tipo que ya tiene: 204 sin tocar nada ni log. A quién se carga se fija al poner o cambiar:
+  `GLASS` → técnico de la AG abierta más antigua del IMEI (la de la asignación si es una AG), `ABRIR` → quien firmó su
+  entrega, `NULL` si no hay. Quitar deja la fila como `QUITADA`. Log `PANTALLA_ROTA` solo si cambia
+  (`IMEI: …, ASIGNACION: …, sin marca | rota en glass | rota al abrir → …`); también al cerrarse sola (`… → cerrada por R…`)
+  cuando se guarda una `R…` del IMEI con pieza `lcd…` (Terminar asignación, «✓ Guardar fila» o «Guardar cambios»). Como toda
+  escritura de `/api/reparaciones`, avisa en directo para que las listas se refresquen. `ReparacionResumen.pantallaRota`
+  (`GLASS | ABRIR | null`, la marca abierta del IMEI) viene en las asignaciones abiertas de reparación y de glass y en
+  `GET /asignaciones/{idRep}`. Se retiran los `GET`/`PATCH …/asignaciones/{idRep}/pantalla-rota` y `GET`/`PATCH /{idRep}/pantalla-rota` del 21/12.
 - Bloques de pedidos (0.9.9): `GET /api/compras` trae en cada línea su bloque (`idBloque`, `fechaBloque`, `notaBloque`,
   `bloqueUpdatedAt`, `bloqueAntiguo`). `POST /api/bloques-compra/{idBloque}/confirmar|recibir|cancelar|borrar|separar` y
   `…/juntar` reciben la lista exacta de líneas que vio el cliente (`lineas: [{idCompra, updatedAt}]`) y son todo o nada:

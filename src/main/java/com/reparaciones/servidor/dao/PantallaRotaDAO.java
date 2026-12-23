@@ -2,6 +2,7 @@ package com.reparaciones.servidor.dao;
 
 import com.reparaciones.servidor.model.MarcaPantalla;
 import com.reparaciones.servidor.model.PantallaRota;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -57,9 +58,17 @@ public class PantallaRotaDAO {
                 "UPDATE Pantalla_rota SET TIPO = ?, ID_TEC_CARGADO = ?, ID_USU_PUESTA = ?, PUESTA_AT = NOW()" +
                 " WHERE IMEI = ? AND ESTADO = 'ABIERTA'",
                 tipo.name(), idTecCargado, idUsu, imei);
-        if (tocadas == 0)
+        if (tocadas > 0) return;
+        try {
             jdbc.update("INSERT INTO Pantalla_rota (IMEI, TIPO, ID_TEC_CARGADO, ID_USU_PUESTA) VALUES (?, ?, ?, ?)",
                     imei, tipo.name(), idTecCargado, idUsu);
+        } catch (DuplicateKeyException e) {
+            // Otro la puso entre el UPDATE y el INSERT (la UNIQUE de IMEI_ABIERTA): ahora sí hay una que actualizar.
+            jdbc.update(
+                    "UPDATE Pantalla_rota SET TIPO = ?, ID_TEC_CARGADO = ?, ID_USU_PUESTA = ?, PUESTA_AT = NOW()" +
+                    " WHERE IMEI = ? AND ESTADO = 'ABIERTA'",
+                    tipo.name(), idTecCargado, idUsu, imei);
+        }
     }
 
     /** La ABIERTA pasa a QUITADA, con quién y cuándo. true si había. */

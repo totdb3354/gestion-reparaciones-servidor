@@ -130,6 +130,8 @@ public class ReparacionDAO {
             " (SELECT tg.NOMBRE FROM Reparacion g JOIN Tecnico tg ON g.ID_TEC = tg.ID_TEC" +
             "  WHERE g.IMEI = r.IMEI AND g.ID_REP LIKE 'AG%' AND g.FECHA_FIN IS NULL" +
             "  ORDER BY g.FECHA_ASIG ASC LIMIT 1) AS GLASS_TECNICO_NOMBRE," +
+            // «Pantalla rota»: la marca abierta del IMEI (spec 2026-12-23), igual en todas las asignaciones del teléfono
+            " (SELECT pr.TIPO FROM Pantalla_rota pr WHERE pr.IMEI = r.IMEI AND pr.ESTADO = 'ABIERTA' LIMIT 1) AS PANTALLA_ROTA," +
             " ta.NOMBRE AS NOMBRE_TEC_ASIGNA," +
             COLUMNAS_CLIENTE +
             " FROM Reparacion r" +
@@ -185,6 +187,7 @@ public class ReparacionDAO {
         try { rr.setGlassTecnicoNombre(rs.getString("GLASS_TECNICO_NOMBRE")); } catch (Exception ignored) {}
         try { rr.setEntregadoPor((Integer) rs.getObject("ENTREGADO_POR")); } catch (Exception ignored) {}
         try { rr.setGlassEntregadoPor((Integer) rs.getObject("GLASS_ENTREGADO_POR")); } catch (Exception ignored) {}
+        try { String pr = rs.getString("PANTALLA_ROTA"); rr.setPantallaRota(pr == null ? null : PantallaRota.valueOf(pr)); } catch (Exception ignored) {}
         try { rr.setNormalAbierta(rs.getInt("NORMAL_ABIERTAS") > 0); } catch (Exception ignored) {}
         try { rr.setNormalTecnicoNombre(rs.getString("NORMAL_TECNICO_NOMBRE")); } catch (Exception ignored) {}
         rr.setCliente(rs.getString("CLIENTE"));
@@ -354,56 +357,6 @@ public class ReparacionDAO {
                 "SELECT ID_TEC FROM Reparacion WHERE ID_REP = ?",
                 (rs, row) -> rs.getInt(1), idAsignacion);
         return result.isEmpty() ? null : result.get(0);
-    }
-
-    /** Marca «Pantalla rota» de una asignación de glass y a quién se carga (spec 2026-12-21-captura-taller). */
-    @Deprecated // se quita en la Task 2 (spec 2026-12-23: la marca vive en Pantalla_rota; estas columnas ya no existen)
-    public record MarcaPantallaRota(@Schema(nullable = true) PantallaRota pantallaRota,
-                                    @Schema(nullable = true) Integer idTecCargado) {}
-
-    /** Pone (o quita, con null) la marca en una asignación de glass y fija a quién se carga: GLASS → el técnico de la
-     *  asignación; ABRIR → quien firmó la entrega (NULL si no hay). No mueve UPDATED_AT. Devuelve las filas tocadas
-     *  (0 si el id no es una AG… existente). */
-    @Deprecated // se quita en la Task 2 (spec 2026-12-23: la marca vive en Pantalla_rota; estas columnas ya no existen)
-    public int marcarPantallaRota(String idAg, PantallaRota marca) {
-        String valor = marca == null ? null : marca.name();
-        return jdbc.update(
-                "UPDATE Reparacion SET PANTALLA_ROTA = ?," +
-                " PANTALLA_ROTA_TEC = CASE ? WHEN 'GLASS' THEN ID_TEC WHEN 'ABRIR' THEN ENTREGADO_POR ELSE NULL END," +
-                " UPDATED_AT = UPDATED_AT WHERE ID_REP = ? AND ID_REP LIKE 'AG%'",
-                valor, valor, idAg);
-    }
-
-    /** La marca de una asignación de glass; vacío si el id no es una AG… existente. */
-    @Deprecated // se quita en la Task 2 (spec 2026-12-23: la marca vive en Pantalla_rota; estas columnas ya no existen)
-    public Optional<MarcaPantallaRota> getPantallaRota(String idAg) {
-        List<MarcaPantallaRota> r = jdbc.query(
-                "SELECT PANTALLA_ROTA, PANTALLA_ROTA_TEC FROM Reparacion WHERE ID_REP = ? AND ID_REP LIKE 'AG%'",
-                (rs, row) -> {
-                    String v = rs.getString("PANTALLA_ROTA");
-                    int tec = rs.getInt("PANTALLA_ROTA_TEC");
-                    return new MarcaPantallaRota(v == null ? null : PantallaRota.valueOf(v), rs.wasNull() ? null : tec);
-                },
-                idAg);
-        return r.stream().findFirst();
-    }
-
-    /** La asignación de glass de una fila G…: la del mismo IMEI y técnico que empezó antes de que la G se terminara
-     *  ({@code ag.FECHA_ASIG <= g.FECHA_FIN}) y con la primera FECHA_FIN igual o posterior a la de la G (las G se guardan antes
-     *  que el cierre de su AG, o a la vez); si no hay ninguna cerrada así, la que sigue abierta. La cota de FECHA_ASIG evita
-     *  que una G sin AG propia (añadida desde la edición, guardada antes de una reasignación, o antigua) se enganche a una
-     *  AG posterior del mismo técnico e IMEI. Vacío si la G no existe o no se encuentra (no editable). */
-    @Deprecated // se quita en la Task 2 (spec 2026-12-23: la marca vive en Pantalla_rota; estas columnas ya no existen)
-    public Optional<String> getAsignacionGlassDe(String idRepG) {
-        List<String> r = jdbc.query(
-                "SELECT ag.ID_REP FROM Reparacion g" +
-                " JOIN Reparacion ag ON ag.IMEI = g.IMEI AND ag.ID_TEC = g.ID_TEC AND ag.ID_REP LIKE 'AG%'" +
-                " WHERE g.ID_REP = ? AND g.ID_REP LIKE 'G%'" +
-                " AND ag.FECHA_ASIG <= g.FECHA_FIN" +
-                " AND (ag.FECHA_FIN IS NULL OR ag.FECHA_FIN >= g.FECHA_FIN)" +
-                " ORDER BY ag.FECHA_FIN IS NULL, ag.FECHA_FIN ASC, ag.ID_REP ASC LIMIT 1",
-                (rs, row) -> rs.getString(1), idRepG);
-        return r.stream().findFirst();
     }
 
     /** Los de estos componentes que son pantalla: los de código ({@code Componente.TIPO}) que empieza por «lcd», sin mirar
@@ -1257,6 +1210,8 @@ public class ReparacionDAO {
             " (SELECT tn.NOMBRE FROM Reparacion n JOIN Tecnico tn ON n.ID_TEC = tn.ID_TEC" +
             "  WHERE n.IMEI = r.IMEI AND n.ID_REP LIKE 'A%' AND n.ID_REP NOT LIKE 'AG%' AND n.ID_REP NOT LIKE 'AP%' AND n.FECHA_FIN IS NULL" +
             "  ORDER BY n.FECHA_ASIG ASC, n.ID_REP ASC LIMIT 1) AS NORMAL_TECNICO_NOMBRE," +
+            // «Pantalla rota»: la marca abierta del IMEI (spec 2026-12-23), igual en todas las asignaciones del teléfono
+            " (SELECT pr.TIPO FROM Pantalla_rota pr WHERE pr.IMEI = r.IMEI AND pr.ESTADO = 'ABIERTA' LIMIT 1) AS PANTALLA_ROTA," +
             " ta.NOMBRE AS NOMBRE_TEC_ASIGNA," +
             COLUMNAS_CLIENTE +
             " FROM Reparacion r" +
