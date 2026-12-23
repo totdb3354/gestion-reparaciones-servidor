@@ -31,10 +31,11 @@ public final class IgualacionGlass {
         }
     }
 
-    /** ¿El ERP le calcula un valor? Solo las tres igualadas (§10.3). Las demás (batería, chasis, pantalla, otro, las reglas…)
-     *  solo a mano: la calibración por tiempo (§10.1) está apagada desde el 22/12 y la tabla se queda en v7. */
+    /** ¿El ERP le calcula un valor? Las tres igualadas (§10.3) y las que calibra por días mezclados (spec
+     *  2026-12-22-calibracion-dias-mezclados, decisión 5). Batería (la referencia), abrir, cerrar, revisión y las reglas,
+     *  solo a mano. */
     public static boolean calculaElErp(String clave) {
-        return CLAVES.contains(clave);
+        return CLAVES.contains(clave) || CalibracionDias.CALIBRABLES.contains(clave);
     }
 
     static boolean esGlass(Evento e) {
