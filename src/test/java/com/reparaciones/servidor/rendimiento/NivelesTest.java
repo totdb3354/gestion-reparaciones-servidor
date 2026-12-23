@@ -33,10 +33,44 @@ class NivelesTest {
         return l.stream().filter(n -> n.idTec() == id).findFirst().orElseThrow();
     }
 
-    @Test void laVentanaEsDeSeisMesesSinPasarDelSuelo() {
+    /** Cada técnico con días de una jornada a su media, de lunes a viernes desde el 06/07/2026: racha = semana = nivel. */
+    static Map<Integer, List<Rachas.Dia>> dias(Map<Integer, Niveles.Ritmo> rit) {
+        Map<Integer, List<Rachas.Dia>> out = new HashMap<>();
+        rit.forEach((id, r) -> {
+            List<Rachas.Dia> l = new ArrayList<>();
+            LocalDate x = LocalDate.of(2026, 7, 6);
+            for (int i = 0; i < (int) Math.round(r.jornadas()); i++) {
+                while (x.getDayOfWeek().getValue() > 5) x = x.plusDays(1);
+                l.add(new Rachas.Dia(x, r.porJornada() == null ? 0 : r.porJornada(), 1.0));
+                x = x.plusDays(1);
+            }
+            out.put(id, l);
+        });
+        return out;
+    }
+
+    /** Serie con una racha r y, si semana != null, una semana de 5 días a esa media al final. */
+    static List<Rachas.Dia> serie(double r, Double semana, int jornadas) {
+        List<Rachas.Dia> l = new ArrayList<>();
+        LocalDate x = LocalDate.of(2026, 7, 6);
+        for (int i = 0; i < jornadas; i++) {
+            while (x.getDayOfWeek().getValue() > 5) x = x.plusDays(1);
+            l.add(new Rachas.Dia(x, r, 1.0));
+            x = x.plusDays(1);
+        }
+        if (semana != null) {
+            x = x.with(java.time.DayOfWeek.MONDAY).plusWeeks(1);
+            for (int i = 0; i < 5; i++) l.add(new Rachas.Dia(x.plusDays(i), semana, 1.0));
+        }
+        return l;
+    }
+
+    @Test void laVentanaDelNivelEsDeUnAnoYLaDeLaTablaDeSeisMesesSinPasarDelSuelo() {
         assertEquals(LocalDate.of(2026, 7, 6), Niveles.desde(YearMonth.of(2026, 12)));
         assertEquals(LocalDate.of(2026, 11, 30), Niveles.hasta(YearMonth.of(2026, 12)));
-        assertEquals(LocalDate.of(2026, 9, 1), Niveles.desde(YearMonth.of(2027, 3)));
+        assertEquals(LocalDate.of(2026, 7, 6), Niveles.desde(YearMonth.of(2027, 3)));
+        assertEquals(LocalDate.of(2026, 9, 1), Niveles.desdeTabla(YearMonth.of(2027, 3)));
+        assertEquals(LocalDate.of(2026, 9, 1), Niveles.desde(YearMonth.of(2027, 9)));
     }
 
     @Test void ritmoSoloCuentaElHorarioLaboralYApartaLasHorasExtra() {
@@ -61,23 +95,98 @@ class NivelesTest {
         assertEquals(0.0, r.horasExtra(), 1e-9);        // y no suma horas extra
     }
 
-    @Test void objetivoConLaMediaDelRestoYElMejor() {
-        // el ejemplo del spec: media del resto 17,6 y mejor 20,2
-        Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.4, 70), 2, r(15.0, 65), 3, r(20.2, 80));
-        Map<Integer, Papel> pap = Map.of(1, Papel.TALLER, 2, Papel.TALLER, 3, Papel.TALLER);
-        var l = Niveles.calcular(rit, pap, P);
-        var t1 = de(l, 1);
-        assertEquals(15.4, t1.nivel(), 1e-9);
-        assertEquals(17.6, t1.mediaGrupo(), 1e-9);
-        assertEquals(20.2, t1.mejorGrupo(), 1e-9);
-        assertEquals(15.4 + 0.10 * 2.2 + 0.20 * 4.8, t1.objetivo(), 1e-9);   // 16,58
-        assertEquals(20.2, de(l, 3).objetivo(), 1e-9);                       // el mejor mantiene su nivel
+    @Test void objetivoConLaMediaDeRachasYLaReferenciaDelMejor() {
+        Map<Integer, List<Rachas.Dia>> d = Map.of(1, serie(21, 24.0, 80), 2, serie(18, null, 80), 3, serie(16, null, 80),
+                4, serie(14, null, 80));
+        Map<Integer, Niveles.Ritmo> rit = new HashMap<>();
+        d.forEach((id, l) -> rit.put(id, new Niveles.Ritmo(l.stream().mapToDouble(Rachas.Dia::puntos).sum(), l.size(), 0, 0)));
+        Map<Integer, Papel> pap = Map.of(1, Papel.TALLER, 2, Papel.TALLER, 3, Papel.TALLER, 4, Papel.TALLER);
+        var l = Niveles.calcular(rit, d, pap, P);
+        var mejor = de(l, 1);
+        // racha del mejor: sus 20 últimas jornadas mezclan 15 días a 21 y la semana a 24 → (15×21 + 5×24) ÷ 20 = 21,75
+        assertEquals(21.75, mejor.racha().media(), 1e-9);
+        assertEquals(24.0, mejor.semana().media(), 1e-9);
+        double media = (21.75 + 18 + 16 + 14) / 4;
+        double ref = (24.0 + 21.75) / 2;
+        assertEquals(media, mejor.mediaGrupo(), 1e-9);
+        assertEquals(21.75, mejor.mejorGrupo(), 1e-9);
+        assertEquals(ref, mejor.referencia(), 1e-9);
+        assertEquals(1, mejor.idMejor());
+        assertEquals(21.75 + 0.25 * (ref - 21.75), mejor.objetivo(), 1e-9);      // el mejor también sube
+        var t3 = de(l, 3);
+        assertEquals(16 + 0.10 * (media - 16) + 0.25 * (ref - 16), t3.objetivo(), 1e-9);
+        var t2 = de(l, 2);
+        assertEquals(18 + 0.25 * (ref - 18), t2.objetivo(), 1e-9);       // la media (17,44) está por debajo de su racha: no suma
+    }
+
+    @Test void quienHaceMasSiempreTieneMasObjetivo() {
+        for (var p : List.of(P, new Niveles.Parametros(0, 99, 60, 20), new Niveles.Parametros(49, 50, 60, 20))) {
+            Map<Integer, List<Rachas.Dia>> d = new HashMap<>();
+            Map<Integer, Niveles.Ritmo> rit = new HashMap<>();
+            Map<Integer, Papel> pap = new HashMap<>();
+            double[] rachas = {9, 12.5, 14, 15.5, 17, 20};
+            for (int i = 0; i < rachas.length; i++) {
+                d.put(i + 1, serie(rachas[i], i == rachas.length - 1 ? 26.0 : null, 80));
+                rit.put(i + 1, new Niveles.Ritmo(rachas[i] * 80, 80, 0, 0));
+                pap.put(i + 1, Papel.TALLER);
+            }
+            var l = Niveles.calcular(rit, d, pap, p);
+            for (int i = 1; i < rachas.length; i++)
+                assertTrue(de(l, i + 1).objetivo() > de(l, i).objetivo(), p + ": " + i);
+        }
+    }
+
+    @Test void sinSemanaValidaLaReferenciaEsLaRachaDelMejor() {
+        // trabaja lunes, martes y miércoles: ninguna semana llega a 4 días, así que no hay mejor semana
+        List<Rachas.Dia> l = new ArrayList<>();
+        LocalDate lunes = LocalDate.of(2026, 7, 6);
+        for (int s = 0; s < 30; s++)
+            for (int i = 0; i < 3; i++) l.add(new Rachas.Dia(lunes.plusWeeks(s).plusDays(i), 20, 1.0));
+        var n = de(Niveles.calcular(Map.of(1, r(20, 90)), Map.of(1, l), Map.of(1, Papel.TALLER), P), 1);
+        assertNull(n.semana());
+        assertEquals(20.0, n.referencia(), 1e-9);
+        assertEquals(20.0, n.objetivo(), 1e-9);
+    }
+
+    @Test void conMenosDeSesentaJornadasTieneObjetivoPeroNoMueveElEquipo() {
+        Map<Integer, List<Rachas.Dia>> d = Map.of(1, serie(15, 18.0, 80), 2, serie(23, 30.0, 30));
+        Map<Integer, Niveles.Ritmo> rit = Map.of(1, new Niveles.Ritmo(15 * 80 + 18 * 5, 85, 0, 0),
+                2, new Niveles.Ritmo(23 * 30 + 30 * 5, 35, 0, 0));
+        var l = Niveles.calcular(rit, d, Map.of(1, Papel.TALLER, 2, Papel.TALLER), P);
+        var nuevo = de(l, 2);
+        assertEquals(1, nuevo.idMejor());                       // el nuevo no es el mejor aunque tenga más racha
+        assertNotNull(nuevo.objetivo());
+        assertEquals(nuevo.racha().media(), nuevo.objetivo(), 1e-9);   // por encima de la referencia: se queda en su racha
+        assertEquals(de(l, 1).racha().media(), de(l, 1).mediaGrupo(), 1e-9);   // la media solo con el que cuenta
+    }
+
+    @Test void sinRachaNoHayObjetivoYElApoyoNada() {
+        Map<Integer, List<Rachas.Dia>> d = Map.of(1, serie(15, null, 80), 2, serie(14, null, 12), 3, serie(16, null, 80));
+        Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15, 80), 2, r(14, 12), 3, r(16, 80));
+        var l = Niveles.calcular(rit, d, Map.of(1, Papel.TALLER, 2, Papel.TALLER, 3, Papel.APOYO), P);
+        assertNull(de(l, 2).racha());
+        assertNull(de(l, 2).objetivo());
+        assertEquals(14.0, de(l, 2).nivel(), 1e-9);              // con nivel propio
+        assertNull(de(l, 3).objetivo());
+        assertNull(de(l, 3).racha());
+        assertTrue(de(l, 3).usaMediana());
+    }
+
+    @Test void sinNadieEnElEquipoElObjetivoEsLaRacha() {
+        var n = de(Niveles.calcular(Map.of(1, r(15, 30)), Map.of(1, serie(15, 20.0, 30)), Map.of(1, Papel.TALLER), P), 1);
+        assertNull(n.mediaGrupo());
+        assertNull(n.referencia());
+        assertEquals(n.racha().media(), n.objetivo(), 1e-9);
+    }
+
+    @Test void losParametrosDePartidaSon10_25_60_20() {
+        assertEquals(new Niveles.Parametros(10, 25, 60, 20), Niveles.Parametros.porDefecto());
     }
 
     @Test void conCincoJornadasTieneSuNivelPropioYNoLaMediana() {
         Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.4, 70), 2, r(15.0, 65), 3, r(20.2, 80), 4, r(14.0, 5));
         Map<Integer, Papel> pap = Map.of(1, Papel.TALLER, 2, Papel.TALLER, 3, Papel.TALLER, 4, Papel.TALLER);
-        var t4 = de(Niveles.calcular(rit, pap, P), 4);
+        var t4 = de(Niveles.calcular(rit, dias(rit), pap, P), 4);
         assertFalse(t4.usaMediana());
         assertEquals(14.0, t4.nivel(), 1e-9);
         assertNull(t4.objetivo());                      // menos de 20 jornadas: sin objetivo
@@ -87,32 +196,17 @@ class NivelesTest {
     @Test void sinNingunaJornadaUsaLaMediana() {
         Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.4, 70), 2, r(15.0, 65), 3, r(20.2, 80));
         Map<Integer, Papel> pap = Map.of(1, Papel.TALLER, 2, Papel.TALLER, 3, Papel.TALLER, 4, Papel.TALLER);
-        var t4 = de(Niveles.calcular(rit, pap, P), 4);
+        var t4 = de(Niveles.calcular(rit, dias(rit), pap, P), 4);
         assertTrue(t4.usaMediana());
         assertEquals(15.4, t4.nivel(), 1e-9);
         assertNull(t4.objetivo());
         assertEquals(0, t4.jornadas(), 1e-9);
     }
 
-    @Test void conTreintaJornadasNoCuentaParaElEquipoPeroTieneObjetivo() {
-        Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.0, 70), 2, r(10.0, 30), 6, r(40.0, 50));
-        Map<Integer, Papel> pap = Map.of(1, Papel.TALLER, 2, Papel.TALLER, 6, Papel.APOYO);
-        var l = Niveles.calcular(rit, pap, P);
-        var t1 = de(l, 1);
-        assertNull(t1.mediaGrupo());                    // el de 30 no entra en su media ni en su mejor
-        assertNull(t1.mejorGrupo());
-        assertEquals(15.0, t1.objetivo(), 1e-9);
-        var t2 = de(l, 2);
-        assertEquals(15.0, t2.mediaGrupo(), 1e-9);
-        assertEquals(15.0, t2.mejorGrupo(), 1e-9);
-        assertEquals(10.0 + 0.10 * 5.0 + 0.20 * 5.0, t2.objetivo(), 1e-9);
-        assertEquals(15.0, de(l, 6).nivel(), 1e-9);     // la mediana tampoco lo cuenta: solo el de 70 jornadas
-    }
-
     @Test void apoyoConCienJornadasNoEntraEnLaMediana() {
         Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.0, 70), 2, r(17.0, 70), 7, r(40.0, 100), 8, r(0.0, 0));
         Map<Integer, Papel> pap = Map.of(1, Papel.TALLER, 2, Papel.TALLER, 7, Papel.APOYO, 8, Papel.TALLER);
-        var l = Niveles.calcular(rit, pap, P);
+        var l = Niveles.calcular(rit, dias(rit), pap, P);
         assertTrue(de(l, 7).usaMediana());              // el apoyo no tiene nivel propio
         assertEquals(16.0, de(l, 7).nivel(), 1e-9);
         assertEquals(16.0, de(l, 8).nivel(), 1e-9);     // mediana de 15 y 17, sin el 40 del apoyo
@@ -122,23 +216,15 @@ class NivelesTest {
         Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.0, 30), 2, r(17.0, 10), 3, r(12.0, 20), 7, r(40.0, 100));
         Map<Integer, Papel> pap = Map.of(1, Papel.TALLER, 2, Papel.TALLER, 3, Papel.TALLER, 7, Papel.APOYO,
                 8, Papel.TALLER);
-        var l = Niveles.calcular(rit, pap, P);          // el apoyo (100) tiene 60 o más, pero no cuenta en la mediana
+        var l = Niveles.calcular(rit, dias(rit), pap, P);          // el apoyo (100) tiene 60 o más, pero no cuenta en la mediana
         assertEquals(15.0, de(l, 8).nivel(), 1e-9);     // mediana de 15, 17 y 12
         assertTrue(de(l, 8).usaMediana());
-    }
-
-    @Test void todoElEquipoSeComparaJunto() {
-        Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.4, 70), 2, r(15.0, 65), 3, r(20.2, 80));
-        Map<Integer, Papel> pap = Map.of(1, Papel.TALLER, 2, Papel.TALLER, 3, Papel.TALLER);
-        var t1 = de(Niveles.calcular(rit, pap, P), 1);
-        assertEquals(17.6, t1.mediaGrupo(), 1e-9);
-        assertEquals(15.4 + 0.10 * 2.2 + 0.20 * 4.8, t1.objetivo(), 1e-9);   // 16,58
     }
 
     @Test void elApoyoNoTieneNivelNiObjetivoYUsaLaMediana() {
         Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.0, 70), 2, r(17.0, 70), 3, r(30.0, 70));
         Map<Integer, Papel> pap = Map.of(1, Papel.TALLER, 2, Papel.TALLER, 3, Papel.APOYO);
-        var l = Niveles.calcular(rit, pap, P);
+        var l = Niveles.calcular(rit, dias(rit), pap, P);
         var apoyo = de(l, 3);
         assertTrue(apoyo.usaMediana());
         assertEquals(16.0, apoyo.nivel(), 1e-9);              // mediana de 15 y 17: el apoyo no entra
@@ -147,7 +233,7 @@ class NivelesTest {
         assertNull(apoyo.mejorGrupo());
         assertEquals(70, apoyo.jornadas(), 1e-9);
         assertEquals(17.0, de(l, 1).mejorGrupo(), 1e-9);     // el apoyo (30) no es el mejor
-        assertEquals(17.0, de(l, 1).mediaGrupo(), 1e-9);     // ni entra en la media del resto
+        assertEquals(16.0, de(l, 1).mediaGrupo(), 1e-9);     // ni entra en la media de rachas (15 y 17)
     }
 
     @Test void laMedianaDelTallerNoCuentaElApoyo() {
@@ -159,13 +245,13 @@ class NivelesTest {
     @Test void conJornadasPeroSinPuntosUsaLaMedianaYNoUnNivelCero() {
         Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.0, 70), 2, r(0.0, 25));
         Map<Integer, Papel> pap = Map.of(1, Papel.TALLER, 2, Papel.TALLER);
-        var t2 = de(Niveles.calcular(rit, pap, P), 2);
+        var t2 = de(Niveles.calcular(rit, dias(rit), pap, P), 2);
         assertTrue(t2.usaMediana());
         assertEquals(15.0, t2.nivel(), 1e-9);
     }
 
     @Test void sinNadieConNivelLaMedianaEsCero() {
-        var t = de(Niveles.calcular(Map.of(), Map.of(1, Papel.TALLER), P), 1);
+        var t = de(Niveles.calcular(Map.of(), Map.of(), Map.of(1, Papel.TALLER), P), 1);
         assertTrue(t.usaMediana());
         assertEquals(0, t.nivel(), 1e-9);
     }
@@ -173,7 +259,7 @@ class NivelesTest {
     @Test void losPesosSeCambian() {
         Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.4, 70), 2, r(15.0, 65), 3, r(20.2, 80));
         Map<Integer, Papel> pap = Map.of(1, Papel.TALLER, 2, Papel.TALLER, 3, Papel.TALLER);
-        var t1 = de(Niveles.calcular(rit, pap, new Niveles.Parametros(0, 50, 60, 20)), 1);
+        var t1 = de(Niveles.calcular(rit, dias(rit), pap, new Niveles.Parametros(0, 50, 60, 20)), 1);
         assertEquals(15.4 + 0.5 * 4.8, t1.objetivo(), 1e-9);
     }
 }

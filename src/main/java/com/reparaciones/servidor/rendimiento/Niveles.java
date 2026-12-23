@@ -10,7 +10,7 @@ import java.util.*;
 
 /**
  * Nivel de cada técnico (su 100 %) y objetivo del mes (spec 2026-12-17-carga-por-puntos §7 y §8). Puro.
- * Nivel = puntos en horario laboral / jornadas de 8 h en horario laboral, en los 6 meses anteriores al día 1 del mes.
+ * Nivel = puntos en horario laboral / jornadas de 8 h en horario laboral, en el año anterior al día 1 del mes.
  */
 public final class Niveles {
 
@@ -18,10 +18,15 @@ public final class Niveles {
 
     /** Antes de esta fecha el ERP no tenía todas las reparaciones. */
     public static final LocalDate SUELO = LocalDate.of(2026, 7, 6);
-    public static final int MESES = 6;
+    /** Nivel, racha y mejor semana: el último año (spec 2026-12-23-objetivo-por-racha §2). */
+    public static final int MESES = 12;
+    /** Calibración, igualación de glass y estimación por asignación: siguen con 6 meses (spec §5). */
+    public static final int MESES_TABLA = 6;
 
+    /** pesoMejor = peso de la referencia del mejor; minObjetivo = jornadas seguidas de la racha, que son también el mínimo
+     *  para tener objetivo (spec §6). Los nombres se quedan para no cambiar la API ni las claves de Parametro. */
     public record Parametros(double pesoMedia, double pesoMejor, double minEquipo, double minObjetivo) {
-        public static Parametros porDefecto() { return new Parametros(10, 20, 60, 20); }
+        public static Parametros porDefecto() { return new Parametros(10, 25, 60, 20); }
     }
 
     /** Lo de un técnico en un periodo: puntos y jornadas en horario laboral; puntos y horas fuera de él. */
@@ -29,14 +34,18 @@ public final class Niveles {
         public Double porJornada() { return jornadas > 0 ? puntos / jornadas : null; }
     }
 
-    /** nivel = el suyo, o la mediana del taller si usaMediana. Media, mejor y objetivo solo en el equipo (Taller). */
+    /** nivel = el suyo, o la mediana del taller si usaMediana. mediaGrupo = media de rachas de los que cuentan en el equipo;
+     *  mejorGrupo = racha del mejor; referencia = (mejor semana del mejor + su racha) ÷ 2, nunca menos que su racha. Racha,
+     *  semana y objetivo solo en el equipo (Taller). */
     public record Nivel(int idTec, Papel papel, double nivel, double jornadas, boolean usaMediana,
-                        Double mediaGrupo, Double mejorGrupo, Double objetivo) {}
+                        Double mediaGrupo, Double mejorGrupo, Double objetivo,
+                        Rachas.Tramo racha, Rachas.Tramo semana, Double referencia, Integer idMejor) {}
 
-    public static LocalDate desde(YearMonth mes) {
-        LocalDate d = mes.atDay(1).minusMonths(MESES);
-        return d.isBefore(SUELO) ? SUELO : d;
-    }
+    public static LocalDate desde(YearMonth mes) { return conSuelo(mes.atDay(1).minusMonths(MESES)); }
+
+    public static LocalDate desdeTabla(YearMonth mes) { return conSuelo(mes.atDay(1).minusMonths(MESES_TABLA)); }
+
+    private static LocalDate conSuelo(LocalDate d) { return d.isBefore(SUELO) ? SUELO : d; }
 
     public static LocalDate hasta(YearMonth mes) {
         return mes.atDay(1).minusDays(1);
@@ -85,8 +94,9 @@ public final class Niveles {
         return mediana(equipo.isEmpty() ? rc.stream().map(Propio::nivel).toList() : equipo);
     }
 
-    /** Un nivel por técnico de {@code papeles} (los activos), ordenados por id. */
-    public static List<Nivel> calcular(Map<Integer, Ritmo> ritmos, Map<Integer, Papel> papeles, Parametros p) {
+    /** Un nivel por técnico de {@code papeles} (los activos), ordenados por id (spec 2026-12-23-objetivo-por-racha §2-§4). */
+    public static List<Nivel> calcular(Map<Integer, Ritmo> ritmos, Map<Integer, List<Rachas.Dia>> dias,
+                                       Map<Integer, Papel> papeles, Parametros p) {
         Map<Integer, Double> propio = new HashMap<>();
         papeles.forEach((id, papel) -> {
             Ritmo r = ritmos.get(id);
@@ -96,6 +106,28 @@ public final class Niveles {
         propio.forEach((id, n) -> propios.add(new Propio(papeles.get(id), n, ritmos.get(id).jornadas())));
         Double med = medianaTaller(propios, p.minEquipo());
         double mediana = med == null ? 0 : med;
+
+        Map<Integer, Rachas.Tramo> racha = new HashMap<>(), semana = new HashMap<>();
+        for (var en : papeles.entrySet()) {
+            int id = en.getKey();
+            if (!en.getValue().cuentaEnEquipo() || !propio.containsKey(id)) continue;
+            List<Rachas.Dia> d = dias.getOrDefault(id, List.of());
+            Rachas.racha(d, p.minObjetivo()).ifPresent(t -> racha.put(id, t));
+            Rachas.mejorSemana(d).ifPresent(t -> semana.put(id, t));
+        }
+        // Cuentan en el equipo (spec §3): Taller, con racha y minEquipo jornadas o más en el año
+        List<Integer> cuentan = racha.keySet().stream().filter(id -> ritmos.get(id).jornadas() >= p.minEquipo()).sorted().toList();
+        Double media = cuentan.isEmpty() ? null : cuentan.stream().mapToDouble(id -> racha.get(id).media()).average().orElseThrow();
+        Integer idMejor = cuentan.stream().max(Comparator.<Integer>comparingDouble(id -> racha.get(id).media())
+                .thenComparingDouble(id -> ritmos.get(id).jornadas())
+                .thenComparing(Comparator.<Integer>reverseOrder())).orElse(null);
+        Double rMejor = idMejor == null ? null : racha.get(idMejor).media();
+        Double ref = null;
+        if (idMejor != null) {
+            Rachas.Tramo s = semana.get(idMejor);
+            ref = s == null ? rMejor : Math.max((s.media() + rMejor) / 2, rMejor);
+        }
+
         List<Nivel> out = new ArrayList<>();
         for (var en : papeles.entrySet()) {
             int id = en.getKey();
@@ -103,22 +135,18 @@ public final class Niveles {
             double jornadas = ritmos.containsKey(id) ? ritmos.get(id).jornadas() : 0;
             Double n = propio.get(id);
             if (n == null || !papel.cuentaEnEquipo()) {
-                out.add(new Nivel(id, papel, mediana, jornadas, true, null, null, null));
+                out.add(new Nivel(id, papel, mediana, jornadas, true, null, null, null, null, null, null, null));
                 continue;
             }
-            // Solo cuentan para el equipo quienes tienen minEquipo jornadas o más (spec §8)
-            List<Integer> resto = propio.keySet().stream()
-                    .filter(o -> o != id && papeles.get(o) == Papel.TALLER && ritmos.get(o).jornadas() >= p.minEquipo()).toList();
-            Double media = resto.isEmpty() ? null : resto.stream().mapToDouble(propio::get).average().orElseThrow();
-            Double mejor = resto.stream().map(propio::get).max(Double::compare).orElse(null);
+            Rachas.Tramo r = racha.get(id);
             Double obj = null;
-            if (jornadas >= p.minObjetivo()) {
-                double o = n;
-                if (media != null && media > n) o += p.pesoMedia() / 100 * (media - n);
-                if (mejor != null && mejor > n) o += p.pesoMejor() / 100 * (mejor - n);
+            if (r != null) {
+                double o = r.media();
+                if (media != null && media > r.media()) o += p.pesoMedia() / 100 * (media - r.media());
+                if (ref != null && ref > r.media()) o += p.pesoMejor() / 100 * (ref - r.media());
                 obj = o;
             }
-            out.add(new Nivel(id, papel, n, jornadas, false, media, mejor, obj));
+            out.add(new Nivel(id, papel, n, jornadas, false, media, rMejor, obj, r, semana.get(id), ref, idMejor));
         }
         out.sort(Comparator.comparingInt(Nivel::idTec));
         return out;

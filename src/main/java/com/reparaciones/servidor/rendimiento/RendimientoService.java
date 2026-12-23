@@ -146,7 +146,7 @@ public class RendimientoService {
             Map<Integer, Niveles.Ritmo> ritmos = hasta.isBefore(desde) ? Map.of()
                     : Niveles.ritmo(datos(desde.minusDays(v.unionDias()), hasta, v, h, fest).eventos(), h, fest, desde, hasta,
                             ausencias(desde, hasta));
-            List<Niveles.Nivel> niveles = Niveles.calcular(ritmos, papeles(), dao.parametros());
+            List<Niveles.Nivel> niveles = Niveles.calcular(ritmos, Map.of(), papeles(), dao.parametros());
             dao.guardarNiveles(mes, niveles, ritmos);
             invalidar();
             return niveles;
@@ -171,7 +171,7 @@ public class RendimientoService {
      *  cambiar su valor) y de cada fila calibrable, y el valor del ERP de las que se aplican o están a mano (§4). Con pocos días
      *  o pocas baterías no escribe nada. Va siempre al Log. No toca el cerrojo de rehacerMes: el rehacer va después. */
     public CalibracionDias.Resultado calibrar(YearMonth mes) {
-        LocalDate desde = Niveles.desde(mes), hasta = Niveles.hasta(mes);
+        LocalDate desde = Niveles.desdeTabla(mes), hasta = Niveles.hasta(mes);
         Valores v = valores();
         Jornadas.Horarios h = horarios();
         Set<LocalDate> fest = calendario.festivos();
@@ -236,7 +236,7 @@ public class RendimientoService {
      *  días de reparación casi no pesan). Con factor, guarda el valor del ERP de las tres (sin tocar las puestas a mano). La
      *  medida se guarda siempre y va al Log con antes y después. */
     public IgualacionGlass.Medida igualarGlass(YearMonth mes) {
-        LocalDate desde = Niveles.desde(mes), hasta = Niveles.hasta(mes);
+        LocalDate desde = Niveles.desdeTabla(mes), hasta = Niveles.hasta(mes);
         Map<String, Double> m = new HashMap<>(puntosDao.getValores());
         Map<String, Double> v7 = Valores.v7().mapa();
         for (String c : IgualacionGlass.CLAVES) m.put(c, v7.get(c));
@@ -292,7 +292,7 @@ public class RendimientoService {
     /** Estimación de la noche (spec §10.2): media real de los últimos 6 meses (nunca antes del suelo), hasta ayer. */
     public void recalcularEstimacion() {
         LocalDate hoy = hoy(), hasta = hoy.minusDays(1);
-        LocalDate desde = hoy.minusMonths(Niveles.MESES);
+        LocalDate desde = hoy.minusMonths(Niveles.MESES_TABLA);
         if (desde.isBefore(Niveles.SUELO)) desde = Niveles.SUELO;
         Valores v = valores();
         List<Evento> ev = datos(desde.minusDays(v.unionDias()), hasta, v, horarios(), calendario.festivos()).eventos();
@@ -794,7 +794,7 @@ public class RendimientoService {
             papeles.put(id, Papel.de(n.papel()));
         });
         Map<Integer, Niveles.Nivel> nuevos = new HashMap<>();
-        for (Niveles.Nivel n : Niveles.calcular(ritmos, papeles, p)) nuevos.put(n.idTec(), n);
+        for (Niveles.Nivel n : Niveles.calcular(ritmos, Map.of(), papeles, p)) nuevos.put(n.idTec(), n);
         List<VistasRendimiento.PreviaObjetivo> out = new ArrayList<>();
         for (Tecnico t : activos) {
             RendimientoDAO.NivelGuardado n = niv.get(t.getIdTec());

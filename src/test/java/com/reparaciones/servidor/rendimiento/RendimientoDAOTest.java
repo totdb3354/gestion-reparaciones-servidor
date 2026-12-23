@@ -23,7 +23,7 @@ class RendimientoDAOTest {
     static final YearMonth DIC = YearMonth.of(2026, 12);
 
     @Test void guardarNivelesSustituyeLosDelMes() {
-        var n = new Niveles.Nivel(4, Papel.TALLER, 15.4, 50, false, 17.6, 20.2, 16.58);
+        var n = new Niveles.Nivel(4, Papel.TALLER, 15.4, 50, false, 17.6, 20.2, 16.58, null, null, null, null);
         dao.guardarNiveles(DIC, List.of(n), Map.of(4, new Niveles.Ritmo(770, 50, 3, 1)));
         InOrder orden = inOrder(jdbc);
         orden.verify(jdbc).update(contains("DELETE FROM Objetivo_mes"), eq("2026-12"));
