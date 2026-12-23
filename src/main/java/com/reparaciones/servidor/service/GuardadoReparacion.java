@@ -1,7 +1,11 @@
 package com.reparaciones.servidor.service;
 
+import com.reparaciones.servidor.dao.LogDAO;
+import com.reparaciones.servidor.dao.PantallaRotaDAO;
 import com.reparaciones.servidor.dao.ReparacionDAO;
 import com.reparaciones.servidor.model.FilaReparacion;
+import com.reparaciones.servidor.model.MarcaPantalla;
+import com.reparaciones.servidor.model.PantallaRota;
 import com.reparaciones.servidor.nsys.AvisoTaller;
 import com.reparaciones.servidor.nsys.TallerDAO;
 import com.reparaciones.servidor.nsys.TallerReparaciones;
@@ -15,6 +19,8 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.function.Supplier;
 
 /** Las escrituras del formulario de reparación con el SKU del taller (spec 0.9.21, pieza 2, §2.1 y §2.3): la reparación y lo
@@ -40,11 +46,16 @@ public class GuardadoReparacion {
     private final ReparacionDAO dao;
     private final TallerReparaciones taller;
     private final AusenciaAlRegistrar ausencias;
+    private final PantallaRotaDAO pantallaRota;
+    private final LogDAO log;
 
-    public GuardadoReparacion(ReparacionDAO dao, TallerReparaciones taller, AusenciaAlRegistrar ausencias) {
+    public GuardadoReparacion(ReparacionDAO dao, TallerReparaciones taller, AusenciaAlRegistrar ausencias,
+                              PantallaRotaDAO pantallaRota, LogDAO log) {
         this.dao = dao;
         this.taller = taller;
         this.ausencias = ausencias;
+        this.pantallaRota = pantallaRota;
+        this.log = log;
     }
 
     /** «Terminar asignación» y las filas nuevas de «Guardar cambios»: un guardado, en el orden de sus filas. Con asignación,
@@ -55,7 +66,9 @@ public class GuardadoReparacion {
                                  String idAsignacion, String categoria, int idUsu) {
         taller.bloquear(imei);
         List<String> creadas = dao.insertarCompleta(filas, imei, idTec, idRepAnterior, idAsignacion, categoria);
-        taller.aplicar(imei, guardado(filas, creadas), idUsu);
+        List<TallerReparaciones.PiezaGuardada> piezas = guardado(filas, creadas);
+        taller.aplicar(imei, piezas, idUsu);
+        cerrarPantallaRota(imei, piezas, idAsignacion, idUsu);
         if (idAsignacion != null) ausencias.alRegistrar(idTec);
     }
 
@@ -68,10 +81,31 @@ public class GuardadoReparacion {
         List<FilaReparacion> conUso = filas.stream().filter(f -> !f.esSolicitud).toList();
         if (!conUso.isEmpty()) {
             FilaReparacion f = conUso.get(conUso.size() - 1);
-            taller.aplicar(imei, List.of(new TallerReparaciones.PiezaGuardada(idRep, f.idCom, f.reutilizado)), idUsu);
+            List<TallerReparaciones.PiezaGuardada> piezas = List.of(new TallerReparaciones.PiezaGuardada(idRep, f.idCom, f.reutilizado));
+            taller.aplicar(imei, piezas, idUsu);
+            cerrarPantallaRota(imei, piezas, idAsignacion, idUsu);
         }
         ausencias.alRegistrar(idTec);
         return idRep;
+    }
+
+    /** Cierre de la marca «Pantalla rota» del IMEI (spec 2026-12-23-pantalla-rota-etiqueta §3): si alguna reparación R… recién
+     *  guardada lleva una pieza de pantalla (código {@code lcd…}, nueva o reutilizada), la marca abierta pasa a CERRADA con esa
+     *  R… y queda en el log. Las G… (glass) no cierran. Va después de guardar, en la misma transacción. */
+    private void cerrarPantallaRota(String imei, List<TallerReparaciones.PiezaGuardada> piezas, String idAsignacion, int idUsu) {
+        List<TallerReparaciones.PiezaGuardada> reparaciones = piezas.stream().filter(p -> p.idRep().startsWith("R")).toList();
+        if (reparaciones.isEmpty()) return;
+        Set<Integer> pantallas = dao.idComsDePantalla(reparaciones.stream().map(TallerReparaciones.PiezaGuardada::idCom)
+                .collect(Collectors.toSet()));
+        Optional<TallerReparaciones.PiezaGuardada> conPantalla = reparaciones.stream()
+                .filter(p -> pantallas.contains(p.idCom())).findFirst();
+        if (conPantalla.isEmpty()) return;
+        String idRep = conPantalla.get().idRep();
+        Optional<MarcaPantalla> antes = pantallaRota.abierta(imei);
+        if (!pantallaRota.cerrar(imei, idRep)) return;
+        String tipo = antes.map(m -> m.tipo() == PantallaRota.ABRIR ? "rota al abrir" : "rota en glass").orElse("pantalla rota");
+        log.insertar(idUsu, "PANTALLA_ROTA", "IMEI: " + imei + ", ASIGNACION: "
+                + (idAsignacion == null ? "sin asignación" : idAsignacion) + ", " + tipo + " → cerrada por " + idRep);
     }
 
     /** «Completar» de Pulidos: cierra los pulidos y quita la marca de hoy de cada técnico (spec §17). */

@@ -46,6 +46,7 @@ DROP TABLE IF EXISTS Compra_componente;
 DROP TABLE IF EXISTS Proveedor_tipo_excluido;
 DROP TABLE IF EXISTS Proveedor_tipo;
 DROP TABLE IF EXISTS Bloque_compra;
+DROP TABLE IF EXISTS Pantalla_rota;
 DROP TABLE IF EXISTS Reparacion_borrador;
 DROP TABLE IF EXISTS Reparacion;
 DROP TABLE IF EXISTS Usuario;
@@ -242,8 +243,6 @@ CREATE TABLE Reparacion (
     ENTREGADO_AT         DATETIME     NULL,
     ENTREGADO_POR        INT          NULL,
     ID_REP_ABRIR         VARCHAR(30)  NULL COMMENT 'Solo filas AG: el R… del «Abrir» que creó su entrega (2026-10-13)',
-    PANTALLA_ROTA        ENUM('GLASS','ABRIR') NULL COMMENT 'Solo filas AG: cómo se rompió la pantalla según el técnico de glass (2026-12-21)',
-    PANTALLA_ROTA_TEC    INT          NULL COMMENT 'Solo filas AG: a quién se carga la rotura, fijado al guardar',
     ID_CLI               INT          NULL COMMENT 'Cliente con el que se cerró el trabajo (0.9.8); abierto: NULL',
     UPDATED_AT           TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (ID_REP),
@@ -252,8 +251,30 @@ CREATE TABLE Reparacion (
     CONSTRAINT Reparacion_ibfk_3 FOREIGN KEY (ID_REP_ANTERIOR) REFERENCES Reparacion(ID_REP),
     CONSTRAINT fk_rep_tec_asigna FOREIGN KEY (ID_TEC_ASIGNA)   REFERENCES Tecnico   (ID_TEC),
     CONSTRAINT fk_rep_entregado_por FOREIGN KEY (ENTREGADO_POR) REFERENCES Tecnico  (ID_TEC),
-    CONSTRAINT fk_rep_pantalla_rota_tec FOREIGN KEY (PANTALLA_ROTA_TEC) REFERENCES Tecnico (ID_TEC),
     CONSTRAINT fk_reparacion_cliente FOREIGN KEY (ID_CLI)       REFERENCES Cliente  (ID_CLI)
+);
+
+-- Marca «Pantalla rota» del IMEI (spec 2026-12-23-pantalla-rota-etiqueta): una fila por marca; las cerradas y quitadas se
+-- quedan como rastro. IMEI_ABIERTA (UNIQUE) garantiza una sola ABIERTA por IMEI. ID_REP_CIERRE = la R… que puso la pantalla.
+CREATE TABLE Pantalla_rota (
+    ID_PR          INT          NOT NULL AUTO_INCREMENT,
+    IMEI           VARCHAR(15)  NOT NULL,
+    TIPO           ENUM('GLASS','ABRIR') NOT NULL,
+    ID_TEC_CARGADO INT          NULL COMMENT 'A quién se carga la rotura, fijado al poner o cambiar la marca',
+    ID_USU_PUESTA  INT          NULL COMMENT 'Quién la puso o cambió por última vez',
+    PUESTA_AT      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    ESTADO         ENUM('ABIERTA','CERRADA','QUITADA') NOT NULL DEFAULT 'ABIERTA',
+    ID_REP_CIERRE  VARCHAR(30)  NULL,
+    CERRADA_AT     DATETIME     NULL,
+    ID_USU_QUITADA INT          NULL,
+    QUITADA_AT     DATETIME     NULL,
+    IMEI_ABIERTA   VARCHAR(15)  GENERATED ALWAYS AS (IF(ESTADO = 'ABIERTA', IMEI, NULL)) STORED,
+    PRIMARY KEY (ID_PR),
+    UNIQUE KEY uq_pantalla_rota_abierta (IMEI_ABIERTA),
+    KEY idx_pantalla_rota_imei (IMEI),
+    CONSTRAINT fk_pantalla_rota_tec    FOREIGN KEY (ID_TEC_CARGADO) REFERENCES Tecnico (ID_TEC),
+    CONSTRAINT fk_pantalla_rota_puesta FOREIGN KEY (ID_USU_PUESTA)  REFERENCES Usuario (ID_USU) ON DELETE SET NULL,
+    CONSTRAINT fk_pantalla_rota_quitada FOREIGN KEY (ID_USU_QUITADA) REFERENCES Usuario (ID_USU) ON DELETE SET NULL
 );
 
 -- Borrador del modal de reparación por componente (1:0..1 con Reparacion, entidad débil).

@@ -357,12 +357,14 @@ public class ReparacionDAO {
     }
 
     /** Marca «Pantalla rota» de una asignación de glass y a quién se carga (spec 2026-12-21-captura-taller). */
+    @Deprecated // se quita en la Task 2 (spec 2026-12-23: la marca vive en Pantalla_rota; estas columnas ya no existen)
     public record MarcaPantallaRota(@Schema(nullable = true) PantallaRota pantallaRota,
                                     @Schema(nullable = true) Integer idTecCargado) {}
 
     /** Pone (o quita, con null) la marca en una asignación de glass y fija a quién se carga: GLASS → el técnico de la
      *  asignación; ABRIR → quien firmó la entrega (NULL si no hay). No mueve UPDATED_AT. Devuelve las filas tocadas
      *  (0 si el id no es una AG… existente). */
+    @Deprecated // se quita en la Task 2 (spec 2026-12-23: la marca vive en Pantalla_rota; estas columnas ya no existen)
     public int marcarPantallaRota(String idAg, PantallaRota marca) {
         String valor = marca == null ? null : marca.name();
         return jdbc.update(
@@ -373,6 +375,7 @@ public class ReparacionDAO {
     }
 
     /** La marca de una asignación de glass; vacío si el id no es una AG… existente. */
+    @Deprecated // se quita en la Task 2 (spec 2026-12-23: la marca vive en Pantalla_rota; estas columnas ya no existen)
     public Optional<MarcaPantallaRota> getPantallaRota(String idAg) {
         List<MarcaPantallaRota> r = jdbc.query(
                 "SELECT PANTALLA_ROTA, PANTALLA_ROTA_TEC FROM Reparacion WHERE ID_REP = ? AND ID_REP LIKE 'AG%'",
@@ -390,6 +393,7 @@ public class ReparacionDAO {
      *  que el cierre de su AG, o a la vez); si no hay ninguna cerrada así, la que sigue abierta. La cota de FECHA_ASIG evita
      *  que una G sin AG propia (añadida desde la edición, guardada antes de una reasignación, o antigua) se enganche a una
      *  AG posterior del mismo técnico e IMEI. Vacío si la G no existe o no se encuentra (no editable). */
+    @Deprecated // se quita en la Task 2 (spec 2026-12-23: la marca vive en Pantalla_rota; estas columnas ya no existen)
     public Optional<String> getAsignacionGlassDe(String idRepG) {
         List<String> r = jdbc.query(
                 "SELECT ag.ID_REP FROM Reparacion g" +
@@ -400,6 +404,16 @@ public class ReparacionDAO {
                 " ORDER BY ag.FECHA_FIN IS NULL, ag.FECHA_FIN ASC, ag.ID_REP ASC LIMIT 1",
                 (rs, row) -> rs.getString(1), idRepG);
         return r.stream().findFirst();
+    }
+
+    /** Los de estos componentes que son pantalla: los de código ({@code Componente.TIPO}) que empieza por «lcd», sin mirar
+     *  mayúsculas (lo mismo que las estadísticas llaman «Pantalla», {@code Tareas.dePieza}). Cierra la marca «Pantalla rota». */
+    public Set<Integer> idComsDePantalla(Collection<Integer> idComs) {
+        if (idComs.isEmpty()) return Set.of();
+        String marcas = String.join(",", Collections.nCopies(idComs.size(), "?"));
+        return new HashSet<>(jdbc.query(
+                "SELECT ID_COM FROM Componente WHERE LOWER(TIPO) LIKE 'lcd%' AND ID_COM IN (" + marcas + ")",
+                (rs, row) -> rs.getInt(1), idComs.toArray()));
     }
 
     public Set<Integer> getIdComsYaReparados(String imei, String idRepExcluir) {

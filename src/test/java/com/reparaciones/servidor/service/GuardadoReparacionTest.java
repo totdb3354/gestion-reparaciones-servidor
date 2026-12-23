@@ -30,7 +30,7 @@ class GuardadoReparacionTest {
     private final ReparacionDAO dao = mock(ReparacionDAO.class);
     private final TallerReparaciones taller = mock(TallerReparaciones.class);
     private final AusenciaAlRegistrar ausencias = mock(AusenciaAlRegistrar.class);
-    private final GuardadoReparacion guardado = new GuardadoReparacion(dao, taller, ausencias);
+    private final GuardadoReparacion guardado = new GuardadoReparacion(dao, taller, ausencias, mock(com.reparaciones.servidor.dao.PantallaRotaDAO.class), mock(com.reparaciones.servidor.dao.LogDAO.class));
 
     private static FilaReparacion fila(int idCom, boolean reutilizado, boolean solicitud) {
         FilaReparacion f = new FilaReparacion();
@@ -75,6 +75,7 @@ class GuardadoReparacionTest {
         orden.verify(taller).bloquear(IMEI);
         orden.verify(dao).insertarCompleta(filas, IMEI, 4, null, ASIG, null);
         orden.verify(taller).aplicar(IMEI, List.of(new PiezaGuardada("R20260916_5", 131, false)), 8);
+        verify(dao).idComsDePantalla(java.util.Set.of(131)); // el cierre de «Pantalla rota» mira si es pieza lcd
         verifyNoMoreInteractions(taller, dao);
     }
 
@@ -86,6 +87,7 @@ class GuardadoReparacionTest {
         orden.verify(taller).bloquear(IMEI);
         orden.verify(dao).guardarFilaIndividual(filas, IMEI, 4, null, ASIG);
         orden.verify(taller).aplicar(IMEI, List.of(new PiezaGuardada("R20260916_5", 131, false)), 8);
+        verify(dao).idComsDePantalla(java.util.Set.of(131)); // el cierre de «Pantalla rota» mira si es pieza lcd
         verifyNoMoreInteractions(taller, dao);
     }
 

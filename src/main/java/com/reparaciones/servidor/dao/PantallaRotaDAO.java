@@ -1,0 +1,80 @@
+package com.reparaciones.servidor.dao;
+
+import com.reparaciones.servidor.model.MarcaPantalla;
+import com.reparaciones.servidor.model.PantallaRota;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+import java.util.List;
+import java.util.Optional;
+
+/** La marca «Pantalla rota» del IMEI (spec 2026-12-23-pantalla-rota-etiqueta). Una ABIERTA como mucho por IMEI (lo garantiza
+ *  la columna generada IMEI_ABIERTA, UNIQUE); las CERRADAS y QUITADAS se quedan como rastro. */
+@Repository
+public class PantallaRotaDAO {
+
+    private final JdbcTemplate jdbc;
+
+    public PantallaRotaDAO(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    /** La marca ABIERTA del IMEI, si hay. */
+    public Optional<MarcaPantalla> abierta(String imei) {
+        return jdbc.query(
+                "SELECT ID_PR, IMEI, TIPO, ID_TEC_CARGADO FROM Pantalla_rota WHERE IMEI = ? AND ESTADO = 'ABIERTA'",
+                (rs, row) -> {
+                    int tec = rs.getInt("ID_TEC_CARGADO");
+                    return new MarcaPantalla(rs.getInt("ID_PR"), rs.getString("IMEI"),
+                            PantallaRota.valueOf(rs.getString("TIPO")), rs.wasNull() ? null : tec);
+                },
+                imei).stream().findFirst();
+    }
+
+    /** A quién se carga (spec §3), a partir de la AG abierta más antigua del IMEI (la de la asignación si idRep es una AG):
+     *  GLASS → su ID_TEC; ABRIR → su ENTREGADO_POR; sin AG abierta, o ABRIR sin entrega → null. */
+    public Integer tecnicoCargado(String imei, String idRep, PantallaRota tipo) {
+        String col = tipo == PantallaRota.ABRIR ? "ENTREGADO_POR" : "ID_TEC";
+        List<Integer> r;
+        if (idRep != null && idRep.startsWith("AG")) {
+            r = jdbc.query("SELECT " + col + " FROM Reparacion WHERE ID_REP = ? AND ID_REP LIKE 'AG%'",
+                    (rs, row) -> entero(rs.getInt(1), rs.wasNull()), idRep);
+        } else {
+            r = jdbc.query("SELECT " + col + " FROM Reparacion WHERE IMEI = ? AND ID_REP LIKE 'AG%' AND FECHA_FIN IS NULL" +
+                            " ORDER BY FECHA_ASIG ASC, ID_REP ASC LIMIT 1",
+                    (rs, row) -> entero(rs.getInt(1), rs.wasNull()), imei);
+        }
+        return r.isEmpty() ? null : r.get(0);
+    }
+
+    private static Integer entero(int valor, boolean esNulo) {
+        return esNulo ? null : valor;
+    }
+
+    /** Inserta una ABIERTA o, si ya hay una, actualiza su tipo, a quién se carga, quién la puso y la hora. */
+    public void poner(String imei, PantallaRota tipo, Integer idTecCargado, int idUsu) {
+        int tocadas = jdbc.update(
+                "UPDATE Pantalla_rota SET TIPO = ?, ID_TEC_CARGADO = ?, ID_USU_PUESTA = ?, PUESTA_AT = NOW()" +
+                " WHERE IMEI = ? AND ESTADO = 'ABIERTA'",
+                tipo.name(), idTecCargado, idUsu, imei);
+        if (tocadas == 0)
+            jdbc.update("INSERT INTO Pantalla_rota (IMEI, TIPO, ID_TEC_CARGADO, ID_USU_PUESTA) VALUES (?, ?, ?, ?)",
+                    imei, tipo.name(), idTecCargado, idUsu);
+    }
+
+    /** La ABIERTA pasa a QUITADA, con quién y cuándo. true si había. */
+    public boolean quitar(String imei, int idUsu) {
+        return jdbc.update(
+                "UPDATE Pantalla_rota SET ESTADO = 'QUITADA', ID_USU_QUITADA = ?, QUITADA_AT = NOW()" +
+                " WHERE IMEI = ? AND ESTADO = 'ABIERTA'",
+                idUsu, imei) > 0;
+    }
+
+    /** La ABIERTA pasa a CERRADA por la R… que puso la pantalla. true si había. */
+    public boolean cerrar(String imei, String idRepCierre) {
+        return jdbc.update(
+                "UPDATE Pantalla_rota SET ESTADO = 'CERRADA', ID_REP_CIERRE = ?, CERRADA_AT = NOW()" +
+                " WHERE IMEI = ? AND ESTADO = 'ABIERTA'",
+                idRepCierre, imei) > 0;
+    }
+}
