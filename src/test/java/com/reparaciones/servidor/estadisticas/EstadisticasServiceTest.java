@@ -72,6 +72,34 @@ class EstadisticasServiceTest {
         verify(dao, times(3)).trabajos();
     }
 
+    private static EstadisticasService servicio(EstadisticasDAO dao) {
+        when(dao.trabajos()).thenReturn(List.of());
+        when(dao.tecnicos()).thenReturn(List.of());
+        when(dao.festivos()).thenReturn(Map.of());
+        DificultadPuntosDAO valores = mock(DificultadPuntosDAO.class);
+        when(valores.getValores()).thenReturn(Valores.v7().mapa());
+        HorarioDAO horarios = mock(HorarioDAO.class);
+        when(horarios.todos()).thenReturn(Map.of());
+        return new EstadisticasService(dao, valores, horarios, new Reloj(Instant.parse("2026-12-31T23:30:00Z")));
+    }
+
+    @Test void laFotoPideLosObjetivosDelMesDeSuReloj() {
+        EstadisticasDAO dao = mock(EstadisticasDAO.class);
+        var o = new Referencias.Objetivo(15.0, 16.0, 17.8);
+        // 23:30 UTC del 31/12 ya es enero en Madrid
+        when(dao.objetivos(YearMonth.of(2027, 1))).thenReturn(Map.of(1, o));
+        Foto f = servicio(dao).foto();
+        verify(dao).objetivos(YearMonth.of(2027, 1));
+        assertEquals(Map.of(1, o), f.objetivos());
+    }
+
+    @Test void siLosObjetivosFallanLaFotoSaleSinObjetivos() {
+        EstadisticasDAO dao = mock(EstadisticasDAO.class);
+        when(dao.objetivos(any())).thenThrow(new IllegalStateException("tabla no disponible"));
+        Foto f = assertDoesNotThrow(() -> servicio(dao).foto());
+        assertTrue(f.objetivos().isEmpty());
+    }
+
     @Test void laFotoPuntuaElGlassConLaTablaIgualada() {
         // la foto puntúa con la tabla vigente, que la igualación del día 1 deja igualada (spec 2026-12-17 §10.3)
         Map<String, Double> igualada = new HashMap<>(Valores.v7().mapa());

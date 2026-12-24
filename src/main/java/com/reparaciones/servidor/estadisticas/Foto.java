@@ -14,8 +14,8 @@ import java.util.function.Supplier;
 
 /**
  * Todo lo calculado para las estadísticas en un momento (spec §6.1): los eventos ya con reparación, puntos y hora
- * extra, por día y, para no recorrer todo el taller por cada persona, por técnico y día. Lo que no depende del periodo (ritmo del día, calibración, controles, objetivos) se guarda en
- * {@code memo} la primera vez que se pide. {@code retirada}: ya hay otra (o la invalidaron); lo que se esté adelantando
+ * extra, por día y, para no recorrer todo el taller por cada persona, por técnico y día. Lo que no depende del periodo (ritmo del día, calibración, controles) se guarda en
+ * {@code memo} la primera vez que se pide. Los objetivos del mes vienen ya hechos en el componente {@code objetivos} (leídos de Objetivo_mes). {@code retirada}: ya hay otra (o la invalidaron); lo que se esté adelantando
  * para esta en otros hilos se salta.
  */
 public record Foto(LocalDateTime calculadoA, Valores valores, Map<Integer, TecnicoEst> tecnicos, Map<LocalDate, String> festivos,
