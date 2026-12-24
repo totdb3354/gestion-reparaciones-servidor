@@ -339,7 +339,7 @@ class RendimientoServiceTest {
         var abierta = new Asignacion("A9", 1, "350000000000002", HOY.atTime(9, 0), null, TipoAsignacion.NORMAL, false, false);
         var c = s.cargaDeHoy(List.of(abierta), tecnicoDao.getAllActivos(), id -> 9.0);
         var t1 = c.total().get(1);
-        assertEquals(18.0, t1.cien(), 1e-9);              // 16 × 9 / 8
+        assertEquals(17.0 * 9 / 8, t1.cien(), 1e-9);      // su objetivo (17) × 9 / 8, no su nivel (16)
         assertEquals(1.0, t1.hecho(), 1e-9);
         assertEquals(1.14, t1.pendiente(), 1e-9);
         assertEquals(17.0 * 9 / 8, c.objetivoDia().get(1), 1e-9);
@@ -347,6 +347,18 @@ class RendimientoServiceTest {
         assertEquals(0, c.pedidos().get(1).pendiente(), 1e-9);  // la abierta no
         assertEquals(15.0 * 9 / 8, c.total().get(2).cien(), 1e-9);
         assertFalse(c.objetivoDia().containsKey(2));
+    }
+
+    @Test void sinObjetivoElCienEsSuNivelYConObjetivoEsElObjetivo() {
+        when(dao.niveles(DIC)).thenReturn(Map.of(
+                1, new RendimientoDAO.NivelGuardado(1, "TALLER", 800, 50, 16.0, false, 16.0, 16.0, null),
+                2, new RendimientoDAO.NivelGuardado(2, "TALLER", 800, 50, 15.0, false, 15.0, 15.0, 20.0)));
+        when(dao.estimacionVigente()).thenReturn(Map.of());
+        var c = s.cargaDeHoy(List.of(), tecnicoDao.getAllActivos(), id -> 4.0);
+        assertEquals(16.0 * 4 / 8, c.total().get(1).cien(), 1e-9);    // sin objetivo: su nivel
+        assertFalse(c.objetivoDia().containsKey(1));
+        assertEquals(20.0 * 4 / 8, c.total().get(2).cien(), 1e-9);    // con objetivo: el objetivo
+        assertEquals(20.0 * 4 / 8, c.objetivoDia().get(2), 1e-9);
     }
 
     @Test void unTecnicoSinNivelDelMesVaConLaMediana() {

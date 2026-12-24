@@ -460,7 +460,8 @@ public class RendimientoService {
     public record CargaHoy(Map<Integer, CargaPuntos.Fila> total, Map<Integer, CargaPuntos.Fila> pedidos,
                            Map<Integer, RendimientoDAO.NivelGuardado> niveles, Map<Integer, Double> objetivoDia) {}
 
-    /** La carga de hoy en los dos alcances (spec §5.3, §6 y §7). */
+    /** La carga de hoy en los dos alcances (spec §5.3, §6 y §7). El 100 % de cada uno es su objetivo del mes
+     *  (a escala de sus horas de hoy); sin objetivo, su nivel, o la mediana del taller si no tiene fila. */
     public CargaHoy cargaDeHoy(List<Asignacion> abiertas, List<Tecnico> tecnicos, ToDoubleFunction<Integer> horasHoy) {
         LocalDate hoy = hoy();
         Valores v = valores();
@@ -481,8 +482,11 @@ public class RendimientoService {
             RendimientoDAO.NivelGuardado n = niv.get(id);
             if (n == null && mediana <= 0)
                 throw new IllegalStateException("Sin niveles del mes ni mediana: no se puede calcular la carga en puntos");
-            cien.put(id, (n == null ? mediana : n.nivel()) * horas / HORAS_JORNADA);
-            if (n != null && n.objetivo() != null) objDia.put(id, n.objetivo() * horas / HORAS_JORNADA);
+            boolean conObjetivo = n != null && n.objetivo() != null;
+            // el 100 % es su objetivo del mes; sin objetivo (apoyo, pocas jornadas, mediana, sin fila) su nivel o la mediana
+            double base = conObjetivo ? n.objetivo() : (n == null ? mediana : n.nivel());
+            cien.put(id, base * horas / HORAS_JORNADA);
+            if (conObjetivo) objDia.put(id, n.objetivo() * horas / HORAS_JORNADA);
         }
         Set<String> conCliente = new HashSet<>(d.imeisConCliente());
         for (Asignacion a : abiertas) if (a.conCliente()) conCliente.add(a.imei());
