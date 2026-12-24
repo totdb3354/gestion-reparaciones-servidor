@@ -25,6 +25,12 @@ class MigracionObjetivoRachaTest {
                     if (!s.startsWith("USE ") && !s.startsWith("SET SESSION")) assertFalse(ESCRIBE.matcher(s).find(), f + ": " + s);
     }
 
+    @Test void laVistaPreviaCuentaTodasLasColumnasNuevas() throws Exception {
+        List<String> s = sentencias(seccion(leer(MIG), "-- 1) Vista previa"));
+        String ya = s.get(indice(s, "SELECT COUNT(*) AS columnas_ya"));
+        for (String c : COLUMNAS) assertTrue(ya.contains("'" + c + "'"), c);
+    }
+
     @Test void esAditivaYSePuedeRelanzar() throws Exception {
         List<String> s = sentencias(seccion(leer(MIG), "-- 2) Migración"));
         String alter = s.get(indice(s, "ALTER TABLE Objetivo_mes"));

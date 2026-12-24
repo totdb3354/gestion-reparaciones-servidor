@@ -107,10 +107,14 @@ public class RendimientoDAO {
      *  la 1.18.2 la tienen a NULL y la tarea de cada hora rehace el mes. */
     static final String REGLA_RACHA = "RACHA";
 
-    /** Las filas del mes ya salieron de la regla por racha (spec 2026-12-23-objetivo-por-racha §5). */
+    /** Las filas del mes ya salieron de la regla por racha y llevan los parámetros con que se calcularon (spec
+     *  2026-12-23-objetivo-por-racha §5 y §6). Filas RACHA con alguna P_ a NULL (de antes de guardarlos) no cuentan: la
+     *  tarea de cada hora rehace el mes y lo deja fijado con los parámetros vigentes. guardarNiveles escribe las cuatro P_
+     *  en todas las filas del mes (también Apoyo y quien no tiene objetivo), así que vale con mirar una. */
     public boolean hayNivelesConRacha(YearMonth mes) {
-        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM Objetivo_mes WHERE MES = ? AND REGLA = ?", Integer.class,
-                mes.toString(), REGLA_RACHA);
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM Objetivo_mes WHERE MES = ? AND REGLA = ?"
+                        + " AND P_PESO_MEDIA IS NOT NULL AND P_PESO_REF IS NOT NULL AND P_RACHA IS NOT NULL"
+                        + " AND P_MIN_EQUIPO IS NOT NULL", Integer.class, mes.toString(), REGLA_RACHA);
         return n != null && n > 0;
     }
 
@@ -227,11 +231,18 @@ public class RendimientoDAO {
                 m.getOrDefault("OBJ_MIN_OBJETIVO", (int) d.minObjetivo()));
     }
 
+    /** Los cuatro en una sola sentencia (atómica también con autocommit): el primer cálculo de un mes, que lee
+     *  {@link #parametros()} con un solo SELECT y los deja fijados para todo el mes (spec 2026-12-23-objetivo-por-racha §6),
+     *  no puede ver unos valores viejos y otros nuevos. */
     public void guardarParametros(Niveles.Parametros p) {
         double[] v = {p.pesoMedia(), p.pesoMejor(), p.minEquipo(), p.minObjetivo()};
-        for (int i = 0; i < CLAVES_OBJ.size(); i++)
-            jdbc.update("INSERT INTO Parametro (CLAVE, VALOR) VALUES (?, ?) ON DUPLICATE KEY UPDATE VALOR = VALUES(VALOR)",
-                    CLAVES_OBJ.get(i), (int) Math.round(v[i]));
+        Object[] args = new Object[2 * CLAVES_OBJ.size()];
+        for (int i = 0; i < CLAVES_OBJ.size(); i++) {
+            args[2 * i] = CLAVES_OBJ.get(i);
+            args[2 * i + 1] = (int) Math.round(v[i]);
+        }
+        jdbc.update("INSERT INTO Parametro (CLAVE, VALOR) VALUES " + String.join(", ", Collections.nCopies(CLAVES_OBJ.size(),
+                "(?, ?)")) + " ON DUPLICATE KEY UPDATE VALOR = VALUES(VALOR)", args);
     }
 
     // ── Calibración hecha este mes (spec 2026-12-22-calibracion-dias-mezclados §7) ──

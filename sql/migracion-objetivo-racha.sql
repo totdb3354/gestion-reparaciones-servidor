@@ -4,7 +4,7 @@
 -- Aditiva: catorce columnas nuevas en Objetivo_mes (las cuatro P_ guardan los parámetros con que se calculó el mes, §6)
 -- y el peso de la referencia de 20 a 25. Se puede relanzar.
 -- Antes de arrancar el servidor nuevo: él rehace el mes en curso con la regla nueva en su primera tarea de cada hora
--- (ve que las filas del mes no tienen REGLA = 'RACHA').
+-- (ve que las filas del mes no tienen REGLA = 'RACHA' con sus cuatro P_).
 -- Pasos, en orden: 1) Vista previa: COPIAR SU SALIDA AL GUION. 2) Migración. 3) Comprobación.
 -- Vuelta atrás: sql/vuelta-atras-objetivo-racha.sql.
 -- ══════════════════════════════════════════════════════════════════════════════
@@ -14,7 +14,9 @@ SET SESSION lock_wait_timeout = 10;
 -- 1) Vista previa (no cambia nada) ────────────────────────────────────────────
 SELECT CLAVE, VALOR FROM Parametro WHERE CLAVE LIKE 'OBJ\_%' ORDER BY CLAVE;   -- OBJ_PESO_MEJOR 20 o sin fila
 SELECT COUNT(*) AS columnas_ya FROM information_schema.COLUMNS
- WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Objetivo_mes' AND COLUMN_NAME IN ('RACHA','REGLA');   -- 0 la primera vez
+ WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Objetivo_mes'
+   AND COLUMN_NAME IN ('RACHA','RACHA_DESDE','RACHA_HASTA','RACHA_DIAS','SEMANA','SEMANA_DESDE','SEMANA_DIAS','REFERENCIA',
+                       'ID_TEC_MEJOR','REGLA','P_PESO_MEDIA','P_PESO_REF','P_RACHA','P_MIN_EQUIPO');   -- 0 la primera vez, 14 si ya está
 SELECT MES, PAPEL, COUNT(*) AS tecnicos, MIN(NIVEL) AS nivel_min, MAX(NIVEL) AS nivel_max, MIN(OBJETIVO) AS obj_min,
        MAX(OBJETIVO) AS obj_max, MAX(CALCULADO_AT) AS calculado
   FROM Objetivo_mes WHERE MES = DATE_FORMAT(CURDATE(), '%Y-%m') GROUP BY MES, PAPEL;   -- lo de antes, para el guion

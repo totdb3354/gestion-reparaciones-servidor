@@ -115,6 +115,25 @@ class RendimientoDAOTest {
         assertTrue(dao.hayNivelesConRacha(YearMonth.of(2026, 12)));
     }
 
+    @Test void hayNivelesConRachaSoloCuentaFilasConSusParametros() {
+        // filas RACHA con las P_ a NULL (de antes de guardarlos): el mes no está calculado y la tarea lo rehace y los fija (§6)
+        dao.hayNivelesConRacha(DIC);
+        verify(jdbc).queryForObject(argThat((String q) -> q.contains("FROM Objetivo_mes") && q.contains("REGLA = ?")
+                        && q.contains("P_PESO_MEDIA IS NOT NULL") && q.contains("P_PESO_REF IS NOT NULL")
+                        && q.contains("P_RACHA IS NOT NULL") && q.contains("P_MIN_EQUIPO IS NOT NULL")),
+                eq(Integer.class), eq("2026-12"), eq("RACHA"));
+    }
+
+    @Test void guardarParametrosEscribeLosCuatroEnUnaSolaSentencia() {
+        // atómico: el primer cálculo del mes no puede leer unos valores viejos y otros nuevos (§6)
+        dao.guardarParametros(new Niveles.Parametros(15, 30, 25, 60));
+        verify(jdbc).update(argThat((String q) -> q.startsWith("INSERT INTO Parametro (CLAVE, VALOR) VALUES (?, ?), (?, ?),"
+                        + " (?, ?), (?, ?) ON DUPLICATE KEY UPDATE VALOR = VALUES(VALOR)")),
+                eq("OBJ_PESO_MEDIA"), eq(15), eq("OBJ_PESO_MEJOR"), eq(30), eq("OBJ_MIN_EQUIPO"), eq(25),
+                eq("OBJ_MIN_OBJETIVO"), eq(60));
+        verifyNoMoreInteractions(jdbc);
+    }
+
     @Test void sinFilasDeLaReglaPorRachaNoHayNivelesConRacha() {
         when(jdbc.queryForObject(contains("REGLA = ?"), eq(Integer.class), eq("2026-12"), eq("RACHA"))).thenReturn(0);
         assertFalse(dao.hayNivelesConRacha(DIC));

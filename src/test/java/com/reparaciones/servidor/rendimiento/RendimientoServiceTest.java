@@ -239,6 +239,21 @@ class RendimientoServiceTest {
         verify(dao).guardarNiveles(eq(DIC), anyList(), anyMap(), eq(NUEVOS));
     }
 
+    @Test void laVistaPreviaCalculaConLosValoresEditadosAunqueElMesTengaLosSuyos() {
+        // protección: la vista previa no lee los parámetros del mes; con ellos (racha de 20) saldría racha 16 y objetivo 16
+        unMesDeBaterias();
+        when(dao.parametrosDelMes(DIC)).thenReturn(Optional.of(DEL_MES));
+        when(dao.parametros()).thenReturn(DEL_MES);
+        when(dao.niveles(DIC)).thenReturn(Map.of(1, new RendimientoDAO.NivelGuardado(1, "TALLER", 320, 20, 16.0, false,
+                null, null, 16.0, 16.0, null, null, 20, null, null, null, null, null, 10.0, 25.0, 20, 60)));
+        var conSesenta = s.previaObjetivos(new VistasRendimiento.Objetivos(10, 25, 60, 60)).get(0);
+        assertNull(conSesenta.racha());                              // 60 jornadas seguidas: el mes no las tiene
+        assertEquals(16.0, conSesenta.objetivoActual(), 1e-9);
+        var conVeinte = s.previaObjetivos(new VistasRendimiento.Objetivos(10, 25, 60, 20)).get(0);
+        assertEquals(16.0, conVeinte.racha(), 1e-9);
+        verify(dao, never()).parametrosDelMes(any());
+    }
+
     @Test void cambiarObjetivosNoRehaceElMes() {
         s.cambiarObjetivos(new VistasRendimiento.Objetivos(15, 30, 25, 60), 1);
         verify(dao).guardarParametros(NUEVOS);

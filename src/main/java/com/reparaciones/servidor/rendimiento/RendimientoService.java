@@ -379,7 +379,7 @@ public class RendimientoService {
      *  mes: Parametro CALIBRACION_MES, que se apunta al terminar), igualación de glass (una vez al mes y solo con el mes ya
      *  calibrado, para medir con la tabla nueva), aviso a la foto de las estadísticas y rehacer el mes si la tabla pudo cambiar,
      *  y estimación del día si falta. También rehace el mes si no hay niveles, quedó por rehacer ({@link #apuntarRehacer()}) o
-     *  sus niveles son de la regla de antes de la racha (sin REGLA = 'RACHA').
+     *  sus niveles son de la regla de antes de la racha (sin REGLA = 'RACHA') o no tienen sus parámetros guardados (§6).
      *  Si la calibración falla, ni se apunta ni se iguala: las dos se reintentan en una hora. Nunca lanza. */
     public void tareaHoraria() {
         YearMonth mes = YearMonth.from(hoy());
@@ -430,8 +430,9 @@ public class RendimientoService {
         }
     }
 
-    /** Los niveles del mes ya son de la regla por racha (spec 2026-12-23-objetivo-por-racha §5: al desplegar se rehace el mes
-     *  en curso). Si no se puede leer, se rehace: mejor rehacer de más que dejar el mes con la regla vieja. */
+    /** Los niveles del mes ya son de la regla por racha y tienen sus parámetros fijados (spec 2026-12-23-objetivo-por-racha
+     *  §5 y §6: al desplegar se rehace el mes en curso). Si no se puede leer, se rehace: mejor rehacer de más que dejar el mes
+     *  con la regla vieja. */
     private boolean conRacha(YearMonth mes) {
         try {
             return dao.hayNivelesConRacha(mes);
