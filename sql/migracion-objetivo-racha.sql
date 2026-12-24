@@ -17,6 +17,17 @@ SELECT COUNT(*) AS columnas_ya FROM information_schema.COLUMNS
 SELECT MES, PAPEL, COUNT(*) AS tecnicos, MIN(NIVEL) AS nivel_min, MAX(NIVEL) AS nivel_max, MIN(OBJETIVO) AS obj_min,
        MAX(OBJETIVO) AS obj_max, MAX(CALCULADO_AT) AS calculado
   FROM Objetivo_mes WHERE MES = DATE_FORMAT(CURDATE(), '%Y-%m') GROUP BY MES, PAPEL;   -- lo de antes, para el guion
+-- Valores que la pestaña Objetivos no admite (pesos 0-100 y juntos menos de 100, racha de 5 a 120 jornadas, equipo de 1 a
+-- 250). El peso de la referencia se cuenta ya con el paso de 20 a 25 de esta migración; sin fila, el valor de partida.
+-- Si sale alguna fila, corregir el valor antes: si no, la pestaña Objetivos no deja guardar.
+SELECT * FROM (
+  SELECT COALESCE((SELECT VALOR FROM Parametro WHERE CLAVE = 'OBJ_PESO_MEDIA'), 10) AS peso_media,
+         COALESCE(NULLIF((SELECT VALOR FROM Parametro WHERE CLAVE = 'OBJ_PESO_MEJOR'), 20), 25) AS peso_mejor_tras_migrar
+) p WHERE peso_media + peso_mejor_tras_migrar >= 100 OR peso_media NOT BETWEEN 0 AND 100
+       OR peso_mejor_tras_migrar NOT BETWEEN 0 AND 100;   -- ninguna fila
+SELECT CLAVE, VALOR FROM Parametro
+ WHERE (CLAVE = 'OBJ_MIN_OBJETIVO' AND VALOR NOT BETWEEN 5 AND 120)
+    OR (CLAVE = 'OBJ_MIN_EQUIPO' AND VALOR NOT BETWEEN 1 AND 250);   -- ninguna fila
 
 -- 2) Migración ────────────────────────────────────────────────────────────────
 ALTER TABLE Objetivo_mes ADD COLUMN IF NOT EXISTS RACHA DECIMAL(5,2) NULL AFTER OBJETIVO,

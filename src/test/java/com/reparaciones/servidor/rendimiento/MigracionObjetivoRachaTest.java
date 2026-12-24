@@ -2,7 +2,11 @@ package com.reparaciones.servidor.rendimiento;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static com.reparaciones.servidor.rendimiento.MigracionCargaPuntosTest.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -46,5 +50,44 @@ class MigracionObjetivoRachaTest {
         String tabla = crear.substring(crear.indexOf("CREATE TABLE Objetivo_mes"));
         tabla = tabla.substring(0, tabla.indexOf(");"));
         for (String c : COLUMNAS) assertTrue(tabla.contains(c + " "), c);
+    }
+
+    @Test void crearBdTieneLasColumnasNuevasConLosMismosTiposQueLaMigracion() throws Exception {
+        List<String> s = sentencias(seccion(leer(MIG), "-- 2) Migración"));
+        Map<String, String> enMigracion = new HashMap<>();
+        Matcher m = Pattern.compile("ADD COLUMN IF NOT EXISTS (\\w+) (.+?) (?:NOT )?NULL").matcher(s.get(indice(s, "ALTER TABLE Objetivo_mes")));
+        while (m.find()) enMigracion.put(m.group(1), m.group(2).trim().replaceAll("\\s+", " "));
+        String crear = leer("crear_bd.sql");
+        String tabla = crear.substring(crear.indexOf("CREATE TABLE Objetivo_mes"));
+        tabla = tabla.substring(0, tabla.indexOf(");"));
+        Map<String, String> enCrear = new HashMap<>();
+        Matcher c = Pattern.compile("(?m)^\\s*(\\w+)\\s+(.+?)\\s+(?:NOT )?NULL\\b").matcher(tabla);
+        while (c.find()) enCrear.put(c.group(1), c.group(2).trim().replaceAll("\\s+", " "));
+        for (String col : COLUMNAS) {
+            assertNotNull(enMigracion.get(col), "migración: " + col);
+            assertEquals(enMigracion.get(col), enCrear.get(col), col);
+        }
+    }
+
+    @Test void crearBdArrancaElPesoDeLaReferenciaEn25() throws Exception {
+        String crear = leer("crear_bd.sql");
+        assertTrue(crear.contains("('OBJ_PESO_MEJOR', 25)"), "OBJ_PESO_MEJOR de partida");
+        assertFalse(crear.contains("('OBJ_PESO_MEJOR', 20)"));
+        assertEquals(25, (int) Niveles.Parametros.porDefecto().pesoMejor());   // el mismo que el servidor sin fila
+    }
+
+    @Test void laVistaPreviaAvisaDeLosValoresQueLaPestanaObjetivosNoAdmite() throws Exception {
+        String previa = String.join("\n", sentencias(seccion(leer(MIG), "-- 1) Vista previa")));
+        assertTrue(previa.contains("peso_media + peso_mejor_tras_migrar >= 100"), previa);
+        assertTrue(previa.contains("NULLIF((SELECT VALOR FROM Parametro WHERE CLAVE = 'OBJ_PESO_MEJOR'), 20), 25)"), previa);
+        assertTrue(previa.contains("CLAVE = 'OBJ_MIN_OBJETIVO' AND VALOR NOT BETWEEN 5 AND 120"), previa);
+        assertTrue(previa.contains("CLAVE = 'OBJ_MIN_EQUIPO' AND VALOR NOT BETWEEN 1 AND 250"), previa);
+    }
+
+    @Test void laVueltaAtrasPidePararElServidorNuevoAntesDeBorrarElMes() throws Exception {
+        String cabecera = leer(VUELTA);
+        cabecera = cabecera.substring(0, cabecera.indexOf("USE gestion_reparaciones"));
+        assertTrue(cabecera.contains("PARAR el servidor NUEVO"), cabecera);
+        assertTrue(cabecera.indexOf("PARAR") < cabecera.indexOf("Arrancar la 1.18.2"), cabecera);
     }
 }
