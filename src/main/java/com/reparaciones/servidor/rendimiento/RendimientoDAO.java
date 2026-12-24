@@ -89,10 +89,14 @@ public class RendimientoDAO {
         return n != null && n > 0;
     }
 
+    /** REGLA de las filas de Objetivo_mes calculadas con la regla por racha (spec 2026-12-23-objetivo-por-racha §5): las de
+     *  la 1.18.2 la tienen a NULL y la tarea de cada hora rehace el mes. */
+    static final String REGLA_RACHA = "RACHA";
+
     /** Las filas del mes ya salieron de la regla por racha (spec 2026-12-23-objetivo-por-racha §5). */
     public boolean hayNivelesConRacha(YearMonth mes) {
-        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM Objetivo_mes WHERE MES = ? AND REGLA = 'RACHA'", Integer.class,
-                mes.toString());
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM Objetivo_mes WHERE MES = ? AND REGLA = ?", Integer.class,
+                mes.toString(), REGLA_RACHA);
         return n != null && n > 0;
     }
 
@@ -123,7 +127,7 @@ public class RendimientoDAO {
                     ra == null ? null : ra.media(), ra == null ? null : fecha(ra.desde()), ra == null ? null : fecha(ra.hasta()),
                     ra == null ? null : ra.dias(),
                     se == null ? null : se.media(), se == null ? null : fecha(se.desde()), se == null ? null : se.dias(),
-                    n.referencia(), n.idMejor(), "RACHA");
+                    n.referencia(), n.idMejor(), REGLA_RACHA);
         }
     }
 

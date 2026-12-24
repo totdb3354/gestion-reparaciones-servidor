@@ -172,6 +172,48 @@ class NivelesTest {
         assertEquals(20.0, n.objetivo(), 1e-9);
     }
 
+    @Test void siLaMejorSemanaDelMejorQuedaPorDebajoDeSuRachaLaReferenciaEsSuRacha() {
+        // Racha de 20 jornadas de jueves a miércoles: los dos días fuertes del principio y los tres del final caen en semanas
+        // que completan días flojos, así que ninguna semana válida (4 días o más) llega a la racha.
+        //   semana 1: 2, 2, 2, 40, 40 → 17,2 · semanas 2-4: 20 · semana 5: 40, 40, 40, 2, 2 → 24,8
+        //   racha (jue de la 1 a mié de la 5) = (5 × 40 + 15 × 20) ÷ 20 = 25 (la única ventana con los cinco días a 40)
+        // (24,8 + 25) ÷ 2 = 24,9 < 25: la referencia no baja de la racha.
+        double[] medias = {2, 2, 2, 40, 40, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 40, 40, 40, 2, 2};
+        List<Rachas.Dia> l = new ArrayList<>();
+        LocalDate x = LocalDate.of(2026, 7, 6);
+        for (double m : medias) {
+            while (x.getDayOfWeek().getValue() > 5) x = x.plusDays(1);
+            l.add(new Rachas.Dia(x, m, 1.0));
+            x = x.plusDays(1);
+        }
+        var n = de(Niveles.calcular(Map.of(1, r(20, 90)), Map.of(1, l), Map.of(1, Papel.TALLER), P), 1);
+        assertEquals(25.0, n.racha().media(), 1e-9);
+        assertEquals(24.8, n.semana().media(), 1e-9);            // la mejor semana válida, por debajo de su racha
+        assertEquals(1, n.idMejor());
+        assertEquals(25.0, n.referencia(), 1e-9);                 // max((24,8 + 25) ÷ 2, 25)
+        assertEquals(25.0, n.objetivo(), 1e-9);                   // ni la media ni la referencia pasan de su racha
+    }
+
+    @Test void unaSemanaCortadaPorElPrincipioDelAnoSoloCuentaSusDiasDentroYNoVale() {
+        // el año del nivel de septiembre de 2028 empieza el miércoles 01/09/2027: de la semana del 30/08 solo entran
+        // miércoles, jueves y viernes (3 días), aunque el lunes y el martes también trabajó, y muy fuerte
+        YearMonth mes = YearMonth.of(2028, 9);
+        LocalDate desde = Niveles.desde(mes), lunes = desde.with(java.time.DayOfWeek.MONDAY);
+        assertEquals(java.time.DayOfWeek.WEDNESDAY, desde.getDayOfWeek());
+        List<Evento> ev = new ArrayList<>();
+        for (int i = 0; i < 5; i++) ev.add(e(1, lunes.plusDays(i).atTime(10, 0), 30.0, false));        // semana cortada
+        for (int i = 0; i < 5; i++) ev.add(e(1, lunes.plusWeeks(1).plusDays(i).atTime(10, 0), 10.0, false));
+        var dias = Rachas.dias(ev, TALLER, desde, Niveles.hasta(mes), DiasAusente.NINGUNO).get(1);
+        assertEquals(8, dias.size());
+        assertEquals(desde, dias.get(0).dia());                   // el lunes y el martes, fuera
+        var s = Rachas.mejorSemana(dias).orElseThrow();
+        assertEquals(lunes.plusWeeks(1), s.desde());              // la cortada (3 días) no cuenta: gana la floja entera
+        assertEquals(5, s.dias());
+        // con el año empezando el lunes, la misma semana sí cuenta y gana
+        var entera = Rachas.dias(ev, TALLER, lunes, Niveles.hasta(mes), DiasAusente.NINGUNO).get(1);
+        assertEquals(lunes, Rachas.mejorSemana(entera).orElseThrow().desde());
+    }
+
     @Test void conMenosDeSesentaJornadasTieneObjetivoPeroNoMueveElEquipo() {
         Map<Integer, List<Rachas.Dia>> d = Map.of(1, serie(15, 18.0, 80), 2, serie(23, 30.0, 30));
         Map<Integer, Niveles.Ritmo> rit = Map.of(1, new Niveles.Ritmo(15 * 80 + 18 * 5, 85, 0, 0),

@@ -46,8 +46,15 @@ class RendimientoDAOTest {
     }
 
     @Test void hayNivelesConRachaMiraLaRegla() {
-        when(jdbc.queryForObject(contains("REGLA = 'RACHA'"), eq(Integer.class), eq("2026-12"))).thenReturn(3);
+        when(jdbc.queryForObject(contains("REGLA = ?"), eq(Integer.class), eq("2026-12"), eq("RACHA"))).thenReturn(3);
         assertTrue(dao.hayNivelesConRacha(YearMonth.of(2026, 12)));
+    }
+
+    @Test void sinFilasDeLaReglaPorRachaNoHayNivelesConRacha() {
+        when(jdbc.queryForObject(contains("REGLA = ?"), eq(Integer.class), eq("2026-12"), eq("RACHA"))).thenReturn(0);
+        assertFalse(dao.hayNivelesConRacha(DIC));
+        when(jdbc.queryForObject(contains("REGLA = ?"), eq(Integer.class), eq("2026-12"), eq("RACHA"))).thenReturn(null);
+        assertFalse(dao.hayNivelesConRacha(DIC));
     }
 
     @Test void laEstimacionDelErpNoPisaLaPuestaAMano() {
