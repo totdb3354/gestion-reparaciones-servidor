@@ -22,7 +22,7 @@ public record Foto(LocalDateTime calculadoA, Valores valores, Map<Integer, Tecni
                    Jornadas.Horarios horarios, Calendario calendario, NavigableMap<LocalDate, List<Evento>> porDia,
                    Map<Integer, NavigableMap<LocalDate, List<Evento>>> porTecnico,
                    Tareas.Resultado limpieza, Map<String, Object> memo,
-                   AtomicBoolean retirada) {
+                   AtomicBoolean retirada, Map<Integer, Referencias.Objetivo> objetivos) {
 
     private static final NavigableMap<LocalDate, List<Evento>> SIN_EVENTOS = Collections.emptyNavigableMap();
     /** Lo que cada hilo está calculando en {@link #memo} (para no esperarse a sí mismo). */
@@ -30,6 +30,12 @@ public record Foto(LocalDateTime calculadoA, Valores valores, Map<Integer, Tecni
 
     public static Foto construir(LocalDateTime ahora, List<FilaTrabajo> filas, List<TecnicoEst> tecnicos,
                                  Map<LocalDate, String> festivos, Map<Integer, Periodos> periodos, Valores v) {
+        return construir(ahora, filas, tecnicos, festivos, periodos, v, Map.of());
+    }
+
+    public static Foto construir(LocalDateTime ahora, List<FilaTrabajo> filas, List<TecnicoEst> tecnicos,
+                                 Map<LocalDate, String> festivos, Map<Integer, Periodos> periodos, Valores v,
+                                 Map<Integer, Referencias.Objetivo> objetivos) {
         Map<Integer, TecnicoEst> tec = new LinkedHashMap<>();
         for (TecnicoEst t : tecnicos) tec.put(t.idTec(), t);
         List<FilaTrabajo> validas = new ArrayList<>(filas.size());
@@ -56,7 +62,13 @@ public record Foto(LocalDateTime calculadoA, Valores valores, Map<Integer, Tecni
         Calendario cal = new Calendario(ahora.toLocalDate(), porDia.keySet());
         return new Foto(ahora, v, Collections.unmodifiableMap(tec), Map.copyOf(festivos), h, cal,
                 Collections.unmodifiableNavigableMap(porDia), Collections.unmodifiableMap(porTecnico), r,
-                new ConcurrentHashMap<>(), new AtomicBoolean());
+                new ConcurrentHashMap<>(), new AtomicBoolean(), Map.copyOf(objetivos));
+    }
+
+    /** Una copia con otros objetivos guardados y una memoria vacía (la de esta foto no se comparte). */
+    public Foto conObjetivos(Map<Integer, Referencias.Objetivo> otros) {
+        return new Foto(calculadoA, valores, tecnicos, festivos, horarios, calendario, porDia, porTecnico, limpieza,
+                new ConcurrentHashMap<>(), new AtomicBoolean(), Map.copyOf(otros));
     }
 
     /** Ya no es la foto que se sirve. Solo sirve para que no se adelante trabajo para ella; lo que se pida se calcula igual. */

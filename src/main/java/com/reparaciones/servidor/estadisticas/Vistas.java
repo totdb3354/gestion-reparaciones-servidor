@@ -41,7 +41,7 @@ public final class Vistas {
     public record PeriodoVista(String id, String tipo, String etiqueta, LocalDate desde, LocalDate hasta, boolean enCurso,
                                boolean incompleto, List<FestivoVista> festivos, int laborables, double minJornadas) {}
     @Schema(name = "EstObjetivo")
-    public record ObjetivoVista(double nivel, double resto, double objetivo, boolean mantener) {}
+    public record ObjetivoVista(double nivel, double racha, double objetivo) {}
     @Schema(name = "EstFilaTecnico")
     public record FilaTec(int idTec, String nombre, String papel, Kpi kpi, Kpi referencia, ObjetivoVista objetivo, @Schema(nullable = true) String color,
                           @Schema(nullable = true) Boolean cumple, @Schema(nullable = true) List<Double> tendencia) {}
@@ -109,7 +109,7 @@ public final class Vistas {
     }
 
     private static ObjetivoVista ov(Optional<Referencias.Objetivo> o) {
-        return o.map(x -> new ObjetivoVista(x.nivel(), x.resto(), x.objetivo(), x.mantener())).orElse(null);
+        return o.map(x -> new ObjetivoVista(x.nivel(), x.racha(), x.objetivo())).orElse(null);
     }
 
     private static FilaTec fila(Foto f, TecnicoEst t, Kpi k, Kpi ref, Calendario.Tipo tipo, boolean conTendencia) {
@@ -172,8 +172,6 @@ public final class Vistas {
         piezas.put(RitmoDelDia.CLAVE, () -> RitmoDelDia.calcular(f));
         piezas.put(Calibracion.CLAVE, () -> Calibracion.calcular(f));
         piezas.put(Anotacion.CLAVE, () -> Anotacion.calcular(f));
-        for (TecnicoEst t : f.tecnicos().values())
-            if (t.papel().cuentaEnEquipo()) piezas.put(Referencias.claveObjetivo(t.idTec()), () -> Referencias.objetivo(f, t.idTec()));
         List<Future<?>> mandadas = new ArrayList<>();
         piezas.forEach((clave, calculo) -> {
             if (f.memo().containsKey(clave)) return;

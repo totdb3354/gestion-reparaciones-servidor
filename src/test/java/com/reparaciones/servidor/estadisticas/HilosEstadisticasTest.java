@@ -19,8 +19,8 @@ import static org.mockito.Mockito.mock;
 /** Las piezas de la foto se adelantan en pocos hilos propios, sin repetir lo hecho y sin trabajar para una foto vieja. */
 class HilosEstadisticasTest {
 
-    /** Lo que adelanta {@link Vistas#empezarPiezas} con la foto de {@link VistasTest}: 4 piezas y el objetivo de A, B y G. */
-    static final List<String> PIEZAS = List.of("controles", "ritmo", "calibracion", "anotacion", "objetivo:1", "objetivo:2", "objetivo:4");
+    /** Lo que adelanta {@link Vistas#empezarPiezas} con la foto de {@link VistasTest}: 4 piezas (el objetivo ya es una consulta a un mapa). */
+    static final List<String> PIEZAS = List.of("controles", "ritmo", "calibracion", "anotacion");
 
     static Set<Thread> hilosPropios() {
         return Thread.getAllStackTraces().keySet().stream()

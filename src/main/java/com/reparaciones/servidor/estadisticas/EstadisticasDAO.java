@@ -2,10 +2,13 @@ package com.reparaciones.servidor.estadisticas;
 
 import com.reparaciones.servidor.util.Jornada;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.stereotype.Repository;
 
 import java.sql.Timestamp;
 import java.time.LocalDate;
+import java.time.YearMonth;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +21,16 @@ public class EstadisticasDAO {
     private final JdbcTemplate jdbc;
 
     public EstadisticasDAO(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+
+    /** Objetivos del mes con su nivel y su racha (spec 2026-12-23-objetivo-por-racha §7). Sin objetivo, no sale. */
+    public Map<Integer, Referencias.Objetivo> objetivos(YearMonth mes) {
+        Map<Integer, Referencias.Objetivo> out = new HashMap<>();
+        jdbc.query("SELECT ID_TEC, NIVEL, RACHA, OBJETIVO FROM Objetivo_mes WHERE MES = ? AND OBJETIVO IS NOT NULL"
+                        + " AND RACHA IS NOT NULL",
+                (RowCallbackHandler) rs -> out.put(rs.getInt("ID_TEC"), new Referencias.Objetivo(rs.getDouble("NIVEL"),
+                        rs.getDouble("RACHA"), rs.getDouble("OBJETIVO"))), mes.toString());
+        return out;
+    }
 
     public List<FilaTrabajo> trabajos() {
         Timestamp desde = Timestamp.from(Calendario.INICIO.atStartOfDay(Jornada.MADRID).toInstant());

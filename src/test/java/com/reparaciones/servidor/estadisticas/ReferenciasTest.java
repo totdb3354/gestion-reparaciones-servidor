@@ -27,74 +27,29 @@ class ReferenciasTest {
         return foto(AHORA, List.of(A, B, P), f);
     }
 
-    @Test void elObjetivoEsLaMitadDelCaminoHastaElRestoDeSuGrupo() {
-        Foto f = dosRitmos();
-        var a = Referencias.objetivo(f, 1).orElseThrow();
-        assertEquals(a.resto(), 2 * a.nivel(), 1e-9);
-        assertEquals(1.5 * a.nivel(), a.objetivo(), 1e-9);
-        assertFalse(a.mantener());
-        var b = Referencias.objetivo(f, 2).orElseThrow();
-        assertTrue(b.mantener());
-        assertEquals(b.nivel(), b.objetivo(), 1e-9);
-        assertTrue(Referencias.objetivo(f, 3).isEmpty());          // el apoyo no tiene objetivo de ritmo
+    /** dosRitmos con objetivos guardados: A (id 1) nivel 15, objetivo 17,8; B (id 2) nivel 10, objetivo 11; el apoyo
+     *  (id 3) con una fila que no debe usarse. */
+    static Foto conObjetivos() {
+        return dosRitmos().conObjetivos(java.util.Map.of(1, new Referencias.Objetivo(15.0, 16.0, 17.8),
+                2, new Referencias.Objetivo(10.0, 10.5, 11.0), 3, new Referencias.Objetivo(5.0, 5.0, 6.0)));
     }
 
-    @Test void elRestoEsElRestoDelTallerConLosDeGlassDentro() {
-        // A hace 10 baterías al día y G 12 cristales, los mismos días durante 6 meses. Antes G (cristal) no tenía a nadie de
-        // su papel y se quedaba sin objetivo; ahora los dos son del Taller y cada uno se compara con el otro. Con la tabla v7,
-        // G va más lento por jornada que A (12 × 0,625 = 7,5 frente a 10), así que A «mantiene» y G sube hacia A.
-        List<FilaTrabajo> f = new ArrayList<>(baterias(1, DESDE, HASTA, 10));
-        for (LocalDate d = DESDE; !d.isAfter(HASTA); d = d.plusDays(1)) {
-            if (d.getDayOfWeek().getValue() > 5) continue;
-            for (int k = 0; k < 12; k++) f.add(fila('G', 4, imeiNuevo(), d.atTime(9, 0).plusMinutes(30L * k), "gi14negra", null));
-        }
-        Foto foto = foto(AHORA, List.of(A, G), f);
-        var a = Referencias.objetivo(foto, 1).orElseThrow();
-        var g = Referencias.objetivo(foto, 4).orElseThrow();
-        assertTrue(a.mantener());
-        assertFalse(g.mantener());
-        assertEquals(a.nivel(), g.resto(), 1e-9);                 // el resto de G es A
-        assertEquals(g.nivel(), a.resto(), 1e-9);
-        assertEquals((g.nivel() + a.nivel()) / 2, g.objetivo(), 1e-9);
+    @Test void elObjetivoEsElGuardadoDelMesYSoloDelEquipo() {
+        Foto f = conObjetivos();
+        assertEquals(new Referencias.Objetivo(15.0, 16.0, 17.8), Referencias.objetivo(f, 1).orElseThrow());
+        assertTrue(Referencias.objetivo(f, 3).isEmpty());             // el apoyo no tiene objetivo de ritmo
+        assertTrue(Referencias.objetivo(dosRitmos(), 1).isEmpty());   // sin fila guardada: sin objetivo
     }
 
-    @Test void elRestoEsLoQueDanLosIndicadoresDelRestoDelTaller() {
-        // el resto se suma de los 6 meses de cada uno: tiene que dar lo mismo que los indicadores del ámbito del resto,
-        // también con un horario de mañanas y con horas extra por medio
-        List<FilaTrabajo> f = new ArrayList<>(baterias(1, DESDE, HASTA, 8));
-        f.addAll(baterias(2, DESDE, HASTA, 16));
-        f.addAll(baterias(3, DESDE, HASTA, 2));
-        for (LocalDate d = DESDE; !d.isAfter(HASTA); d = d.plusDays(1)) {
-            if (d.getDayOfWeek().getValue() > 5) continue;
-            for (int k = 0; k < 12; k++) f.add(fila('G', 4, imeiNuevo(), d.atTime(9, 0).plusMinutes(30L * k), "gi14negra", null));
-            if (d.getDayOfWeek().getValue() == 5) f.add(r(2, imeiNuevo(), d.atTime(20, 0), "chai13"));   // hora extra
-        }
-        Foto foto = foto(AHORA, List.of(A, B, P, G), f, java.util.Map.of(),
-                java.util.Map.of(4, new com.reparaciones.servidor.util.Periodos(List.of(new com.reparaciones.servidor.util.Periodos.Periodo(
-                        LocalDate.of(2026, 1, 1), RitmoCalibracionAnotacionTest.manana())))));
-        var seis = Indicadores.Seleccion.de(foto.calendario().seisMeses());
-        for (int id : List.of(1, 2, 4)) {
-            var resto = new java.util.HashSet<>(Set.of(1, 2, 4));
-            resto.remove(id);
-            Kpi k = Indicadores.kpi(foto, new Ambito("resto", "", Ambito.Tipo.GRUPO, resto, "taller"), seis);
-            assertEquals(k.puntosPorJornada(), Referencias.objetivo(foto, id).orElseThrow().resto(), 1e-9);
-        }
-    }
-
-    @Test void sinVeinteJornadasNoHayObjetivo() {
-        var f = foto(AHORA, List.of(A, B), new ArrayList<>(baterias(1, LocalDate.of(2026, 12, 1), HASTA, 8)) {{
-            addAll(baterias(2, LocalDate.of(2026, 12, 1), HASTA, 8)); }});
-        assertTrue(Referencias.objetivo(f, 1).isEmpty());
-    }
-
-    @Test void colorFrenteAlObjetivo() {
-        Foto f = dosRitmos();
+    @Test void colorFrenteAlObjetivoYAlNivelGuardados() {
+        Foto f = conObjetivos();
         var semana = f.calendario().de(Calendario.Tipo.SEMANA).get(1);
-        Kpi kB = Indicadores.kpi(f, Indicadores.tecnico(f, 2), Indicadores.Seleccion.de(semana));
-        assertEquals("bueno", Referencias.color(f, 2, kB, Calendario.Tipo.SEMANA));
         Kpi kA = Indicadores.kpi(f, Indicadores.tecnico(f, 1), Indicadores.Seleccion.de(semana));
-        assertNull(Referencias.color(f, 1, kA, Calendario.Tipo.SEMANA));   // en su nivel: ni verde ni rojo
+        Kpi kB = Indicadores.kpi(f, Indicadores.tecnico(f, 2), Indicadores.Seleccion.de(semana));
+        assertEquals("malo", Referencias.color(f, 1, kA, Calendario.Tipo.SEMANA));
+        assertEquals("bueno", Referencias.color(f, 2, kB, Calendario.Tipo.SEMANA));
         assertNull(Referencias.color(f, 2, kB, Calendario.Tipo.DIA));       // un día, sin colores
+        assertNull(Referencias.color(dosRitmos(), 2, kB, Calendario.Tipo.SEMANA));   // sin objetivo, sin color
     }
 
     @Test void destacableConUnaSemanaMala() {

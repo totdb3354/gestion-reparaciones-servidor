@@ -6,6 +6,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static com.reparaciones.servidor.estadisticas.Fabrica.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -27,7 +28,9 @@ class VistasTest {
         f.addAll(baterias(4, LocalDate.of(2026, 6, 22), LocalDate.of(2026, 12, 14), 10));      // G no trabaja hoy
         f.addAll(baterias(5, LocalDate.of(2026, 12, 14), LocalDate.of(2026, 12, 15), 2));
         f.add(r(1, imeiNuevo(), LocalDateTime.of(2026, 12, 12, 10, 0), "bati13"));             // sábado: horas extra
-        return Fabrica.foto(AHORA, List.of(A, B, P, G, Y), f);
+        return Fabrica.foto(AHORA, List.of(A, B, P, G, Y), f).conObjetivos(Map.of(
+                1, new Referencias.Objetivo(9.0, 9.5, 10.0), 2, new Referencias.Objetivo(12.0, 12.5, 13.0),
+                4, new Referencias.Objetivo(10.0, 10.5, 11.0)));
     }
 
     @Test void periodos() {
@@ -102,7 +105,8 @@ class VistasTest {
         List<FilaTrabajo> f = new ArrayList<>();
         f.addAll(baterias(1, LocalDate.of(2026, 6, 22), LocalDate.of(2026, 12, 15), 9));
         f.addAll(baterias(6, LocalDate.of(2026, 6, 22), LocalDate.of(2026, 11, 20), 6));
-        Foto con = Fabrica.foto(AHORA, List.of(A, X, Z), f);
+        Foto con = Fabrica.foto(AHORA, List.of(A, X, Z), f).conObjetivos(Map.of(
+                1, new Referencias.Objetivo(9.0, 9.5, 10.0), 6, new Referencias.Objetivo(6.0, 6.0, 6.5)));
         var d = Vistas.dia(con, LocalDate.of(2026, 12, 15)).orElseThrow();
         assertFalse(d.sinTrabajo().contains("Técnico X"), d.sinTrabajo().toString());
         assertFalse(d.sinTrabajo().contains("Técnico Z"));
