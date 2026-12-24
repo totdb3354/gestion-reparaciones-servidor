@@ -136,6 +136,7 @@ class DificultadControllerTest {
         RendimientoDAO rDao = mock(RendimientoDAO.class);
         when(rDao.parametros()).thenReturn(Niveles.Parametros.porDefecto());
         when(rDao.hayNiveles(any())).thenReturn(true);
+        when(rDao.hayNivelesConRacha(any())).thenReturn(true);   // el mes ya está con la regla por racha
         when(rDao.hayIgualacion(any())).thenReturn(true);
         when(rDao.calibracionIntentada(any())).thenReturn(true);
         doThrow(new RuntimeException("sin base")).doNothing().when(rDao).guardarNiveles(any(), any(), any());
