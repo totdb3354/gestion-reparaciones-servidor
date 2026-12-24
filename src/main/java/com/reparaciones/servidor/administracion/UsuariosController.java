@@ -226,7 +226,7 @@ public class UsuariosController {
         logDao.insertar(principal.getIdUsu(), "PAPEL_ESTADISTICA", "ID_USU: " + idUsu + ", NOMBRE: " + e.nombre()
                 + ", ANTES: " + antes + ", DESPUES: " + nuevo.name());
         try {
-            rendimiento.rehacerMes(java.time.YearMonth.from(rendimiento.hoy()));
+            rendimiento.rehacerMesDesdePeticion(java.time.YearMonth.from(rendimiento.hoy()));
         } catch (RuntimeException x) {
             // el papel ya está guardado; el mes queda por rehacer y lo rehace la tarea de cada hora
             log.warn("No se pudo rehacer el mes tras cambiar el papel", x);

@@ -542,6 +542,81 @@ class RendimientoServiceTest {
         assertEquals(1, maximo.get(), "nunca dos guardarNiveles a la vez");
     }
 
+    // ── Peticiones que rehacen el mes: no esperan al cerrojo más de unos segundos (spec 2026-12-23-objetivo-por-racha §5) ──
+
+    @Test void unaPeticionNoEsperaAlRehacerDeLaTareaYDejaElMesPendiente() throws Exception {
+        // la tarea de cada hora se queda dentro de guardarNiveles hasta que la soltamos; la petición no la espera
+        mesYaHecho();
+        s.esperaPeticionMs = 100;
+        var dentro = new java.util.concurrent.CountDownLatch(1);
+        var soltar = new java.util.concurrent.CountDownLatch(1);
+        var entradas = new java.util.concurrent.atomic.AtomicInteger();
+        doAnswer(inv -> {
+            if (entradas.incrementAndGet() == 1) { dentro.countDown(); soltar.await(); }
+            return null;
+        }).when(dao).guardarNiveles(any(), any(), any());
+        var pool = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            var tarea = pool.submit(() -> s.rehacerMes(DIC));
+            assertTrue(dentro.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            long t0 = System.nanoTime();
+            assertFalse(s.rehacerMesDesdePeticion(DIC));
+            long ms = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
+            assertTrue(ms < 2000, "la petición esperó " + ms + " ms");
+            assertEquals(1, entradas.get());                      // la petición no rehízo nada
+            soltar.countDown();
+            tarea.get(10, java.util.concurrent.TimeUnit.SECONDS);
+        } finally {
+            soltar.countDown();
+            pool.shutdownNow();
+        }
+        // el mes quedó por rehacer: la siguiente tarea de cada hora lo rehace aunque ya haya niveles, y solo una vez
+        s.tareaHoraria();
+        assertEquals(2, entradas.get());
+        s.tareaHoraria();
+        assertEquals(2, entradas.get());
+    }
+
+    @Test void unaPeticionConElCerrojoLibreRehaceElMesEnElMomento() {
+        mesYaHecho();
+        assertTrue(s.rehacerMesDesdePeticion(DIC));
+        verify(dao).guardarNiveles(eq(DIC), anyList(), anyMap());
+        assertFalse(s.rehacerLock.isLocked());
+        s.tareaHoraria();                                          // no quedó pendiente
+        verify(dao, times(1)).guardarNiveles(any(), any(), any());
+    }
+
+    @Test void unaPeticionDesdeElHiloQueYaTieneElCerrojoRehaceIgual() {
+        s.rehacerLock.lock();                                       // reentrante, como la tarea de cada hora
+        try {
+            assertTrue(s.rehacerMesDesdePeticion(DIC));
+        } finally {
+            s.rehacerLock.unlock();
+        }
+        verify(dao).guardarNiveles(eq(DIC), anyList(), anyMap());
+        assertFalse(s.rehacerLock.isLocked());
+    }
+
+    @Test void siLaPeticionFallaElMesQuedaPendienteYLaExcepcionSigue() {
+        mesYaHecho();
+        doThrow(new RuntimeException("sin base")).doNothing().when(dao).guardarNiveles(any(), any(), any());
+        assertThrows(RuntimeException.class, () -> s.rehacerMesDesdePeticion(DIC));
+        assertFalse(s.rehacerLock.isLocked());
+        s.tareaHoraria();
+        verify(dao, times(2)).guardarNiveles(eq(DIC), any(), anyMap());
+    }
+
+    @Test void unaPeticionInterrumpidaDejaElMesPendienteYConservaLaInterrupcion() {
+        mesYaHecho();
+        Thread.currentThread().interrupt();
+        boolean hecho = s.rehacerMesDesdePeticion(DIC);
+        assertTrue(Thread.interrupted());                           // la interrupción sigue (y aquí se limpia)
+        assertFalse(hecho);
+        verify(dao, never()).guardarNiveles(any(), any(), any());
+        s.tareaHoraria();
+        verify(dao, times(1)).guardarNiveles(eq(DIC), any(), anyMap());
+    }
+
     // ── Mes por rehacer (un rehacerMes que falla se reintenta en la tarea de cada hora) ──
 
     /** Niveles, igualación (el setUp) y estimación de hoy ya hechos. */

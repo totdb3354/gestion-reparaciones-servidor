@@ -22,6 +22,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.sql.Timestamp;
 import java.time.*;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -69,6 +70,10 @@ public class RendimientoService {
      *  dejar Objetivo_mes desfasado. Este servicio no es {@code @Transactional}: la transacción de {@code guardarNiveles} se
      *  confirma dentro de {@code rehacerMes}, así que el cerrojo la envuelve entera. Reentrante (la tarea de cada hora lo llama). */
     final ReentrantLock rehacerLock = new ReentrantLock();
+    /** Lo más que una petición espera al cerrojo de rehacerMes ({@link #rehacerMesDesdePeticion}): si otro rehacer (la tarea
+     *  de cada hora, otra petición) sigue dentro, el mes queda para la tarea de cada hora (spec 2026-12-23-objetivo-por-racha
+     *  §5: el límite de 15 s por petición no se sube). Los tests lo bajan. */
+    long esperaPeticionMs = 3000;
 
     @Autowired
     public RendimientoService(RendimientoDAO dao, DificultadPuntosDAO puntosDao, HorarioDAO horarioDao,
@@ -168,12 +173,15 @@ public class RendimientoService {
     public List<Niveles.Nivel> rehacerMes(YearMonth mes) {
         rehacerLock.lock();
         try {
+            long t0 = System.nanoTime();
             Medidas m = medidas(mes);
             List<Niveles.Nivel> niveles = Niveles.calcular(m.ritmos(), m.dias(), papeles(), dao.parametros());
             dao.guardarNiveles(mes, niveles, m.ritmos());
             serie.set(Map.entry(mes, m.dias()));   // después de guardar: la vista previa no mezcla una serie nueva con filas viejas
             invalidar();
             estadisticas.invalidar();
+            log.info("Rendimiento: mes {} rehecho en {} ms ({} técnicos, {} días leídos)", mes,
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0), niveles.size(), diasLeidos(m.dias()));
             return niveles;
         } catch (RuntimeException e) {
             apuntarRehacer();
@@ -181,6 +189,37 @@ public class RendimientoService {
         } finally {
             rehacerLock.unlock();
         }
+    }
+
+    /** {@link #rehacerMes} para las peticiones (puntos, días que no viene, grupo): espera el cerrojo como mucho
+     *  {@link #esperaPeticionMs}. Si otro rehacer sigue dentro, no espera más: el mes queda por rehacer
+     *  ({@link #apuntarRehacer()}), lo rehace la siguiente tarea de cada hora, y devuelve false. Si el rehacer falla, como
+     *  rehacerMes: el mes queda por rehacer y la excepción sigue hacia quien llamó. La tarea de cada hora sí espera. */
+    public boolean rehacerMesDesdePeticion(YearMonth mes) {
+        boolean dentro;
+        try {
+            dentro = rehacerLock.tryLock(esperaPeticionMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            dentro = false;
+        }
+        if (!dentro) {
+            log.info("Rendimiento: otro rehacer del mes {} sigue en marcha; lo rehace la tarea de cada hora", mes);
+            apuntarRehacer();
+            return false;
+        }
+        try {
+            rehacerMes(mes);   // reentrante: ya tiene el cerrojo
+            return true;
+        } finally {
+            rehacerLock.unlock();
+        }
+    }
+
+    private static int diasLeidos(Map<Integer, List<Rachas.Dia>> dias) {
+        int n = 0;
+        for (List<Rachas.Dia> l : dias.values()) n += l.size();
+        return n;
     }
 
     /** El mes en curso queda por rehacer: lo rehace la siguiente tarea de cada hora. Vale para un rehacerMes que falla o que
@@ -759,7 +798,8 @@ public class RendimientoService {
         }
         if (det.length() == 0) return;
         logDao.insertar(idUsu, "PUNTOS_FILA", det.toString());
-        rehacerMes(YearMonth.from(hoy()));   // si falla, los valores quedan guardados y el mes queda por rehacer (tarea de cada hora)
+        // si otro rehacer sigue dentro, o si falla, los valores quedan guardados y el mes queda por rehacer (tarea de cada hora)
+        rehacerMesDesdePeticion(YearMonth.from(hoy()));
     }
 
     private static void anotar(StringBuilder det, String clave, String antes, String despues) {
@@ -877,7 +917,9 @@ public class RendimientoService {
     private Map<Integer, List<Rachas.Dia>> serieDe(YearMonth mes) {
         var s = serie.get();
         if (s != null && s.getKey().equals(mes)) return s.getValue();
+        long t0 = System.nanoTime();
         Map<Integer, List<Rachas.Dia>> dias = medidas(mes).dias();
+        log.info("Rendimiento: serie del mes {} leída en {} ms", mes, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0));
         serie.compareAndSet(s, Map.entry(mes, dias));
         return dias;
     }

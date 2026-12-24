@@ -129,7 +129,7 @@ public class AusenciaController {
         logDao.insertar(principal.getIdUsu(), "AUSENCIA", det.toString());
         if (Stream.concat(nuevos.stream(), quitados.stream()).anyMatch(d -> d.isBefore(hoy))) {
             try {
-                rendimiento.rehacerMes(YearMonth.from(hoy));   // un día pasado cambia jornadas (spec §7); también invalida la vista
+                rendimiento.rehacerMesDesdePeticion(YearMonth.from(hoy));   // un día pasado cambia jornadas (spec §7); también invalida la vista
             } catch (RuntimeException ex) {
                 log.warn("Días que no viene: no se pudo rehacer el mes; lo hará la tarea de cada hora", ex);
             }

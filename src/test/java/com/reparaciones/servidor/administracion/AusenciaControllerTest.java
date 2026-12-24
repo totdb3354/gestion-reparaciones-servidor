@@ -132,7 +132,7 @@ class AusenciaControllerTest {
                 List.of(LocalDate.of(2026, 12, 17)), 1);
         verify(logDao).insertar(1, "AUSENCIA",
                 "marcó que Técnico A no viene del 23/12 al 28/12 (3 días); quitó que Técnico A no viene el 17/12");
-        verify(rendimiento).rehacerMes(YearMonth.of(2026, 12));
+        verify(rendimiento).rehacerMesDesdePeticion(YearMonth.of(2026, 12));
     }
 
     @Test void sinCambiosNoEscribeNada() throws Exception {
@@ -141,7 +141,7 @@ class AusenciaControllerTest {
                 .content("{\"marcar\":[\"2026-12-22\"],\"quitar\":[\"2026-12-23\"]}")).andExpect(status().isNoContent());
         verify(ausenciaDao, never()).cambiar(anyInt(), any(), any(), anyInt());
         verifyNoInteractions(logDao);
-        verify(rendimiento, never()).rehacerMes(any());
+        verify(rendimiento, never()).rehacerMesDesdePeticion(any());
     }
 
     private org.springframework.test.web.servlet.ResultActions ponerCon(String token, String cuerpo) throws Exception {
@@ -173,15 +173,15 @@ class AusenciaControllerTest {
     @Test void soloHaciaDelanteNoRehaceElMes() throws Exception {
         ponerCon(rendimiento(), "{\"marcar\":[\"2026-12-22\"],\"quitar\":[]}").andExpect(status().isNoContent());
         verify(logDao).insertar(1, "AUSENCIA", "marcó que Técnico A no viene el 22/12");
-        verify(rendimiento, never()).rehacerMes(any());
+        verify(rendimiento, never()).rehacerMesDesdePeticion(any());
     }
 
     @Test void siRehacerElMesFallaLoMarcadoQuedaGuardado() throws Exception {
-        when(rendimiento.rehacerMes(any())).thenThrow(new RuntimeException("sin base"));
+        when(rendimiento.rehacerMesDesdePeticion(any())).thenThrow(new RuntimeException("sin base"));
         ponerCon(rendimiento(), "{\"marcar\":[\"2026-12-16\"],\"quitar\":[]}").andExpect(status().isNoContent());
         verify(ausenciaDao).cambiar(21, List.of(LocalDate.of(2026, 12, 16)), List.of(), 1);
         verify(logDao).insertar(1, "AUSENCIA", "marcó que Técnico A no viene el 16/12");
-        verify(rendimiento).rehacerMes(YearMonth.of(2026, 12));
+        verify(rendimiento).rehacerMesDesdePeticion(YearMonth.of(2026, 12));
     }
 
     @Test void elAdminTambienEntra() throws Exception {

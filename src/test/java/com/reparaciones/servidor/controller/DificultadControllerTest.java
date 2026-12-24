@@ -99,7 +99,7 @@ class DificultadControllerTest {
         verify(dao).actualizar("bateria", 2.0);
         verify(dao).actualizar("revision", 0.25);
         verify(dao, never()).actualizar(eq("glass"), anyDouble());
-        verify(rendimiento).rehacerMes(java.time.YearMonth.of(2026, 12));
+        verify(rendimiento).rehacerMesDesdePeticion(java.time.YearMonth.of(2026, 12));
     }
 
     @Test void glassMarcoYLaserQuedanAManoPorqueLosIgualaElErp() {
@@ -119,7 +119,7 @@ class DificultadControllerTest {
         orden.verify(valores).guardar(anyList(), eq(1));
         orden.verify(dao).actualizar("bateria", 2.0);
         orden.verify(logDao).insertar(eq(1), eq("EDITAR_PUNTOS"), anyString());
-        orden.verify(rendimiento).rehacerMes(YearMonth.of(2026, 12));
+        orden.verify(rendimiento).rehacerMesDesdePeticion(YearMonth.of(2026, 12));
     }
 
     @Test void laTransaccionEsLaDelGuardadoEnReadCommittedYElControladorNoTieneNinguna() throws Exception {
@@ -212,7 +212,7 @@ class DificultadControllerTest {
         orden.verify(dao).fijarAMano("glass", 0.625);
         orden.verify(logDao).insertar(eq(1), eq("EDITAR_PUNTOS"), anyString());
         orden.verify(est).invalidar();
-        orden.verify(rendimiento).rehacerMes(YearMonth.of(2026, 12));
+        orden.verify(rendimiento).rehacerMesDesdePeticion(YearMonth.of(2026, 12));
     }
 
     @Test void siElRegistroFallaNoAvisaNiRehaceElMes() {

@@ -68,6 +68,38 @@ class RendimientoCambiosTest {
         orden.verify(estadisticas).invalidar();
     }
 
+    @Test void conOtroRehacerEnMarchaLosPuntosSeGuardanYElMesQuedaParaLaTareaDeCadaHora() throws Exception {
+        // otro hilo (la tarea de cada hora) tiene el cerrojo: la petición no lo espera más que esperaPeticionMs
+        s.esperaPeticionMs = 100;
+        var cogido = new java.util.concurrent.CountDownLatch(1);
+        var soltar = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            pool.submit(() -> {
+                s.rehacerLock.lock();
+                try { cogido.countDown(); soltar.await(); } finally { s.rehacerLock.unlock(); }
+                return null;
+            });
+            assertTrue(cogido.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            long t0 = System.nanoTime();
+            assertDoesNotThrow(() -> s.cambiarPuntos(List.of(new VistasRendimiento.CambioValor("glass", 0.7)), 7));
+            assertTrue(System.nanoTime() - t0 < java.util.concurrent.TimeUnit.SECONDS.toNanos(2));
+        } finally {
+            soltar.countDown();
+            pool.shutdownNow();
+        }
+        verify(puntosDao).fijarAMano("glass", 0.7);
+        verify(logDao).insertar(7, "PUNTOS_FILA", "glass: 0,625 -> 0,7 (a mano)");
+        verify(dao, never()).guardarNiveles(any(), any(), any());
+        when(dao.hayNiveles(DIC)).thenReturn(true);
+        when(dao.hayNivelesConRacha(DIC)).thenReturn(true);
+        when(dao.hayIgualacion(DIC)).thenReturn(true);
+        when(dao.calibracionIntentada(DIC)).thenReturn(true);
+        when(dao.estimacionCalculadaEl()).thenReturn(HOY);
+        s.tareaHoraria();
+        verify(dao).guardarNiveles(eq(DIC), anyList(), anyMap());
+    }
+
     @Test void siCambiarPuntosFallaAMediasLaFotoSeAvisaYElMesQuedaPorRehacer() {
         doThrow(new RuntimeException("caída")).when(puntosDao).fijarAMano(eq("marco"), anyDouble());
         assertThrows(RuntimeException.class, () -> s.cambiarPuntos(List.of(new VistasRendimiento.CambioValor("glass", 0.7),
