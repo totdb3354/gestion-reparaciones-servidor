@@ -1,7 +1,11 @@
 package com.reparaciones.servidor.service;
 
+import com.reparaciones.servidor.dao.LogDAO;
+import com.reparaciones.servidor.dao.PantallaRotaDAO;
 import com.reparaciones.servidor.dao.ReparacionDAO;
 import com.reparaciones.servidor.model.FilaReparacion;
+import com.reparaciones.servidor.model.MarcaPantalla;
+import com.reparaciones.servidor.model.PantallaRota;
 import com.reparaciones.servidor.nsys.AvisoTaller;
 import com.reparaciones.servidor.nsys.TallerDAO;
 import com.reparaciones.servidor.nsys.TallerReparaciones;
@@ -15,6 +19,8 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.function.Supplier;
 
 /** Las escrituras del formulario de reparación con el SKU del taller (spec 0.9.21, pieza 2, §2.1 y §2.3): la reparación y lo
@@ -40,11 +46,16 @@ public class GuardadoReparacion {
     private final ReparacionDAO dao;
     private final TallerReparaciones taller;
     private final AusenciaAlRegistrar ausencias;
+    private final PantallaRotaDAO pantallaRota;
+    private final LogDAO log;
 
-    public GuardadoReparacion(ReparacionDAO dao, TallerReparaciones taller, AusenciaAlRegistrar ausencias) {
+    public GuardadoReparacion(ReparacionDAO dao, TallerReparaciones taller, AusenciaAlRegistrar ausencias,
+                              PantallaRotaDAO pantallaRota, LogDAO log) {
         this.dao = dao;
         this.taller = taller;
         this.ausencias = ausencias;
+        this.pantallaRota = pantallaRota;
+        this.log = log;
     }
 
     /** «Terminar asignación» y las filas nuevas de «Guardar cambios»: un guardado, en el orden de sus filas. Con asignación,
@@ -55,7 +66,9 @@ public class GuardadoReparacion {
                                  String idAsignacion, String categoria, int idUsu) {
         taller.bloquear(imei);
         List<String> creadas = dao.insertarCompleta(filas, imei, idTec, idRepAnterior, idAsignacion, categoria);
-        taller.aplicar(imei, guardado(filas, creadas), idUsu);
+        List<TallerReparaciones.PiezaGuardada> piezas = guardado(filas, creadas);
+        taller.aplicar(imei, piezas, idUsu);
+        cerrarPantallaRota(imei, piezas, idAsignacion, idUsu);
         if (idAsignacion != null) ausencias.alRegistrar(idTec);
     }
 
@@ -68,10 +81,32 @@ public class GuardadoReparacion {
         List<FilaReparacion> conUso = filas.stream().filter(f -> !f.esSolicitud).toList();
         if (!conUso.isEmpty()) {
             FilaReparacion f = conUso.get(conUso.size() - 1);
-            taller.aplicar(imei, List.of(new TallerReparaciones.PiezaGuardada(idRep, f.idCom, f.reutilizado)), idUsu);
+            List<TallerReparaciones.PiezaGuardada> piezas = List.of(new TallerReparaciones.PiezaGuardada(idRep, f.idCom, f.reutilizado));
+            taller.aplicar(imei, piezas, idUsu);
+            cerrarPantallaRota(imei, piezas, idAsignacion, idUsu);
         }
         ausencias.alRegistrar(idTec);
         return idRep;
+    }
+
+    /** Cierre de la marca «Pantalla rota» del IMEI (spec 2026-12-23-pantalla-rota-etiqueta §3): si alguna reparación R… recién
+     *  guardada lleva una pieza de pantalla (código {@code lcd…}, nueva o reutilizada), la marca abierta pasa a CERRADA con esa
+     *  R… y queda en el log. Las G… (glass) no cierran. Va después de guardar, en la misma transacción. */
+    private void cerrarPantallaRota(String imei, List<TallerReparaciones.PiezaGuardada> piezas, String idAsignacion, int idUsu) {
+        List<TallerReparaciones.PiezaGuardada> reparaciones = piezas.stream().filter(p -> p.idRep().startsWith("R")).toList();
+        if (reparaciones.isEmpty()) return;
+        Optional<MarcaPantalla> antes = pantallaRota.abierta(imei);
+        if (antes.isEmpty()) return;   // lo normal: sin marca no hace falta ni mirar las piezas
+        Set<Integer> pantallas = dao.idComsDePantalla(reparaciones.stream().map(TallerReparaciones.PiezaGuardada::idCom)
+                .collect(Collectors.toSet()));
+        Optional<TallerReparaciones.PiezaGuardada> conPantalla = reparaciones.stream()
+                .filter(p -> pantallas.contains(p.idCom())).findFirst();
+        if (conPantalla.isEmpty()) return;
+        String idRep = conPantalla.get().idRep();
+        if (!pantallaRota.cerrar(imei, idRep)) return;
+        String tipo = antes.get().tipo() == PantallaRota.ABRIR ? "rota al abrir" : "rota en glass";
+        log.insertar(idUsu, "PANTALLA_ROTA", "IMEI: " + imei + ", ASIGNACION: "
+                + (idAsignacion == null ? "sin asignación" : idAsignacion) + ", " + tipo + " → cerrada por " + idRep);
     }
 
     /** «Completar» de Pulidos: cierra los pulidos y quita la marca de hoy de cada técnico (spec §17). */
@@ -86,34 +121,42 @@ public class GuardadoReparacion {
     public void editarReparacion(String idRep, int idComNuevo, boolean esReutilizadoNuevo, String observacionNueva,
                                  int nNuevas, LocalDateTime updatedAt, int idUsu) {
         // El error que da dao.editarReparacion con una R… que no existe: el EmptyResultDataAccessException de su queryForObject
-        boolean existe = bloquear(idRep, () -> new EmptyResultDataAccessException("Reparación no encontrada: " + idRep, 1));
+        Optional<String> imeiBloqueado = bloquear(idRep, () -> new EmptyResultDataAccessException("Reparación no encontrada: " + idRep, 1));
+        boolean existe = imeiBloqueado.isPresent();
         Optional<TallerDAO.PiezaDeReparacion> antes = existe ? taller.pieza(idRep) : Optional.empty();
         dao.editarReparacion(idRep, idComNuevo, esReutilizadoNuevo, observacionNueva, nNuevas, updatedAt);
         antes.ifPresent(a -> taller.editar(a, new TallerReparaciones.PiezaGuardada(idRep, idComNuevo, esReutilizadoNuevo), idUsu));
+        // Si la pieza CAMBIA a una pantalla, cierra la marca «Pantalla rota» del IMEI como al guardar (spec 2026-12-23 §3);
+        // editar solo la observación, la cantidad o el reutilizado de una fila que ya era lcd no la cierra
+        boolean cambiaDeComponente = antes.map(a -> a.idCom() != idComNuevo).orElse(true);
+        if (existe && idComNuevo > 0 && cambiaDeComponente) {
+            cerrarPantallaRota(imeiBloqueado.get(),
+                    List.of(new TallerReparaciones.PiezaGuardada(idRep, idComNuevo, esReutilizadoNuevo)), null, idUsu);
+        }
     }
 
     /** Borrar una reparación: primero se deshace lo suyo en el móvil. */
     @Transactional
     public void eliminar(String idRep, int idUsu) {
-        if (bloquear(idRep, () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Recurso no encontrado: " + idRep)))
+        if (bloquear(idRep, () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Recurso no encontrado: " + idRep)).isPresent())
             taller.deshacer(idRep, AvisoTaller.Causa.BORRADA, idUsu);
         dao.eliminar(idRep);
     }
 
     /** Los candados de una R… al editarla o borrarla, en el orden de las altas: su IMEI leído antes, fuera de la transacción;
      *  el móvil; y la fila de la R…, que tiene que seguir siendo de ese móvil.
-     *  @return true si la R… existe y es del móvil bloqueado; false si no existe (con su hueco ya bloqueado, nadie la crea
+     *  @return el IMEI de la R… si existe y es del móvil bloqueado; vacío si no existe (con su hueco ya bloqueado, nadie la crea
      *          hasta el commit): sin taller, y el DAO da después el error de siempre
      *  @throws RuntimeException {@code comoSiNoExistiera} si la R… ya no es la que se leyó (se borró y su ID lo cogió otra de
      *          otro móvil, o apareció, entre la lectura y el candado): no se toca nada, porque coger ahora el candado de ese
      *          móvil sería al revés que las altas */
-    private boolean bloquear(String idRep, Supplier<RuntimeException> comoSiNoExistiera) {
+    private Optional<String> bloquear(String idRep, Supplier<RuntimeException> comoSiNoExistiera) {
         Optional<String> imei = dao.imeiDe(idRep);
         imei.ifPresent(taller::bloquear);
         Optional<String> conLaFila = dao.bloquearReparacion(idRep);
-        if (conLaFila.isEmpty()) return false;
+        if (conLaFila.isEmpty()) return Optional.empty();
         if (!conLaFila.equals(imei)) throw comoSiNoExistiera.get();
-        return true;
+        return conLaFila;
     }
 
     /** Cada reparación creada con su fila: el DAO crea una por fila con uso real, en su orden. Si no hay tantas como filas

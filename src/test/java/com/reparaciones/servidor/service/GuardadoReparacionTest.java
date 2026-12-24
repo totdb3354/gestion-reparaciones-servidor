@@ -30,7 +30,7 @@ class GuardadoReparacionTest {
     private final ReparacionDAO dao = mock(ReparacionDAO.class);
     private final TallerReparaciones taller = mock(TallerReparaciones.class);
     private final AusenciaAlRegistrar ausencias = mock(AusenciaAlRegistrar.class);
-    private final GuardadoReparacion guardado = new GuardadoReparacion(dao, taller, ausencias);
+    private final GuardadoReparacion guardado = new GuardadoReparacion(dao, taller, ausencias, mock(com.reparaciones.servidor.dao.PantallaRotaDAO.class), mock(com.reparaciones.servidor.dao.LogDAO.class));
 
     private static FilaReparacion fila(int idCom, boolean reutilizado, boolean solicitud) {
         FilaReparacion f = new FilaReparacion();

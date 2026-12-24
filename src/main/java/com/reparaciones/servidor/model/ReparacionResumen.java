@@ -52,6 +52,8 @@ public class ReparacionResumen {
     @Schema(nullable = true) private Integer       glassEntregadoPor;        // A: id de quién la selló (firma)
     @Schema(nullable = true) private String        glassTecnicoNombre;       // A: dueño actual de esa AG
     private boolean       normalAbierta;            // AG: hay reparación normal abierta en el IMEI (alguien arriba debe entregar)
+    /** La marca «Pantalla rota» abierta del IMEI (spec 2026-12-23); null sin marca o en las listas que no la traen. */
+    @Schema(nullable = true) private PantallaRota  pantallaRota;
     @Schema(nullable = true) private String        normalTecnicoNombre;      // AG: dueño de esa normal (la más antigua)
 
     // 0.9.21 (spec «Descripción completa donde pone «Modelo»» §2.3): la capacidad del espejo de NSYS y el color que vale (lo del
@@ -161,6 +163,8 @@ public class ReparacionResumen {
     public void          setGlassTecnicoNombre(String v)           { this.glassTecnicoNombre = v; }
     public boolean       isNormalAbierta()                         { return normalAbierta; }
     public void          setNormalAbierta(boolean v)               { this.normalAbierta = v; }
+    public PantallaRota  getPantallaRota()                         { return pantallaRota; }
+    public void          setPantallaRota(PantallaRota v)           { this.pantallaRota = v; }
     public String        getNormalTecnicoNombre()                  { return normalTecnicoNombre; }
     public void          setNormalTecnicoNombre(String v)          { this.normalTecnicoNombre = v; }
     public String        getCapacidad()                            { return capacidad; }

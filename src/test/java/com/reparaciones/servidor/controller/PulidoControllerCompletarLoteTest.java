@@ -31,7 +31,7 @@ class PulidoControllerCompletarLoteTest {
     private final ReparacionDAO dao = mock(ReparacionDAO.class);
     private final LogDAO logDao = mock(LogDAO.class);
     private final PulidoController ctl = new PulidoController(dao, logDao, mock(TelefonoDAO.class), mock(ModeloNsys.class),
-            mock(DescripcionMovil.class), new GuardadoReparacion(dao, mock(TallerReparaciones.class), mock(AusenciaAlRegistrar.class)));
+            mock(DescripcionMovil.class), new GuardadoReparacion(dao, mock(TallerReparaciones.class), mock(AusenciaAlRegistrar.class), mock(com.reparaciones.servidor.dao.PantallaRotaDAO.class), mock(com.reparaciones.servidor.dao.LogDAO.class)));
 
     @Test void elTecnicoYElSupertecnicoCompletanConSuFicha() {
         ctl.completarLote(new PulidoController.LoteRequest(IDS), new UsuarioPrincipal(8, "tecnico_n", "x", "TECNICO", 4));

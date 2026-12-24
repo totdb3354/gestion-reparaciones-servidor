@@ -15,6 +15,7 @@ Tablas (generado con grep el 2026-09-14):
 - `Envio`
 - `Envio_Telefono`
 - `Reparacion`
+- `Pantalla_rota` (1.18.3: la marca «Pantalla rota» del IMEI, una fila por marca: `TIPO` `GLASS`/`ABRIR`, `ID_TEC_CARGADO` a quién se carga, `ESTADO` `ABIERTA`/`CERRADA`/`QUITADA` con quién y cuándo; `IMEI_ABIERTA` UNIQUE garantiza una abierta por IMEI; `ID_REP_CIERRE` la `R…` que puso la pantalla. Spec raíz 2026-12-23-pantalla-rota-etiqueta; ver `sql/migracion-captura-taller.sql`)
 - `Reparacion_borrador`
 - `Proveedor`
 - `Lote`

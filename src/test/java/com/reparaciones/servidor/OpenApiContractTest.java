@@ -838,6 +838,26 @@ class OpenApiContractTest {
         assertEquals("[\"TALLER\",\"APOYO\"]", esquemas.path("UsuariosPapelRequest").path("properties").path("papel").path("enum").toString());
     }
 
+    /** «Pantalla rota» como etiqueta del IMEI (spec 2026-12-23): una sola ruta PUT y el campo en el resumen. */
+    @Test void elContratoPublicaLaPantallaRota() throws Exception {
+        String token = jwtUtil.generateToken(new UsuarioPrincipal(1, "admin", "", "ADMIN", null));
+        var res = mvc.perform(get("/v3/api-docs").header("Authorization", "Bearer " + token)).andReturn().getResponse();
+        assertEquals(200, res.getStatus());
+        JsonNode doc = JSON.readTree(res.getContentAsString());
+        JsonNode paths = doc.get("paths");
+        JsonNode esquemas = doc.path("components").path("schemas");
+        JsonNode ruta = paths.path("/api/reparaciones/asignaciones/{idRep}/pantalla-rota");
+        assertTrue(ruta.has("put"), "falta PUT de la asignación");
+        assertFalse(ruta.has("patch"), "sigue el PATCH del 21/12");
+        assertFalse(ruta.has("get"), "sigue el GET del 21/12");
+        assertFalse(paths.has("/api/reparaciones/{idRep}/pantalla-rota"), "siguen las rutas …/{idRep}/pantalla-rota del 21/12");
+        assertNullable(esquemas, "ReparacionPantallaRotaRequest", "tipo");
+        assertNullable(esquemas, "ReparacionResumen", "pantallaRota");
+        assertEquals("[\"GLASS\",\"ABRIR\"]",
+                esquemas.path("ReparacionResumen").path("properties").path("pantallaRota").path("enum").toString());
+        assertFalse(esquemas.has("ReparacionPantallaRotaVista"), "sigue la vista del 21/12");
+    }
+
     @Test void lasRutasRetiradasYaNoExisten() throws Exception {
         String token = jwtUtil.generateToken(new UsuarioPrincipal(1, "admin", "", "ADMIN", null));
         var res = mvc.perform(get("/v3/api-docs").header("Authorization", "Bearer " + token)).andReturn().getResponse();
