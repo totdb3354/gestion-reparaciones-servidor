@@ -26,7 +26,16 @@ public class RendimientoDAO {
     public record Fila(FilaTrabajo fila, boolean conCliente) {}
 
     public record NivelGuardado(int idTec, String papel, double puntos, double jornadas, double nivel, boolean usaMediana,
-                                Double mediaGrupo, Double mejorGrupo, Double objetivo) {}
+                                Double mediaGrupo, Double mejorGrupo, Double objetivo,
+                                Double racha, LocalDate rachaDesde, LocalDate rachaHasta, Integer rachaDias,
+                                Double semana, LocalDate semanaDesde, Integer semanaDias, Double referencia, Integer idMejor) {
+        /** Para quien no necesita racha ni semana: pruebas y la carga del panel. */
+        public NivelGuardado(int idTec, String papel, double puntos, double jornadas, double nivel, boolean usaMediana,
+                             Double mediaGrupo, Double mejorGrupo, Double objetivo) {
+            this(idTec, papel, puntos, jornadas, nivel, usaMediana, mediaGrupo, mejorGrupo, objetivo,
+                    null, null, null, null, null, null, null, null, null);
+        }
+    }
 
     public record FilaEstimacion(TipoAsignacion tipo, double puntos, Double puntosErp, boolean aMano, Integer casos) {}
 
@@ -80,25 +89,55 @@ public class RendimientoDAO {
         return n != null && n > 0;
     }
 
+    /** Las filas del mes ya salieron de la regla por racha (spec 2026-12-23-objetivo-por-racha §5). */
+    public boolean hayNivelesConRacha(YearMonth mes) {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM Objetivo_mes WHERE MES = ? AND REGLA = 'RACHA'", Integer.class,
+                mes.toString());
+        return n != null && n > 0;
+    }
+
+    private static java.sql.Date fecha(LocalDate d) { return d == null ? null : java.sql.Date.valueOf(d); }
+
+    private static LocalDate fecha(java.sql.ResultSet rs, String col) throws java.sql.SQLException {
+        java.sql.Date d = rs.getDate(col);
+        return d == null ? null : d.toLocalDate();
+    }
+
+    private static Integer entero(java.sql.ResultSet rs, String col) throws java.sql.SQLException {
+        Object o = rs.getObject(col);
+        return o == null ? null : rs.getInt(col);
+    }
+
     @Transactional
     public void guardarNiveles(YearMonth mes, List<Niveles.Nivel> niveles, Map<Integer, Niveles.Ritmo> ritmos) {
         jdbc.update("DELETE FROM Objetivo_mes WHERE MES = ?", mes.toString());
         for (Niveles.Nivel n : niveles) {
             Niveles.Ritmo r = ritmos.getOrDefault(n.idTec(), new Niveles.Ritmo(0, 0, 0, 0));
+            Rachas.Tramo ra = n.racha(), se = n.semana();
             jdbc.update("INSERT INTO Objetivo_mes (MES, ID_TEC, PAPEL, PUNTOS, JORNADAS, NIVEL, USA_MEDIANA, MEDIA_GRUPO,"
-                            + " MEJOR_GRUPO, OBJETIVO, CALCULADO_AT) VALUES (?,?,?,?,?,?,?,?,?,?,NOW())",
+                            + " MEJOR_GRUPO, OBJETIVO, RACHA, RACHA_DESDE, RACHA_HASTA, RACHA_DIAS, SEMANA, SEMANA_DESDE,"
+                            + " SEMANA_DIAS, REFERENCIA, ID_TEC_MEJOR, REGLA, CALCULADO_AT)"
+                            + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW())",
                     mes.toString(), n.idTec(), n.papel().name(), r.puntos(), r.jornadas(), n.nivel(), n.usaMediana(),
-                    n.mediaGrupo(), n.mejorGrupo(), n.objetivo());
+                    n.mediaGrupo(), n.mejorGrupo(), n.objetivo(),
+                    ra == null ? null : ra.media(), ra == null ? null : fecha(ra.desde()), ra == null ? null : fecha(ra.hasta()),
+                    ra == null ? null : ra.dias(),
+                    se == null ? null : se.media(), se == null ? null : fecha(se.desde()), se == null ? null : se.dias(),
+                    n.referencia(), n.idMejor(), "RACHA");
         }
     }
 
     public Map<Integer, NivelGuardado> niveles(YearMonth mes) {
         Map<Integer, NivelGuardado> out = new LinkedHashMap<>();
-        jdbc.query("SELECT ID_TEC, PAPEL, PUNTOS, JORNADAS, NIVEL, USA_MEDIANA, MEDIA_GRUPO, MEJOR_GRUPO, OBJETIVO"
+        jdbc.query("SELECT ID_TEC, PAPEL, PUNTOS, JORNADAS, NIVEL, USA_MEDIANA, MEDIA_GRUPO, MEJOR_GRUPO, OBJETIVO, RACHA,"
+                        + " RACHA_DESDE, RACHA_HASTA, RACHA_DIAS, SEMANA, SEMANA_DESDE, SEMANA_DIAS, REFERENCIA, ID_TEC_MEJOR"
                         + " FROM Objetivo_mes WHERE MES = ?",
                 (RowCallbackHandler) rs -> out.put(rs.getInt("ID_TEC"), new NivelGuardado(rs.getInt("ID_TEC"),
                         rs.getString("PAPEL"), rs.getDouble("PUNTOS"), rs.getDouble("JORNADAS"), rs.getDouble("NIVEL"),
-                        rs.getBoolean("USA_MEDIANA"), dbl(rs, "MEDIA_GRUPO"), dbl(rs, "MEJOR_GRUPO"), dbl(rs, "OBJETIVO"))),
+                        rs.getBoolean("USA_MEDIANA"), dbl(rs, "MEDIA_GRUPO"), dbl(rs, "MEJOR_GRUPO"), dbl(rs, "OBJETIVO"),
+                        dbl(rs, "RACHA"), fecha(rs, "RACHA_DESDE"), fecha(rs, "RACHA_HASTA"), entero(rs, "RACHA_DIAS"),
+                        dbl(rs, "SEMANA"), fecha(rs, "SEMANA_DESDE"), entero(rs, "SEMANA_DIAS"), dbl(rs, "REFERENCIA"),
+                        entero(rs, "ID_TEC_MEJOR"))),
                 mes.toString());
         return out;
     }

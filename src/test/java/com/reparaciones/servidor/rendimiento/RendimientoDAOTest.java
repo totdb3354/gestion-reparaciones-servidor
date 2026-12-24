@@ -7,6 +7,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.core.RowMapper;
 
+import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.List;
 import java.util.Map;
@@ -28,7 +29,25 @@ class RendimientoDAOTest {
         InOrder orden = inOrder(jdbc);
         orden.verify(jdbc).update(contains("DELETE FROM Objetivo_mes"), eq("2026-12"));
         orden.verify(jdbc).update(contains("INSERT INTO Objetivo_mes"), eq("2026-12"), eq(4), eq("TALLER"), eq(770.0),
-                eq(50.0), eq(15.4), eq(false), eq(17.6), eq(20.2), eq(16.58));
+                eq(50.0), eq(15.4), eq(false), eq(17.6), eq(20.2), eq(16.58),
+                isNull(), isNull(), isNull(), isNull(), isNull(), isNull(), isNull(), isNull(), isNull(), eq("RACHA"));
+    }
+
+    @Test void guardarNivelesEscribeRachaSemanaReferenciaYLaRegla() {
+        var racha = new Rachas.Tramo(18.5, LocalDate.of(2026, 10, 5), LocalDate.of(2026, 10, 30), 20);
+        var semana = new Rachas.Tramo(21.0, LocalDate.of(2026, 10, 19), LocalDate.of(2026, 10, 23), 5);
+        var n = new Niveles.Nivel(4, Papel.TALLER, 16.2, 140, false, 17.0, 19.0, 18.9, racha, semana, 20.5, 7);
+        dao.guardarNiveles(YearMonth.of(2026, 12), List.of(n), Map.of(4, new Niveles.Ritmo(2268, 140, 0, 0)));
+        verify(jdbc).update(argThat((String q) -> q.contains("INSERT INTO Objetivo_mes") && q.contains("RACHA_DESDE")
+                        && q.contains("ID_TEC_MEJOR") && q.contains("REGLA")),
+                eq("2026-12"), eq(4), eq("TALLER"), eq(2268.0), eq(140.0), eq(16.2), eq(false), eq(17.0), eq(19.0), eq(18.9),
+                eq(18.5), eq(java.sql.Date.valueOf("2026-10-05")), eq(java.sql.Date.valueOf("2026-10-30")), eq(20),
+                eq(21.0), eq(java.sql.Date.valueOf("2026-10-19")), eq(5), eq(20.5), eq(7), eq("RACHA"));
+    }
+
+    @Test void hayNivelesConRachaMiraLaRegla() {
+        when(jdbc.queryForObject(contains("REGLA = 'RACHA'"), eq(Integer.class), eq("2026-12"))).thenReturn(3);
+        assertTrue(dao.hayNivelesConRacha(YearMonth.of(2026, 12)));
     }
 
     @Test void laEstimacionDelErpNoPisaLaPuestaAMano() {
