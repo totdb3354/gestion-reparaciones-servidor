@@ -4,6 +4,7 @@ import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.reparaciones.servidor.UsuariosOperativosTestConfig;
 import com.reparaciones.servidor.dao.LogDAO;
 import com.reparaciones.servidor.dao.TelefonoDAO;
+import com.reparaciones.servidor.dao.PantallaRotaDAO;
 import com.reparaciones.servidor.nsys.DescarteDAO;
 import com.reparaciones.servidor.nsys.VueltaIgnoradaDAO;
 import com.reparaciones.servidor.nsys.EstadoMovil;
@@ -73,6 +74,8 @@ class RolesStockTelefonosTest {
     @MockBean NsysDAO dao;
     @MockBean TelefonoDAO telefonoDao;
     @MockBean TallerDAO tallerDao;
+    /** 1.18.3: el Rastro lee la marca «Pantalla rota» del IMEI; sin MariaDB, simulada (si no, 30 s y error de conexión). */
+    @MockBean PantallaRotaDAO pantallaRotaDao;
     @MockBean HechoDAO hechoDao;
     @MockBean DescarteDAO descarteDao;
     @MockBean VueltaIgnoradaDAO ignoradoDao;
