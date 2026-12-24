@@ -170,8 +170,8 @@ public class RendimientoService {
         try {
             Medidas m = medidas(mes);
             List<Niveles.Nivel> niveles = Niveles.calcular(m.ritmos(), m.dias(), papeles(), dao.parametros());
-            serie.set(Map.entry(mes, m.dias()));
             dao.guardarNiveles(mes, niveles, m.ritmos());
+            serie.set(Map.entry(mes, m.dias()));   // después de guardar: la vista previa no mezcla una serie nueva con filas viejas
             invalidar();
             estadisticas.invalidar();
             return niveles;
