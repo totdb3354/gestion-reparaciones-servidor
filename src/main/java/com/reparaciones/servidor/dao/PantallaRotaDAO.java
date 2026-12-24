@@ -2,10 +2,13 @@ package com.reparaciones.servidor.dao;
 
 import com.reparaciones.servidor.model.MarcaPantalla;
 import com.reparaciones.servidor.model.PantallaRota;
+import com.reparaciones.servidor.model.PantallaRotaHistorial;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.sql.Timestamp;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -30,6 +33,26 @@ public class PantallaRotaDAO {
                             PantallaRota.valueOf(rs.getString("TIPO")), rs.wasNull() ? null : tec);
                 },
                 imei).stream().findFirst();
+    }
+
+    /** Todas las filas del IMEI (abierta, cerradas y quitadas) con los nombres de técnico y usuarios, por ID_PR: el Rastro
+     *  del teléfono (1.18.3). Los LEFT JOIN dejan los nombres a null si no hay técnico o usuario. */
+    public List<PantallaRotaHistorial> historial(String imei) {
+        return jdbc.query(
+                "SELECT p.ID_PR, p.TIPO, t.NOMBRE AS TECNICO, up.NOMBRE_USUARIO AS USU_PUESTA, p.PUESTA_AT, p.ESTADO," +
+                " p.ID_REP_CIERRE, p.CERRADA_AT, uq.NOMBRE_USUARIO AS USU_QUITADA, p.QUITADA_AT" +
+                " FROM Pantalla_rota p LEFT JOIN Tecnico t ON t.ID_TEC = p.ID_TEC_CARGADO" +
+                " LEFT JOIN Usuario up ON up.ID_USU = p.ID_USU_PUESTA LEFT JOIN Usuario uq ON uq.ID_USU = p.ID_USU_QUITADA" +
+                " WHERE p.IMEI = ? ORDER BY p.ID_PR",
+                (rs, row) -> new PantallaRotaHistorial(rs.getInt("ID_PR"), PantallaRota.valueOf(rs.getString("TIPO")),
+                        rs.getString("TECNICO"), rs.getString("USU_PUESTA"), fecha(rs.getTimestamp("PUESTA_AT")),
+                        rs.getString("ESTADO"), rs.getString("ID_REP_CIERRE"), fecha(rs.getTimestamp("CERRADA_AT")),
+                        rs.getString("USU_QUITADA"), fecha(rs.getTimestamp("QUITADA_AT"))),
+                imei);
+    }
+
+    private static LocalDateTime fecha(Timestamp t) {
+        return t == null ? null : t.toLocalDateTime();
     }
 
     /** A quién se carga (spec §3), a partir de la AG abierta más antigua del IMEI (la de la asignación si idRep es una AG):

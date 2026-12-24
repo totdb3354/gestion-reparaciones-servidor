@@ -148,4 +148,36 @@ class PantallaRotaDAOTest {
                 .thenReturn(Collections.singletonList(null));
         assertNull(dao.tecnicoCargado(IMEI, "AG20261223_1", PantallaRota.ABRIR));
     }
+
+    // ------------------------------------------------------------------------------------------------------ historial
+
+    @Test void historialUneTecnicoYUsuariosPorIdPr() {
+        dao.historial(IMEI);
+        String q = sqlDeQuery(IMEI).getValue();
+        assertTrue(q.contains("LEFT JOIN Tecnico t ON t.ID_TEC = p.ID_TEC_CARGADO"), q);
+        assertTrue(q.contains("LEFT JOIN Usuario up ON up.ID_USU = p.ID_USU_PUESTA"), q);
+        assertTrue(q.contains("LEFT JOIN Usuario uq ON uq.ID_USU = p.ID_USU_QUITADA"), q);
+        assertTrue(q.contains("WHERE p.IMEI = ?") && q.endsWith("ORDER BY p.ID_PR"), q);
+    }
+
+    @Test @SuppressWarnings("unchecked") void historialMapeaLaFilaYLosNulos() throws Exception {
+        dao.historial(IMEI);
+        ArgumentCaptor<RowMapper<com.reparaciones.servidor.model.PantallaRotaHistorial>> m =
+                ArgumentCaptor.forClass(RowMapper.class);
+        verify(jdbc).query(anyString(), m.capture(), eq(IMEI));
+        java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
+        when(rs.getInt("ID_PR")).thenReturn(4);
+        when(rs.getString("TIPO")).thenReturn("ABRIR");
+        when(rs.getString("ESTADO")).thenReturn("CERRADA");
+        when(rs.getString("ID_REP_CIERRE")).thenReturn("R1");
+        when(rs.getTimestamp("PUESTA_AT")).thenReturn(java.sql.Timestamp.valueOf("2026-12-20 10:00:00"));
+        var h = m.getValue().mapRow(rs, 0);
+        assertEquals(4, h.idPr());
+        assertEquals(PantallaRota.ABRIR, h.tipo());
+        assertEquals("R1", h.idRepCierre());
+        assertEquals(java.time.LocalDateTime.of(2026, 12, 20, 10, 0), h.puestaAt());
+        assertNull(h.tecnicoCargado());
+        assertNull(h.cerradaAt());
+        assertNull(h.quitadaAt());
+    }
 }
