@@ -117,6 +117,30 @@ class NivelesTest {
         assertEquals(16 + 0.10 * (media - 16) + 0.25 * (ref - 16), t3.objetivo(), 1e-9);
         var t2 = de(l, 2);
         assertEquals(18 + 0.25 * (ref - 18), t2.objetivo(), 1e-9);       // la media (17,44) está por debajo de su racha: no suma
+        var t4 = de(l, 4);
+        assertEquals(mejor.mediaGrupo(), t4.mediaGrupo(), 1e-9);          // un solo número para todo el taller
+        assertEquals(mejor.referencia(), t4.referencia(), 1e-9);
+        assertEquals(1, t4.idMejor());
+    }
+
+    @Test void conRachasIgualesElMejorEsElDeMasJornadasYLuegoElDeMenorId() {
+        // 2 y 3 con la misma racha; el 3 con más jornadas en el año: es el mejor
+        Map<Integer, List<Rachas.Dia>> d = Map.of(1, serie(15, null, 80), 2, serie(20, null, 80), 3, serie(20, null, 80));
+        Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15, 80), 2, r(20, 80), 3, r(20, 90));
+        Map<Integer, Papel> pap = Map.of(1, Papel.TALLER, 2, Papel.TALLER, 3, Papel.TALLER);
+        assertEquals(3, de(Niveles.calcular(rit, d, pap, P), 1).idMejor());
+        // mismas rachas y mismas jornadas: el de menor id
+        Map<Integer, Niveles.Ritmo> igual = Map.of(1, r(15, 80), 2, r(20, 80), 3, r(20, 80));
+        assertEquals(2, de(Niveles.calcular(igual, d, pap, P), 1).idMejor());
+    }
+
+    @Test void unoDelTallerConMenosDelMinimoNoEntraEnLaMedianaSiOtroLlega() {
+        // 1 y 2 llegan a 60 jornadas (15 y 17); el 3 tiene 30 jornadas a 40: la mediana es 16, no 17
+        Map<Integer, Niveles.Ritmo> rit = Map.of(1, r(15.0, 70), 2, r(17.0, 70), 3, r(40.0, 30));
+        Map<Integer, Papel> pap = Map.of(1, Papel.TALLER, 2, Papel.TALLER, 3, Papel.TALLER, 4, Papel.TALLER);
+        var t4 = de(Niveles.calcular(rit, dias(rit), pap, P), 4);
+        assertTrue(t4.usaMediana());
+        assertEquals(16.0, t4.nivel(), 1e-9);
     }
 
     @Test void quienHaceMasSiempreTieneMasObjetivo() {
@@ -176,6 +200,8 @@ class NivelesTest {
         var n = de(Niveles.calcular(Map.of(1, r(15, 30)), Map.of(1, serie(15, 20.0, 30)), Map.of(1, Papel.TALLER), P), 1);
         assertNull(n.mediaGrupo());
         assertNull(n.referencia());
+        assertNull(n.idMejor());
+        assertNull(n.mejorGrupo());
         assertEquals(n.racha().media(), n.objetivo(), 1e-9);
     }
 

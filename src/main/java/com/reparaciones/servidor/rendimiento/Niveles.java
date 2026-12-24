@@ -9,7 +9,8 @@ import java.time.YearMonth;
 import java.util.*;
 
 /**
- * Nivel de cada técnico (su 100 %) y objetivo del mes (spec 2026-12-17-carga-por-puntos §7 y §8). Puro.
+ * Nivel de cada técnico (su 100 %) y objetivo del mes (spec 2026-12-17-carga-por-puntos §7 y §8; regla del objetivo por
+ * racha, mejor semana y referencia del mejor: spec 2026-12-23-objetivo-por-racha §2-§4). Puro.
  * Nivel = puntos en horario laboral / jornadas de 8 h en horario laboral, en el año anterior al día 1 del mes.
  */
 public final class Niveles {

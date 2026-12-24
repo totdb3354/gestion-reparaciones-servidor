@@ -7,10 +7,15 @@ import java.util.List;
 
 /** Pestaña «Técnicos» de Estadísticas › Rendimiento (spec 2026-12-17-carga-por-puntos §12.2): puntos por jornada de 8 h. Los
  *  periodos en curso van hasta {@code hasta} (ayer); null = sin jornadas en ese periodo (guion en la web). Arriba, el taller
- *  entero (puntos por día laborable); al pie, la media de cada columna (pedido de Imad el 17/12). Cambios del 18/12: un solo
- *  equipo (grupo Taller), con su media y su mejor, y el apoyo aparte, solo con teléfonos y puntos. Todo hasta ayer. */
+ *  entero (puntos por día laborable); al pie, la media de cada columna (pedido del 17/12). Cambios del 18/12: un solo
+ *  equipo (grupo Taller), con su media y su mejor, y el apoyo aparte, solo con teléfonos y puntos. Todo hasta ayer.
+ *  Objetivo por racha (spec 2026-12-23-objetivo-por-racha §8): nivel, racha y mejor semana son del último año; la cabecera
+ *  del equipo sale de lo guardado del mes: {@code media} = media de rachas, {@code mejor} = racha del mejor
+ *  ({@code idMejor}), {@code semanaMejor} = su mejor semana y {@code referencia} = la referencia del objetivo. */
 public record VistaTecnicos(LocalDate hasta, Taller taller, Produccion produccion,
                             @Schema(nullable = true) Double media, @Schema(nullable = true) Double mejor,
+                            @Schema(nullable = true) Double semanaMejor, @Schema(nullable = true) Double referencia,
+                            @Schema(nullable = true) Integer idMejor,
                             List<FilaTecnico> filas, Equipo equipo, List<FilaApoyo> apoyo) {
 
     public record Taller(@Schema(nullable = true) Double esteMes, @Schema(nullable = true) Double mesAnterior,
@@ -27,19 +32,28 @@ public record VistaTecnicos(LocalDate hasta, Taller taller, Produccion produccio
                             double puntosSemana, int telefonosSemana,
                             double puntosSemanaAnterior, int telefonosSemanaAnterior) {}
 
-    public record Equipo(@Schema(nullable = true) Double nivel, @Schema(nullable = true) Double objetivo,
+    /** La fila «Media del equipo»: la media de cada columna entre quienes cuentan; racha = media de sus rachas. */
+    public record Equipo(@Schema(nullable = true) Double nivel, @Schema(nullable = true) Double racha,
+                         @Schema(nullable = true) Double objetivo,
                          @Schema(nullable = true) Double esteMes, @Schema(nullable = true) Double mesAnterior,
                          @Schema(nullable = true) Double estaSemana, @Schema(nullable = true) Double semanaAnterior,
                          double horasExtraMes) {}
 
+    /** racha: su mejor media de N jornadas seguidas del año, del día rachaDesde al rachaHasta (rachaDias días con jornada);
+     *  semana: su mejor semana (semanaDesde = su lunes; semanaDias días con jornada). Null sin racha o sin semana válida. */
     public record FilaTecnico(int idTec, String nombre, double nivel, double jornadas, boolean usaMediana,
                               @Schema(nullable = true) Double objetivo,
                               @Schema(nullable = true) Double esteMes, @Schema(nullable = true) Double mesAnterior,
                               @Schema(nullable = true) Double estaSemana, @Schema(nullable = true) Double semanaAnterior,
                               double horasExtraMes, boolean horarioPropio,
                               @Schema(nullable = true) Double mediaGrupo, @Schema(nullable = true) Double mejorGrupo,
-                              List<PorCategoria> mesPorCategoria) {}
+                              List<PorCategoria> mesPorCategoria,
+                              @Schema(nullable = true) Double racha, @Schema(nullable = true) LocalDate rachaDesde,
+                              @Schema(nullable = true) LocalDate rachaHasta, @Schema(nullable = true) Integer rachaDias,
+                              @Schema(nullable = true) Double semana, @Schema(nullable = true) LocalDate semanaDesde,
+                              @Schema(nullable = true) Integer semanaDias) {}
 
-    /** Puntos de este mes (hasta ayer, sin horas extra) por categoría de Tarea («Batería», «Pantalla»…), de más a menos. */
-    public record PorCategoria(String categoria, double puntos) {}
+    /** Puntos de este mes (hasta ayer, sin horas extra) por categoría de Tarea («Batería», «Pantalla»…), de más a menos, con
+     *  las unidades: las tareas de esa categoría que dieron puntos (spec 2026-12-23-objetivo-por-racha §8). */
+    public record PorCategoria(String categoria, double puntos, int unidades) {}
 }

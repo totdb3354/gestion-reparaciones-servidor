@@ -25,6 +25,7 @@ import java.util.*;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 import java.util.function.ToDoubleFunction;
 import java.util.stream.Collectors;
@@ -134,21 +135,45 @@ public class RendimientoService {
         return out;
     }
 
-    /** Nivel y objetivo de un mes con lo que hay hoy en la base (tabla de puntos, papeles y parámetros vigentes). Si falla,
-     *  el mes queda por rehacer ({@link #apuntarRehacer()}) y la excepción sigue hacia quien llamó. */
+    /** Lo medido en el año de un mes: ritmo de cada técnico (nivel) y sus días con jornada (racha y semana). */
+    record Medidas(Map<Integer, Niveles.Ritmo> ritmos, Map<Integer, List<Rachas.Dia>> dias) {}
+
+    /** La serie de días del último rehacer, para la vista previa (spec 2026-12-23-objetivo-por-racha §5); se pierde al
+     *  reiniciar y la vista previa la rehace leyendo el año. Un par inmutable (mes, serie) que se cambia entero. */
+    private final AtomicReference<Map.Entry<YearMonth, Map<Integer, List<Rachas.Dia>>>> serie = new AtomicReference<>();
+
+    /** Ritmo y días con jornada de cada técnico en el año del mes ({@link Niveles#desde}, con suelo), con la tabla vigente y
+     *  sin los días que no viene. */
+    Medidas medidas(YearMonth mes) {
+        LocalDate desde = Niveles.desde(mes), hasta = Niveles.hasta(mes);
+        if (hasta.isBefore(desde)) return new Medidas(Map.of(), Map.of());
+        Valores v = valores();
+        Jornadas.Horarios h = horarios();
+        Set<LocalDate> fest = calendario.festivos();
+        List<Evento> ev = datos(desde.minusDays(v.unionDias()), hasta, v, h, fest).eventos();
+        DiasAusente aus = ausencias(desde, hasta);
+        return new Medidas(Niveles.ritmo(ev, h, fest, desde, hasta, aus), inmutable(Rachas.dias(ev, h, desde, hasta, aus)));
+    }
+
+    private static Map<Integer, List<Rachas.Dia>> inmutable(Map<Integer, List<Rachas.Dia>> m) {
+        Map<Integer, List<Rachas.Dia>> out = new HashMap<>();
+        m.forEach((id, l) -> out.put(id, List.copyOf(l)));
+        return Map.copyOf(out);
+    }
+
+    /** Nivel, racha, mejor semana y objetivo de un mes (spec 2026-12-23-objetivo-por-racha §2-§5) con lo que hay hoy en la
+     *  base (tabla de puntos, papeles y parámetros vigentes), leyendo el último año. Guarda la serie de días en memoria para
+     *  la vista previa de Objetivos y avisa a las estadísticas, que leen el objetivo guardado. Si falla, el mes queda por
+     *  rehacer ({@link #apuntarRehacer()}) y la excepción sigue hacia quien llamó. */
     public List<Niveles.Nivel> rehacerMes(YearMonth mes) {
         rehacerLock.lock();
         try {
-            LocalDate desde = Niveles.desde(mes), hasta = Niveles.hasta(mes);
-            Valores v = valores();
-            Jornadas.Horarios h = horarios();
-            Set<LocalDate> fest = calendario.festivos();
-            Map<Integer, Niveles.Ritmo> ritmos = hasta.isBefore(desde) ? Map.of()
-                    : Niveles.ritmo(datos(desde.minusDays(v.unionDias()), hasta, v, h, fest).eventos(), h, fest, desde, hasta,
-                            ausencias(desde, hasta));
-            List<Niveles.Nivel> niveles = Niveles.calcular(ritmos, Map.of(), papeles(), dao.parametros());
-            dao.guardarNiveles(mes, niveles, ritmos);
+            Medidas m = medidas(mes);
+            List<Niveles.Nivel> niveles = Niveles.calcular(m.ritmos(), m.dias(), papeles(), dao.parametros());
+            serie.set(Map.entry(mes, m.dias()));
+            dao.guardarNiveles(mes, niveles, m.ritmos());
             invalidar();
+            estadisticas.invalidar();
             return niveles;
         } catch (RuntimeException e) {
             apuntarRehacer();
@@ -167,9 +192,9 @@ public class RendimientoService {
     }
 
     /** Calibración del mes por días mezclados (spec 2026-12-22-calibracion-dias-mezclados §3-§4): días de los técnicos del
-     *  grupo Taller, activos o no, en la ventana del nivel (6 meses, desde el suelo). Guarda la medida de la batería (sin
-     *  cambiar su valor) y de cada fila calibrable, y el valor del ERP de las que se aplican o están a mano (§4). Con pocos días
-     *  o pocas baterías no escribe nada. Va siempre al Log. No toca el cerrojo de rehacerMes: el rehacer va después. */
+     *  grupo Taller, activos o no, en la ventana de la tabla (6 meses, desde el suelo; el nivel lee un año). Guarda la
+     *  medida de la batería (sin cambiar su valor) y de cada fila calibrable, y el valor del ERP de las que se aplican o están
+     *  a mano (§4). Con pocos días o pocas baterías no escribe nada. Va siempre al Log. No toca el cerrojo de rehacerMes: el rehacer va después. */
     public CalibracionDias.Resultado calibrar(YearMonth mes) {
         LocalDate desde = Niveles.desdeTabla(mes), hasta = Niveles.hasta(mes);
         Valores v = valores();
@@ -231,7 +256,7 @@ public class RendimientoService {
                 .collect(Collectors.toSet());
     }
 
-    /** Igualación del día 1 (spec §10.3). Ventana: la del nivel (6 meses, desde el suelo). Equipo:
+    /** Igualación del día 1 (spec §10.3). Ventana: la de la tabla (6 meses, desde el suelo; el nivel lee un año). Equipo:
      *  los técnicos activos del grupo Taller. Tabla: la vigente, con glass, marco y láser en su v7 (G se mide en v7; en los
      *  días de reparación casi no pesan). Con factor, guarda el valor del ERP de las tres (sin tocar las puestas a mano). La
      *  medida se guarda siempre y va al Log con antes y después. */
@@ -309,7 +334,8 @@ public class RendimientoService {
     /** Cada hora (TareaRendimiento), en este orden (spec 2026-12-22-calibracion-dias-mezclados §7): calibración (una vez al
      *  mes: Parametro CALIBRACION_MES, que se apunta al terminar), igualación de glass (una vez al mes y solo con el mes ya
      *  calibrado, para medir con la tabla nueva), aviso a la foto de las estadísticas y rehacer el mes si la tabla pudo cambiar,
-     *  y estimación del día si falta. También rehace el mes si no hay niveles o quedó por rehacer ({@link #apuntarRehacer()}).
+     *  y estimación del día si falta. También rehace el mes si no hay niveles, quedó por rehacer ({@link #apuntarRehacer()}) o
+     *  sus niveles son de la regla de antes de la racha (sin REGLA = 'RACHA').
      *  Si la calibración falla, ni se apunta ni se iguala: las dos se reintentan en una hora. Nunca lanza. */
     public void tareaHoraria() {
         YearMonth mes = YearMonth.from(hoy());
@@ -345,7 +371,7 @@ public class RendimientoService {
         }
         if (cambioTabla) estadisticas.invalidar();   // ya escrito (o a medias): la foto nueva verá lo que haya
         boolean pendiente = rehacerPendiente.getAndSet(false);
-        if (!hayNiveles || cambioTabla || pendiente) {
+        if (!hayNiveles || cambioTabla || pendiente || !conRacha(mes)) {
             try {
                 rehacerMes(mes);   // si falla, vuelve a quedar por rehacer
             } catch (RuntimeException e) {
@@ -357,6 +383,17 @@ public class RendimientoService {
             if (ultima == null || ultima.isBefore(hoy())) recalcularEstimacion();
         } catch (RuntimeException e) {
             log.warn("Rendimiento: la estimación falló; se reintenta en una hora", e);
+        }
+    }
+
+    /** Los niveles del mes ya son de la regla por racha (spec 2026-12-23-objetivo-por-racha §5: al desplegar se rehace el mes
+     *  en curso). Si no se puede leer, se rehace: mejor rehacer de más que dejar el mes con la regla vieja. */
+    private boolean conRacha(YearMonth mes) {
+        try {
+            return dao.hayNivelesConRacha(mes);
+        } catch (RuntimeException e) {
+            log.warn("Rendimiento: no se pudo leer si los niveles del mes son de la regla por racha; se rehace el mes", e);
+            return false;
         }
     }
 
@@ -466,13 +503,22 @@ public class RendimientoService {
                     mes.containsKey(id) ? mes.get(id).horasExtra() : 0,
                     vigentes.getOrDefault(id, Horario.TALLER).propio(),
                     n == null ? null : n.mediaGrupo(), n == null ? null : n.mejorGrupo(),
-                    porCategoria(ev, id, iniMes, ayer, aus)));
+                    porCategoria(ev, id, iniMes, ayer, aus),
+                    n == null ? null : n.racha(), n == null ? null : n.rachaDesde(), n == null ? null : n.rachaHasta(),
+                    n == null ? null : n.rachaDias(), n == null ? null : n.semana(), n == null ? null : n.semanaDesde(),
+                    n == null ? null : n.semanaDias()));
         }
         filas.sort(Comparator.comparing(VistaTecnicos.FilaTecnico::nombre, orden));
         filasApoyo.sort(Comparator.comparing(VistaTecnicos.FilaApoyo::nombre, orden));
-        List<VistaTecnicos.FilaTecnico> cuentan = cuentanEnEquipo(filas, p.minEquipo());
-        Double media = media(cuentan.stream().map(f -> (Double) f.nivel()).toList());
-        Double mejor = cuentan.stream().map(VistaTecnicos.FilaTecnico::nivel).max(Double::compare).orElse(null);
+        // la cabecera del equipo (spec 2026-12-23-objetivo-por-racha §8) es la del cálculo guardado: igual en todas sus filas
+        Optional<RendimientoDAO.NivelGuardado> delEquipoGuardado = niv.values().stream()
+                .filter(n -> n.mediaGrupo() != null).findFirst();
+        Double media = delEquipoGuardado.map(RendimientoDAO.NivelGuardado::mediaGrupo).orElse(null);
+        Double mejor = delEquipoGuardado.map(RendimientoDAO.NivelGuardado::mejorGrupo).orElse(null);
+        Double referencia = delEquipoGuardado.map(RendimientoDAO.NivelGuardado::referencia).orElse(null);
+        Integer idMejor = delEquipoGuardado.map(RendimientoDAO.NivelGuardado::idMejor).orElse(null);
+        RendimientoDAO.NivelGuardado nMejor = idMejor == null ? null : niv.get(idMejor);
+        Double semanaMejor = nMejor == null ? null : nMejor.semana();
         List<Evento> evEquipo = ev.stream().filter(delEquipo).toList();
         VistaTecnicos.Taller taller = new VistaTecnicos.Taller(
                 porDiaLaborable(evEquipo, iniMes, ayer, fest), porDiaLaborable(evEquipo, iniMesAnt, iniMes.minusDays(1), fest),
@@ -485,7 +531,8 @@ public class RendimientoService {
                 puntos(ev, delEquipo.and(e -> !e.extra()), iniMes, ayer), telHorario.size(),
                 puntos(ev, delEquipo.and(Evento::extra), iniMes, ayer), telExtra.size(),
                 puntos(ev, deApoyo, iniMes, ayer), telefonos(ev, deApoyo, iniMes, ayer).size());
-        VistaTecnicos out = new VistaTecnicos(ayer, taller, produccion, media, mejor, filas, equipo(filas, p.minEquipo()), filasApoyo);
+        VistaTecnicos out = new VistaTecnicos(ayer, taller, produccion, media, mejor, semanaMejor, referencia, idMejor, filas,
+                equipo(filas, p.minEquipo()), filasApoyo);
         if (gen.get() == genInicial) cache = new Cache(hoy, genInicial, out);   // si se invalidó mientras se construía, no se guarda
         return out;
     }
@@ -495,11 +542,13 @@ public class RendimientoService {
         return filas.stream().filter(f -> !f.usaMediana() && f.jornadas() >= minEquipo).toList();
     }
 
-    /** La fila «Media del grupo»: la media de cada columna entre quienes cuentan para el equipo (null si nadie). */
+    /** La fila «Media del grupo»: la media de cada columna entre quienes cuentan para el equipo (null si nadie); la racha, la
+     *  media de sus rachas (spec 2026-12-23-objetivo-por-racha §8). */
     static VistaTecnicos.Equipo equipo(List<VistaTecnicos.FilaTecnico> todas, double minEquipo) {
         List<VistaTecnicos.FilaTecnico> filas = cuentanEnEquipo(todas, minEquipo);
         return new VistaTecnicos.Equipo(
                 media(filas.stream().map(f -> (Double) f.nivel()).toList()),
+                media(filas.stream().map(VistaTecnicos.FilaTecnico::racha).toList()),
                 media(filas.stream().map(VistaTecnicos.FilaTecnico::objetivo).toList()),
                 media(filas.stream().map(VistaTecnicos.FilaTecnico::esteMes).toList()),
                 media(filas.stream().map(VistaTecnicos.FilaTecnico::mesAnterior).toList()),
@@ -541,16 +590,22 @@ public class RendimientoService {
         return out;
     }
 
-    /** Puntos en horario de un técnico por categoría; sin los días que no viene (spec §17), como «Este mes». */
+    /** Puntos en horario de un técnico por categoría, con cuántas tareas dieron puntos; sin los días que no viene (spec §17),
+     *  como «Este mes». Una tarea que vale 0 (la tapa con un chasis) no suma ni cuenta (spec 2026-12-23-objetivo-por-racha §8). */
     static List<VistaTecnicos.PorCategoria> porCategoria(List<Evento> ev, int idTec, LocalDate desde, LocalDate hasta,
                                                          DiasAusente aus) {
-        Map<String, Double> suma = new HashMap<>();
+        Map<String, double[]> suma = new HashMap<>();
         for (Evento e : ev)
             if (e.idTec() == idTec && !e.extra() && e.puntos() > 0 && !e.dia().isBefore(desde) && !e.dia().isAfter(hasta)
-                    && !aus.en(idTec, e.dia()))
-                suma.merge(e.tarea().categoria(), e.puntos(), Double::sum);
-        return suma.entrySet().stream().sorted(Map.Entry.<String, Double>comparingByValue().reversed())
-                .map(x -> new VistaTecnicos.PorCategoria(x.getKey(), Math.round(x.getValue() * 100) / 100.0)).toList();
+                    && !aus.en(idTec, e.dia())) {
+                double[] a = suma.computeIfAbsent(e.tarea().categoria(), k -> new double[2]);
+                a[0] += e.puntos();
+                a[1]++;
+            }
+        return suma.entrySet().stream()
+                .sorted(Comparator.comparingDouble((Map.Entry<String, double[]> x) -> x.getValue()[0]).reversed())
+                .map(x -> new VistaTecnicos.PorCategoria(x.getKey(), Math.round(x.getValue()[0] * 100) / 100.0,
+                        (int) x.getValue()[1])).toList();
     }
 
     /** Ritmo de cada técnico en un rango (para comparar con el programa externo, spec §14.3): los activos y quien tenga trabajo
@@ -756,11 +811,16 @@ public class RendimientoService {
         return new VistasRendimiento.Objetivos(p.pesoMedia(), p.pesoMejor(), p.minEquipo(), p.minObjetivo());
     }
 
+    /** Límites de la pestaña Objetivos (spec 2026-12-23-objetivo-por-racha §6): con los dos pesos juntos en 100 o más, el
+     *  objetivo dejaría de crecer con la racha (§4). */
     private static Niveles.Parametros validar(VistasRendimiento.Objetivos o) {
         if (o.pesoMedia() < 0 || o.pesoMedia() > 100 || o.pesoMejor() < 0 || o.pesoMejor() > 100)
             throw regla("Los pesos van de 0 a 100.");
-        if (o.minEquipo() < 1 || o.minEquipo() > 250 || o.minObjetivo() < 1 || o.minObjetivo() > 250)
-            throw regla("Las jornadas mínimas van de 1 a 250.");
+        if (Math.round(o.pesoMedia()) + Math.round(o.pesoMejor()) >= 100)
+            throw regla("Los dos pesos juntos tienen que sumar menos de 100.");
+        if (o.minObjetivo() < 5 || o.minObjetivo() > 120) throw regla("Las jornadas de la racha van de 5 a 120.");
+        if (o.minEquipo() < 1 || o.minEquipo() > 250)
+            throw regla("Las jornadas mínimas para contar en el equipo van de 1 a 250.");
         return new Niveles.Parametros(Math.round(o.pesoMedia()), Math.round(o.pesoMejor()), Math.round(o.minEquipo()),
                 Math.round(o.minObjetivo()));
     }
@@ -768,7 +828,7 @@ public class RendimientoService {
     public void cambiarObjetivos(VistasRendimiento.Objetivos o, int idUsu) {
         Niveles.Parametros nuevo = validar(o), antes = dao.parametros();
         StringBuilder det = new StringBuilder();
-        String[] nombres = {"peso media", "peso mejor", "mínimo equipo", "jornadas para tener objetivo"};
+        String[] nombres = {"peso media", "peso referencia", "mínimo equipo", "jornadas de la racha"};
         double[] a = {antes.pesoMedia(), antes.pesoMejor(), antes.minEquipo(), antes.minObjetivo()};
         double[] d = {nuevo.pesoMedia(), nuevo.pesoMejor(), nuevo.minEquipo(), nuevo.minObjetivo()};
         for (int i = 0; i < 4; i++)
@@ -776,17 +836,22 @@ public class RendimientoService {
         if (det.length() == 0) return;
         dao.guardarParametros(nuevo);
         logDao.insertar(idUsu, "OBJETIVOS_RENDIMIENTO", det.toString());
-        // los objetivos guardados no cambian hasta el día 1 (spec §8), pero «Media/Mejor del equipo» y la fila del equipo
-        // de la vista usan el mínimo vigente: se recalculan ya, no a medianoche
+        // los objetivos guardados no cambian hasta el día 1 (spec §8), pero la fila del equipo de la vista usa el mínimo
+        // vigente: se recalcula ya, no a medianoche
         invalidar();
     }
 
+    /** Vista previa de Objetivos (spec 2026-12-23-objetivo-por-racha §5-§6): nivel y jornadas del año guardados del mes y la
+     *  serie de días del último rehacer, para recalcular la racha con otras jornadas sin leer el año. Sin serie del mes
+     *  (servidor reiniciado o mes nuevo sin rehacer), la rehace leyendo el año y la deja en memoria. Los inactivos no entran. */
     public List<VistasRendimiento.PreviaObjetivo> previaObjetivos(VistasRendimiento.Objetivos o) {
         Niveles.Parametros p = validar(o);
+        YearMonth mes = YearMonth.from(hoy());
         List<Tecnico> activos = tecnicoDao.getAllActivos();
         Set<Integer> idsActivos = activos.stream().map(Tecnico::getIdTec).collect(Collectors.toSet());
-        Map<Integer, RendimientoDAO.NivelGuardado> niv = new LinkedHashMap<>(dao.niveles(YearMonth.from(hoy())));
+        Map<Integer, RendimientoDAO.NivelGuardado> niv = new LinkedHashMap<>(dao.niveles(mes));
         niv.keySet().retainAll(idsActivos);
+        Map<Integer, List<Rachas.Dia>> dias = serieDe(mes);
         Map<Integer, Niveles.Ritmo> ritmos = new HashMap<>();
         Map<Integer, Papel> papeles = new LinkedHashMap<>();
         niv.forEach((id, n) -> {
@@ -794,16 +859,27 @@ public class RendimientoService {
             papeles.put(id, Papel.de(n.papel()));
         });
         Map<Integer, Niveles.Nivel> nuevos = new HashMap<>();
-        for (Niveles.Nivel n : Niveles.calcular(ritmos, Map.of(), papeles, p)) nuevos.put(n.idTec(), n);
+        for (Niveles.Nivel n : Niveles.calcular(ritmos, dias, papeles, p)) nuevos.put(n.idTec(), n);
         List<VistasRendimiento.PreviaObjetivo> out = new ArrayList<>();
         for (Tecnico t : activos) {
             RendimientoDAO.NivelGuardado n = niv.get(t.getIdTec());
             if (n == null) continue;
             Niveles.Nivel x = nuevos.get(t.getIdTec());
             out.add(new VistasRendimiento.PreviaObjetivo(t.getIdTec(), t.getNombre(), n.papel(), x.nivel(), x.usaMediana(),
+                    x.racha() == null ? null : x.racha().media(), x.semana() == null ? null : x.semana().media(),
                     n.objetivo(), x.objetivo()));
         }
         return out;
+    }
+
+    /** La serie de días del mes: la del último rehacer o, si no está, leída del año y guardada para la siguiente, salvo que
+     *  un rehacer haya dejado otra mientras tanto (la suya es más nueva: no se pisa). */
+    private Map<Integer, List<Rachas.Dia>> serieDe(YearMonth mes) {
+        var s = serie.get();
+        if (s != null && s.getKey().equals(mes)) return s.getValue();
+        Map<Integer, List<Rachas.Dia>> dias = medidas(mes).dias();
+        serie.compareAndSet(s, Map.entry(mes, dias));
+        return dias;
     }
 
     private static final Map<String, Tarea> TAREA_DE_CLAVE = Map.ofEntries(

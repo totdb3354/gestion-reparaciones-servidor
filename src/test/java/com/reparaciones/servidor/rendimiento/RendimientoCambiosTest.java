@@ -149,16 +149,36 @@ class RendimientoCambiosTest {
     }
 
     @Test void objetivosSeGuardanYSeValidan() {
-        s.cambiarObjetivos(new VistasRendimiento.Objetivos(15, 20, 60, 20), 7);
-        verify(dao).guardarParametros(new Niveles.Parametros(15, 20, 60, 20));
+        s.cambiarObjetivos(new VistasRendimiento.Objetivos(15, 25, 60, 20), 7);
+        verify(dao).guardarParametros(new Niveles.Parametros(15, 25, 60, 20));
         verify(logDao).insertar(7, "OBJETIVOS_RENDIMIENTO", "peso media: 10 -> 15");
         assertThrows(ResponseStatusException.class, () -> s.cambiarObjetivos(new VistasRendimiento.Objetivos(150, 20, 60, 20), 7));
         assertThrows(ResponseStatusException.class, () -> s.cambiarObjetivos(new VistasRendimiento.Objetivos(10, 20, 0, 20), 7));
-        s.cambiarObjetivos(new VistasRendimiento.Objetivos(10, 20, 90, 20), 7);
-        verify(logDao).insertar(7, "OBJETIVOS_RENDIMIENTO", "mínimo equipo: 60 -> 90");
+        s.cambiarObjetivos(new VistasRendimiento.Objetivos(10, 30, 90, 40), 7);
+        verify(logDao).insertar(7, "OBJETIVOS_RENDIMIENTO",
+                "peso referencia: 25 -> 30, mínimo equipo: 60 -> 90, jornadas de la racha: 20 -> 40");
+    }
+
+    /** Cada técnico con baterías (1 punto) cada laborable de noviembre de 2026 a {@code ritmo} puntos por jornada de 8 h
+     *  (horario del taller, 9/9/8/8/6 h; 21,1 jornadas): su racha y su mejor semana son ese ritmo. */
+    private void noviembreConBaterias(Map<Integer, Integer> ritmo) {
+        List<RendimientoDAO.Fila> filas = new ArrayList<>();
+        long imei = 350000000000100L;
+        int n = 0;
+        for (LocalDate d = LocalDate.of(2026, 11, 2); !d.isAfter(LocalDate.of(2026, 11, 30)); d = d.plusDays(1)) {
+            if (d.getDayOfWeek().getValue() > 5) continue;
+            double jornada = com.reparaciones.servidor.util.Horario.TALLER.horasDe(d.getDayOfWeek()) / 8;
+            for (var en : ritmo.entrySet())
+                for (int i = 0; i < Math.round(en.getValue() * jornada); i++)
+                    filas.add(new RendimientoDAO.Fila(new com.reparaciones.servidor.estadisticas.FilaTrabajo("R" + ++n,
+                            en.getKey(), Long.toString(++imei), d.atTime(9, 0).plusMinutes(10 + i), "bati13", null), false));
+        }
+        when(dao.filas(any(), any())).thenReturn(filas);
     }
 
     @Test void laVistaPreviaUsaLosNivelesGuardados() {
+        // nivel y jornadas del año, de lo guardado; racha y semana, de la serie de días (aquí leída: no hay rehacer previo)
+        noviembreConBaterias(Map.of(1, 16, 2, 8, 3, 24));            // rachas 16, 8 y 24
         when(dao.niveles(DIC)).thenReturn(Map.of(
                 1, new RendimientoDAO.NivelGuardado(1, "TALLER", 1078, 70, 15.4, false, 17.6, 20.2, 16.58),
                 2, new RendimientoDAO.NivelGuardado(2, "TALLER", 975, 65, 15.0, false, null, null, null),
@@ -166,18 +186,25 @@ class RendimientoCambiosTest {
         var p = s.previaObjetivos(new VistasRendimiento.Objetivos(0, 50, 60, 20));
         var t1 = p.stream().filter(x -> x.idTec() == 1).findFirst().orElseThrow();
         assertEquals("Técnico A", t1.nombre());
+        assertEquals(15.4, t1.nivel(), 1e-9);
         assertEquals(16.58, t1.objetivoActual(), 1e-9);
-        assertEquals(15.4 + 0.5 * 4.8, t1.objetivoNuevo(), 1e-9);
+        assertEquals(16.0, t1.racha(), 1e-9);
+        assertEquals(16.0, t1.semana(), 1e-9);
+        // el mejor (3) tiene racha y semana de 24: referencia 24; con 0 % hacia la media y 50 % hacia la referencia
+        assertEquals(16 + 0.5 * (24 - 16), t1.objetivoNuevo(), 1e-9);
+        var t3 = p.stream().filter(x -> x.idTec() == 3).findFirst().orElseThrow();
+        assertEquals(24.0, t3.objetivoNuevo(), 1e-9);                           // el mejor, con semana = racha, se queda
         verify(dao, never()).guardarParametros(any());
     }
 
     @Test void laVistaPreviaDejaFueraALosInactivos() {
+        noviembreConBaterias(Map.of(1, 16, 9, 48));                   // el inactivo, con racha 48
         when(dao.niveles(DIC)).thenReturn(Map.of(
                 1, new RendimientoDAO.NivelGuardado(1, "TALLER", 1078, 70, 15.4, false, null, null, 15.4),
                 9, new RendimientoDAO.NivelGuardado(9, "TALLER", 5000, 100, 50.0, false, null, null, null)));
         var p = s.previaObjetivos(new VistasRendimiento.Objetivos(10, 20, 60, 20));
         assertEquals(1, p.size());
-        assertEquals(15.4, p.get(0).objetivoNuevo(), 1e-9);                  // sin el 50 del inactivo como «mejor»
+        assertEquals(16.0, p.get(0).objetivoNuevo(), 1e-9);                  // su racha: sin el 48 del inactivo como «mejor»
     }
 
     @Test void calculadoraConLasReglasV7() {

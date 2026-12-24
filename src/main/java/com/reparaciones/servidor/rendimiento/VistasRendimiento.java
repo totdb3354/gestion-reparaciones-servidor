@@ -30,9 +30,14 @@ public final class VistasRendimiento {
     public record FilaEstimacionVista(String tipo, String nombre, double puntos, @Schema(nullable = true) Double puntosErp,
                                       boolean aMano, @Schema(nullable = true) Integer casos) {}
 
+    /** pesoMejor = peso de la referencia del mejor; minObjetivo = jornadas seguidas de la racha
+     *  (spec 2026-12-23-objetivo-por-racha §6). */
     public record Objetivos(double pesoMedia, double pesoMejor, double minEquipo, double minObjetivo) {}
 
+    /** Una fila de la vista previa de Objetivos (spec 2026-12-23-objetivo-por-racha §6): racha con las jornadas pedidas y
+     *  mejor semana (null sin racha o sin semana válida), el objetivo guardado del mes y el que saldría con estos valores. */
     public record PreviaObjetivo(int idTec, String nombre, String papel, double nivel, boolean usaMediana,
+                                 @Schema(nullable = true) Double racha, @Schema(nullable = true) Double semana,
                                  @Schema(nullable = true) Double objetivoActual, @Schema(nullable = true) Double objetivoNuevo) {}
 
     public record LineaCalculo(String clave, String nombre, double base, double puntos) {}

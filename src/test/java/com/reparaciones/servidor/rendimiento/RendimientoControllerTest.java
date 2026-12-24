@@ -58,7 +58,7 @@ class RendimientoControllerTest {
 
     @Test void soloRendimientoYAdmin() throws Exception {
         when(rendimiento.vistaTecnicos()).thenReturn(new VistaTecnicos(java.time.LocalDate.of(2026, 12, 15), null,
-                new VistaTecnicos.Produccion(0, 0, 0, 0, 0, 0), null, null, List.of(), null, List.of()));
+                new VistaTecnicos.Produccion(0, 0, 0, 0, 0, 0), null, null, null, null, null, List.of(), null, List.of()));
         mvc.perform(get("/api/rendimiento/tecnicos").header("Authorization", tecnico())).andExpect(status().isForbidden());
         mvc.perform(get("/api/rendimiento/tecnicos").header("Authorization", supertecnico())).andExpect(status().isForbidden());
         mvc.perform(get("/api/rendimiento/tecnicos").header("Authorization", admin())).andExpect(status().isOk());
