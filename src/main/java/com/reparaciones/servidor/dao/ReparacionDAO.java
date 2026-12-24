@@ -130,6 +130,8 @@ public class ReparacionDAO {
             " (SELECT tg.NOMBRE FROM Reparacion g JOIN Tecnico tg ON g.ID_TEC = tg.ID_TEC" +
             "  WHERE g.IMEI = r.IMEI AND g.ID_REP LIKE 'AG%' AND g.FECHA_FIN IS NULL" +
             "  ORDER BY g.FECHA_ASIG ASC LIMIT 1) AS GLASS_TECNICO_NOMBRE," +
+            // «Pantalla rota»: la marca abierta del IMEI (spec 2026-12-23), igual en todas las asignaciones del teléfono
+            " (SELECT pr.TIPO FROM Pantalla_rota pr WHERE pr.IMEI = r.IMEI AND pr.ESTADO = 'ABIERTA' LIMIT 1) AS PANTALLA_ROTA," +
             " ta.NOMBRE AS NOMBRE_TEC_ASIGNA," +
             COLUMNAS_CLIENTE +
             " FROM Reparacion r" +
@@ -185,6 +187,7 @@ public class ReparacionDAO {
         try { rr.setGlassTecnicoNombre(rs.getString("GLASS_TECNICO_NOMBRE")); } catch (Exception ignored) {}
         try { rr.setEntregadoPor((Integer) rs.getObject("ENTREGADO_POR")); } catch (Exception ignored) {}
         try { rr.setGlassEntregadoPor((Integer) rs.getObject("GLASS_ENTREGADO_POR")); } catch (Exception ignored) {}
+        try { String pr = rs.getString("PANTALLA_ROTA"); rr.setPantallaRota(pr == null ? null : PantallaRota.valueOf(pr)); } catch (Exception ignored) {}
         try { rr.setNormalAbierta(rs.getInt("NORMAL_ABIERTAS") > 0); } catch (Exception ignored) {}
         try { rr.setNormalTecnicoNombre(rs.getString("NORMAL_TECNICO_NOMBRE")); } catch (Exception ignored) {}
         rr.setCliente(rs.getString("CLIENTE"));
@@ -354,6 +357,16 @@ public class ReparacionDAO {
                 "SELECT ID_TEC FROM Reparacion WHERE ID_REP = ?",
                 (rs, row) -> rs.getInt(1), idAsignacion);
         return result.isEmpty() ? null : result.get(0);
+    }
+
+    /** Los de estos componentes que son pantalla: los de código ({@code Componente.TIPO}) que empieza por «lcd», sin mirar
+     *  mayúsculas (lo mismo que las estadísticas llaman «Pantalla», {@code Tareas.dePieza}). Cierra la marca «Pantalla rota». */
+    public Set<Integer> idComsDePantalla(Collection<Integer> idComs) {
+        if (idComs.isEmpty()) return Set.of();
+        String marcas = String.join(",", Collections.nCopies(idComs.size(), "?"));
+        return new HashSet<>(jdbc.query(
+                "SELECT ID_COM FROM Componente WHERE LOWER(TIPO) LIKE 'lcd%' AND ID_COM IN (" + marcas + ")",
+                (rs, row) -> rs.getInt(1), idComs.toArray()));
     }
 
     public Set<Integer> getIdComsYaReparados(String imei, String idRepExcluir) {
@@ -1197,6 +1210,8 @@ public class ReparacionDAO {
             " (SELECT tn.NOMBRE FROM Reparacion n JOIN Tecnico tn ON n.ID_TEC = tn.ID_TEC" +
             "  WHERE n.IMEI = r.IMEI AND n.ID_REP LIKE 'A%' AND n.ID_REP NOT LIKE 'AG%' AND n.ID_REP NOT LIKE 'AP%' AND n.FECHA_FIN IS NULL" +
             "  ORDER BY n.FECHA_ASIG ASC, n.ID_REP ASC LIMIT 1) AS NORMAL_TECNICO_NOMBRE," +
+            // «Pantalla rota»: la marca abierta del IMEI (spec 2026-12-23), igual en todas las asignaciones del teléfono
+            " (SELECT pr.TIPO FROM Pantalla_rota pr WHERE pr.IMEI = r.IMEI AND pr.ESTADO = 'ABIERTA' LIMIT 1) AS PANTALLA_ROTA," +
             " ta.NOMBRE AS NOMBRE_TEC_ASIGNA," +
             COLUMNAS_CLIENTE +
             " FROM Reparacion r" +

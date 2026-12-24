@@ -1,5 +1,7 @@
 package com.reparaciones.servidor.nsys;
 
+import com.reparaciones.servidor.model.PantallaRota;
+import com.reparaciones.servidor.model.PantallaRotaHistorial;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
@@ -252,5 +254,52 @@ class RastroTest {
         assertEquals(List.of("TALLER_REVISADO_SIN_GRADO", "TALLER_SIN_GRADO"), rastro.stream().map(EventoRastro::tipo).toList());
         assertEquals(new EventoRastro(hora.plusHours(2), false, "TALLER", "TALLER_REVISADO_SIN_GRADO", null, "n/a", null, null,
                 "R20261021_8", null, null, null, null, "GRADO", "MANO", "tapa trasera tapi13blue nueva"), rastro.get(0));
+    }
+
+    // ------------------------------------------------------------------ 1.18.3: «Pantalla rota» en el Rastro
+
+    private static List<EventoRastro> conPantallaRota(List<TrabajoTaller> trabajos, PantallaRotaHistorial... filas) {
+        return Rastro.unir(List.of(), List.of(), trabajos, List.of(), List.of(), List.of(filas));
+    }
+
+    @Test void pantallaRotaAbiertaEsUnEventoConTecnicoYUsuario() {
+        List<EventoRastro> r = conPantallaRota(List.of(), new PantallaRotaHistorial(1, PantallaRota.GLASS, "Técnico 3",
+                "Usuario 1", t(5, 9), "ABIERTA", null, null, null, null));
+        assertEquals(List.of(new EventoRastro(t(5, 9), false, "ERP", "PANTALLA_ROTA", null, null, null, null, null,
+                "Técnico 3", "GLASS", null, null, null, null, null, "Usuario 1")), r);
+    }
+
+    @Test void pantallaRotaCerradaSaleDosVecesLaSegundaConLaRDeCierre() {
+        List<EventoRastro> r = conPantallaRota(List.of(), new PantallaRotaHistorial(1, PantallaRota.ABRIR, "Técnico 3",
+                "Usuario 1", t(5, 9), "CERRADA", "R20260908_1", t(8, 12), null, null));
+        assertEquals(List.of(
+                new EventoRastro(t(8, 12), false, "ERP", "PANTALLA_ROTA_CERRADA", null, null, null, null, "R20260908_1",
+                        null, null, null, null, null, null, null, null),
+                new EventoRastro(t(5, 9), false, "ERP", "PANTALLA_ROTA", null, null, null, null, null, "Técnico 3",
+                        "ABRIR", null, null, null, null, null, "Usuario 1")), r);
+    }
+
+    @Test void pantallaRotaQuitadaSaleDosVecesLaSegundaConQuienLaQuito() {
+        List<EventoRastro> r = conPantallaRota(List.of(), new PantallaRotaHistorial(1, PantallaRota.GLASS, "Técnico 3",
+                "Usuario 1", t(5, 9), "QUITADA", null, null, "Usuario 2", t(6, 10)));
+        assertEquals(List.of("PANTALLA_ROTA_QUITADA", "PANTALLA_ROTA"), r.stream().map(EventoRastro::tipo).toList());
+        assertEquals("Usuario 2", r.get(0).usuario());
+        assertNull(r.get(0).tecnico());
+    }
+
+    @Test void pantallaRotaSinTecnicoNiUsuarioVaConNull() {
+        EventoRastro e = conPantallaRota(List.of(), new PantallaRotaHistorial(1, PantallaRota.GLASS, null, null, t(5, 9),
+                "ABIERTA", null, null, null, null)).get(0);
+        assertNull(e.tecnico());
+        assertNull(e.usuario());
+    }
+
+    @Test void pantallaRotaALaMismaHoraQueUnTrabajoTerminadoSaleAntes() {
+        List<EventoRastro> r = conPantallaRota(List.of(new TrabajoTaller("R20260908_1", t(5, 9), t(8, 12), "Técnico 3")),
+                new PantallaRotaHistorial(1, PantallaRota.GLASS, "Técnico 3", "Usuario 1", t(5, 9), "CERRADA", "R20260908_1",
+                        t(8, 12), null, null));
+        // Decidido: a la misma hora, lo de la pantalla rota va el último de la lista y por tanto sale el primero.
+        assertEquals(List.of("PANTALLA_ROTA_CERRADA", "TRABAJO_TERMINADO", "PANTALLA_ROTA"),
+                r.stream().map(EventoRastro::tipo).toList());
     }
 }

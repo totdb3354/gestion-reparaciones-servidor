@@ -1,6 +1,8 @@
 package com.reparaciones.servidor.nsys;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import com.reparaciones.servidor.dao.PantallaRotaDAO;
+import com.reparaciones.servidor.model.PantallaRotaHistorial;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -59,10 +61,12 @@ public class StockTelefonosController {
     private final Clock clock;
 
     private final ReservasDeStock reservas;
+    /** La marca «Pantalla rota» de un IMEI para el Rastro (1.18.3). */
+    private final Function<String, List<PantallaRotaHistorial>> pantallaRota;
 
     @Autowired
-    public StockTelefonosController(NsysDAO dao, TallerNsys taller, ReservasDeStock reservas) {
-        this(dao, taller, Clock.system(MADRID), reservas);
+    public StockTelefonosController(NsysDAO dao, TallerNsys taller, ReservasDeStock reservas, PantallaRotaDAO pantallaRota) {
+        this(dao, taller, Clock.system(MADRID), reservas, pantallaRota::historial);
     }
 
     StockTelefonosController(NsysDAO dao, TallerNsys taller, Clock clock) {
@@ -70,6 +74,12 @@ public class StockTelefonosController {
     }
 
     StockTelefonosController(NsysDAO dao, TallerNsys taller, Clock clock, ReservasDeStock reservas) {
+        this(dao, taller, clock, reservas, imei -> List.of());
+    }
+
+    StockTelefonosController(NsysDAO dao, TallerNsys taller, Clock clock, ReservasDeStock reservas,
+                             Function<String, List<PantallaRotaHistorial>> pantallaRota) {
+        this.pantallaRota = pantallaRota;
         this.dao = dao;
         this.taller = taller;
         this.clock = clock;
@@ -187,7 +197,7 @@ public class StockTelefonosController {
     @GetMapping("/{imeiSn}/rastro")
     public List<EventoRastro> rastro(@PathVariable String imeiSn) {
         return Rastro.unir(dao.porImei(imeiSn), dao.eventos(imeiSn), dao.trabajos(imeiSn), taller.cambios(imeiSn),
-                taller.avisos(imeiSn));
+                taller.avisos(imeiSn), pantallaRota.apply(imeiSn));
     }
 
     /** «Por pasar a NSYS» (spec 0.9.21 §2.4): lo que hay que cambiar a mano en NSYS, de cualquier modelo. */

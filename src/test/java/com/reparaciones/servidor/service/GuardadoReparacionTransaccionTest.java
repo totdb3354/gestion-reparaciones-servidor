@@ -52,7 +52,7 @@ class GuardadoReparacionTransaccionTest {
 
         @Bean
         GuardadoReparacion guardadoReparacion() {
-            return new GuardadoReparacion(dao, taller, mock(AusenciaAlRegistrar.class));
+            return new GuardadoReparacion(dao, taller, mock(AusenciaAlRegistrar.class), mock(com.reparaciones.servidor.dao.PantallaRotaDAO.class), mock(com.reparaciones.servidor.dao.LogDAO.class));
         }
     }
 

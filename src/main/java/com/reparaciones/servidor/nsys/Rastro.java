@@ -1,5 +1,8 @@
 package com.reparaciones.servidor.nsys;
 
+import com.reparaciones.servidor.model.PantallaRota;
+import com.reparaciones.servidor.model.PantallaRotaHistorial;
+
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -38,6 +41,14 @@ public final class Rastro {
      *  Desde la 0.9.22, un aviso revisado sale también a la hora de la revisión (TALLER_REVISADO_*). */
     public static List<EventoRastro> unir(List<MovilNsys> lotes, List<EventoNsys> nsys, List<TrabajoTaller> trabajos,
                                           List<CambioTaller> cambios, List<AvisoTaller> avisos) {
+        return unir(lotes, nsys, trabajos, cambios, avisos, List.of());
+    }
+
+    /** Desde la 1.18.3, la marca «Pantalla rota» del IMEI: cuándo se puso (cada fila), cuándo se cerró y cuándo se quitó.
+     *  Van los últimos en la lista, así que a la misma hora salen antes que lo demás. */
+    public static List<EventoRastro> unir(List<MovilNsys> lotes, List<EventoNsys> nsys, List<TrabajoTaller> trabajos,
+                                          List<CambioTaller> cambios, List<AvisoTaller> avisos,
+                                          List<PantallaRotaHistorial> pantallaRota) {
         Correcciones correcciones = Correcciones.de(lotes, nsys);
         Set<String> lotesConVentaConHora = nsys.stream().filter(e -> e.tipo() == TipoEvento.VENTA && !e.soloDia())
                 .map(EventoNsys::batch).collect(Collectors.toSet());
@@ -78,6 +89,17 @@ public final class Rastro {
                 todos.add(deTaller(c.cerradoEn(), "TALLER_PASADO", c, c.valor(), c.valorCierre()));
             if (c.estado() == CambioTaller.Estado.MANDA_NSYS)
                 todos.add(deTaller(c.cerradoEn(), "TALLER_MANDA_NSYS", c, c.valor(), c.valorCierre()));
+        }
+        for (PantallaRotaHistorial p : pantallaRota) {
+            todos.add(new EventoRastro(p.puestaAt(), false, "ERP", "PANTALLA_ROTA", null, null, null, null, null,
+                    p.tecnicoCargado(), p.tipo() == PantallaRota.GLASS ? "GLASS" : "ABRIR", null, null, null, null, null,
+                    p.usuarioPuesta()));
+            if ("CERRADA".equals(p.estado()) && p.cerradaAt() != null)
+                todos.add(new EventoRastro(p.cerradaAt(), false, "ERP", "PANTALLA_ROTA_CERRADA", null, null, null, null,
+                        p.idRepCierre(), null, null, null, null, null, null, null, null));
+            if ("QUITADA".equals(p.estado()) && p.quitadaAt() != null)
+                todos.add(new EventoRastro(p.quitadaAt(), false, "ERP", "PANTALLA_ROTA_QUITADA", null, null, null, null, null,
+                        null, null, null, null, null, null, null, p.usuarioQuitada()));
         }
         // Del más reciente al más antiguo. A la misma hora, primero lo último apuntado: los eventos de NSYS llegan por
         // orden de alta (ID_EVENTO) y los del taller van detrás, así que un trabajo terminado sale antes que el cambio de
