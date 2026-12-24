@@ -144,7 +144,9 @@ class MigracionCargaPuntosTest {
             Matcher a = Pattern.compile("CREATE TABLE IF NOT EXISTS " + tabla + " (\\(.*?\\))(?=;|$)").matcher(mig);
             Matcher b = Pattern.compile("CREATE TABLE " + tabla + " (\\(.*?\\))(?=;|$)").matcher(bd);
             assertTrue(a.find() && b.find(), tabla);
-            assertEquals(b.group(1), a.group(1), tabla);
+            // las diez columnas de la racha las añade migracion-objetivo-racha.sql (después): aquí no cuentan
+            String esperada = tabla.equals("Objetivo_mes") ? b.group(1).replaceAll(" RACHA DECIMAL.*? REGLA VARCHAR\\(10\\) NULL,", "") : b.group(1);
+            assertEquals(esperada, a.group(1), tabla);
         }
         assertTrue(bd.contains("PAPEL_ESTADISTICA ENUM('TALLER','APOYO') NOT NULL DEFAULT 'TALLER'"));
         // Solo en Tecnico: Nsys_movil.ESTADO tiene su propio 'NO_CUENTA' (stock de NSYS), que no tiene que ver con el papel.

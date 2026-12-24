@@ -870,8 +870,8 @@ CREATE TABLE Carga_estimacion (
 );
 INSERT INTO Carga_estimacion (TIPO, PUNTOS) VALUES ('NORMAL', 1.140), ('CHASIS', 3.380), ('GLASS', 1.430), ('PULIDO', 0.750);
 
--- Nivel y objetivo de cada técnico, fijados el día 1 de cada mes. PUNTOS y JORNADAS son los de la ventana
--- (en horario laboral): con ellos se rehace la vista previa de los objetivos sin volver a leer 6 meses.
+-- Nivel y objetivo de cada técnico, fijados el día 1 de cada mes.
+-- PUNTOS y JORNADAS son los del último año (en horario laboral); RACHA y SEMANA, sus mejores tramos (spec 2026-12-23-objetivo-por-racha).
 CREATE TABLE Objetivo_mes (
     MES          CHAR(7)      NOT NULL,              -- '2026-12'
     ID_TEC       INT          NOT NULL,
@@ -883,6 +883,16 @@ CREATE TABLE Objetivo_mes (
     MEDIA_GRUPO  DECIMAL(5,2) NULL,
     MEJOR_GRUPO  DECIMAL(5,2) NULL,
     OBJETIVO     DECIMAL(5,2) NULL,
+    RACHA        DECIMAL(5,2) NULL,
+    RACHA_DESDE  DATE NULL,
+    RACHA_HASTA  DATE NULL,
+    RACHA_DIAS   SMALLINT NULL,
+    SEMANA       DECIMAL(5,2) NULL,
+    SEMANA_DESDE DATE NULL,
+    SEMANA_DIAS  TINYINT NULL,
+    REFERENCIA   DECIMAL(5,2) NULL,
+    ID_TEC_MEJOR INT NULL,
+    REGLA        VARCHAR(10) NULL,
     CALCULADO_AT DATETIME     NOT NULL,
     PRIMARY KEY (MES, ID_TEC),
     CONSTRAINT FK_OBJETIVO_MES_TEC FOREIGN KEY (ID_TEC) REFERENCES Tecnico (ID_TEC) ON DELETE CASCADE
