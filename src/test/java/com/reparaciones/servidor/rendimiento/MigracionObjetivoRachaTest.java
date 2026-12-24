@@ -16,7 +16,7 @@ class MigracionObjetivoRachaTest {
 
     static final String MIG = "migracion-objetivo-racha.sql", VUELTA = "vuelta-atras-objetivo-racha.sql";
     static final List<String> COLUMNAS = List.of("RACHA", "RACHA_DESDE", "RACHA_HASTA", "RACHA_DIAS", "SEMANA", "SEMANA_DESDE",
-            "SEMANA_DIAS", "REFERENCIA", "ID_TEC_MEJOR", "REGLA");
+            "SEMANA_DIAS", "REFERENCIA", "ID_TEC_MEJOR", "REGLA", "P_PESO_MEDIA", "P_PESO_REF", "P_RACHA", "P_MIN_EQUIPO");
 
     @Test void lasVistasPreviasYLasComprobacionesNoEscriben() throws Exception {
         for (String f : List.of(MIG, VUELTA))
@@ -82,6 +82,17 @@ class MigracionObjetivoRachaTest {
         assertTrue(previa.contains("NULLIF((SELECT VALOR FROM Parametro WHERE CLAVE = 'OBJ_PESO_MEJOR'), 20), 25)"), previa);
         assertTrue(previa.contains("CLAVE = 'OBJ_MIN_OBJETIVO' AND VALOR NOT BETWEEN 5 AND 120"), previa);
         assertTrue(previa.contains("CLAVE = 'OBJ_MIN_EQUIPO' AND VALOR NOT BETWEEN 1 AND 250"), previa);
+    }
+
+    @Test void losParametrosDelMesVanDetrasDeLaReglaConSusTipos() throws Exception {
+        String alter = sentencias(seccion(leer(MIG), "-- 2) Migración")).stream()
+                .filter(x -> x.startsWith("ALTER TABLE Objetivo_mes")).findFirst().orElseThrow();
+        assertTrue(alter.contains("ADD COLUMN IF NOT EXISTS P_PESO_MEDIA DECIMAL(5,2) NULL AFTER REGLA"), alter);
+        assertTrue(alter.contains("ADD COLUMN IF NOT EXISTS P_PESO_REF DECIMAL(5,2) NULL AFTER P_PESO_MEDIA"), alter);
+        assertTrue(alter.contains("ADD COLUMN IF NOT EXISTS P_RACHA SMALLINT NULL AFTER P_PESO_REF"), alter);
+        assertTrue(alter.contains("ADD COLUMN IF NOT EXISTS P_MIN_EQUIPO SMALLINT NULL AFTER P_RACHA"), alter);
+        // la vuelta atrás no las quita: la 1.18.2 no las lee
+        for (String c : List.of("P_PESO_MEDIA", "P_PESO_REF", "P_RACHA", "P_MIN_EQUIPO")) assertFalse(leer(VUELTA).contains(c), c);
     }
 
     @Test void laVueltaAtrasPidePararElServidorNuevoAntesDeBorrarElMes() throws Exception {

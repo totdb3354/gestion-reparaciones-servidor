@@ -1,7 +1,8 @@
 -- ══════════════════════════════════════════════════════════════════════════════
 -- migracion-objetivo-racha.sql — objetivo del mes por racha y mejor semana, a un año (spec
 -- 2026-12-23-objetivo-por-racha-design §5 y §6) sobre una base que YA TIENE LA 1.18.2.
--- Aditiva: diez columnas nuevas en Objetivo_mes y el peso de la referencia de 20 a 25. Se puede relanzar.
+-- Aditiva: catorce columnas nuevas en Objetivo_mes (las cuatro P_ guardan los parámetros con que se calculó el mes, §6)
+-- y el peso de la referencia de 20 a 25. Se puede relanzar.
 -- Antes de arrancar el servidor nuevo: él rehace el mes en curso con la regla nueva en su primera tarea de cada hora
 -- (ve que las filas del mes no tienen REGLA = 'RACHA').
 -- Pasos, en orden: 1) Vista previa: COPIAR SU SALIDA AL GUION. 2) Migración. 3) Comprobación.
@@ -39,7 +40,11 @@ ALTER TABLE Objetivo_mes ADD COLUMN IF NOT EXISTS RACHA DECIMAL(5,2) NULL AFTER 
                          ADD COLUMN IF NOT EXISTS SEMANA_DIAS TINYINT NULL AFTER SEMANA_DESDE,
                          ADD COLUMN IF NOT EXISTS REFERENCIA DECIMAL(5,2) NULL AFTER SEMANA_DIAS,
                          ADD COLUMN IF NOT EXISTS ID_TEC_MEJOR INT NULL AFTER REFERENCIA,
-                         ADD COLUMN IF NOT EXISTS REGLA VARCHAR(10) NULL AFTER ID_TEC_MEJOR;
+                         ADD COLUMN IF NOT EXISTS REGLA VARCHAR(10) NULL AFTER ID_TEC_MEJOR,
+                         ADD COLUMN IF NOT EXISTS P_PESO_MEDIA DECIMAL(5,2) NULL AFTER REGLA,
+                         ADD COLUMN IF NOT EXISTS P_PESO_REF DECIMAL(5,2) NULL AFTER P_PESO_MEDIA,
+                         ADD COLUMN IF NOT EXISTS P_RACHA SMALLINT NULL AFTER P_PESO_REF,
+                         ADD COLUMN IF NOT EXISTS P_MIN_EQUIPO SMALLINT NULL AFTER P_RACHA;
 
 -- El peso de la referencia del mejor arranca en 25 (spec §6); si alguien lo cambió, se queda el suyo.
 UPDATE Parametro SET VALOR = 25 WHERE CLAVE = 'OBJ_PESO_MEJOR' AND VALOR = 20;

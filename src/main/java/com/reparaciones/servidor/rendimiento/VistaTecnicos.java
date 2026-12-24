@@ -11,11 +11,15 @@ import java.util.List;
  *  equipo (grupo Taller), con su media y su mejor, y el apoyo aparte, solo con teléfonos y puntos. Todo hasta ayer.
  *  Objetivo por racha (spec 2026-12-23-objetivo-por-racha §8): nivel, racha y mejor semana son del último año; la cabecera
  *  del equipo sale de lo guardado del mes: {@code media} = media de rachas, {@code mejor} = racha del mejor
- *  ({@code idMejor}), {@code semanaMejor} = su mejor semana y {@code referencia} = la referencia del objetivo. */
+ *  ({@code idMejor}), {@code semanaMejor} = su mejor semana y {@code referencia} = la referencia del objetivo.
+ *  {@code parametros}: los pesos y jornadas con los que se calculó el mes (§6; un cambio en Objetivos entra el día 1
+ *  siguiente), para explicar el objetivo guardado; null si el mes no los tiene guardados. La fila del equipo cuenta con
+ *  su mínimo de jornadas (o con el vigente si es null). */
 public record VistaTecnicos(LocalDate hasta, Taller taller, Produccion produccion,
                             @Schema(nullable = true) Double media, @Schema(nullable = true) Double mejor,
                             @Schema(nullable = true) Double semanaMejor, @Schema(nullable = true) Double referencia,
                             @Schema(nullable = true) Integer idMejor,
+                            @Schema(nullable = true) VistasRendimiento.Objetivos parametros,
                             List<FilaTecnico> filas, Equipo equipo, List<FilaApoyo> apoyo) {
 
     public record Taller(@Schema(nullable = true) Double esteMes, @Schema(nullable = true) Double mesAnterior,

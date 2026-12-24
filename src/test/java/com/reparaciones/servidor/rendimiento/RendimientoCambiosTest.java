@@ -62,7 +62,7 @@ class RendimientoCambiosTest {
         verify(puntosDao).fijarAMano("glass", 0.7);
         verify(puntosDao).quitarAMano("marco");
         verify(logDao).insertar(7, "PUNTOS_FILA", "glass: 0,625 -> 0,7 (a mano), marco: 0,75 (a mano) -> 0,679 (ERP)");
-        verify(dao).guardarNiveles(eq(DIC), anyList(), anyMap());
+        verify(dao).guardarNiveles(eq(DIC), anyList(), anyMap(), any());
         var orden = inOrder(puntosDao, estadisticas);   // la foto de la 1.15.0 lee la misma tabla: se avisa ya escrita
         orden.verify(puntosDao).quitarAMano("marco");
         orden.verify(estadisticas).invalidar();
@@ -90,14 +90,14 @@ class RendimientoCambiosTest {
         }
         verify(puntosDao).fijarAMano("glass", 0.7);
         verify(logDao).insertar(7, "PUNTOS_FILA", "glass: 0,625 -> 0,7 (a mano)");
-        verify(dao, never()).guardarNiveles(any(), any(), any());
+        verify(dao, never()).guardarNiveles(any(), any(), any(), any());
         when(dao.hayNiveles(DIC)).thenReturn(true);
         when(dao.hayNivelesConRacha(DIC)).thenReturn(true);
         when(dao.hayIgualacion(DIC)).thenReturn(true);
         when(dao.calibracionIntentada(DIC)).thenReturn(true);
         when(dao.estimacionCalculadaEl()).thenReturn(HOY);
         s.tareaHoraria();
-        verify(dao).guardarNiveles(eq(DIC), anyList(), anyMap());
+        verify(dao).guardarNiveles(eq(DIC), anyList(), anyMap(), any());
     }
 
     @Test void siCambiarPuntosFallaAMediasLaFotoSeAvisaYElMesQuedaPorRehacer() {
@@ -107,14 +107,14 @@ class RendimientoCambiosTest {
         verify(puntosDao).fijarAMano("glass", 0.7);                    // escrito: se queda (cada UPDATE se confirma solo)
         verify(estadisticas).invalidar();
         verify(logDao, never()).insertar(anyInt(), any(), any());
-        verify(dao, never()).guardarNiveles(any(), any(), any());
+        verify(dao, never()).guardarNiveles(any(), any(), any(), any());
         // el mes queda por rehacer: la siguiente tarea de cada hora lo rehace aunque ya haya niveles
         when(dao.hayNiveles(DIC)).thenReturn(true);
         when(dao.hayIgualacion(DIC)).thenReturn(true);
         when(dao.calibracionIntentada(DIC)).thenReturn(true);
         when(dao.estimacionCalculadaEl()).thenReturn(HOY);
         s.tareaHoraria();
-        verify(dao).guardarNiveles(eq(DIC), anyList(), anyMap());
+        verify(dao).guardarNiveles(eq(DIC), anyList(), anyMap(), any());
     }
 
     @Test void loQueNoCalculaElErpSeCambiaSinMarcaYNoSePuedeDevolverAlErp() {
@@ -165,7 +165,7 @@ class RendimientoCambiosTest {
     @Test void sinCambiosNoEscribeNiRehace() {
         s.cambiarPuntos(List.of(new VistasRendimiento.CambioValor("comb_segunda", 0.5)), 7);
         verifyNoInteractions(logDao, estadisticas);
-        verify(dao, never()).guardarNiveles(any(), any(), any());
+        verify(dao, never()).guardarNiveles(any(), any(), any(), any());
     }
 
     @Test void estimacionAManoYVuelta() {
@@ -177,7 +177,7 @@ class RendimientoCambiosTest {
         verify(dao).fijarEstimacion(TipoAsignacion.NORMAL, 1.3);
         verify(dao).quitarEstimacionAMano(TipoAsignacion.GLASS);
         verify(logDao).insertar(7, "ESTIMACION_CARGA", "NORMAL: 1,14 -> 1,3 (a mano), GLASS: 1,43 (a mano) -> 1,71 (ERP)");
-        verify(dao, never()).guardarNiveles(any(), any(), any());
+        verify(dao, never()).guardarNiveles(any(), any(), any(), any());
     }
 
     @Test void objetivosSeGuardanYSeValidan() {

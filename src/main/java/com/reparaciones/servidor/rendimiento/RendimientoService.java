@@ -167,7 +167,9 @@ public class RendimientoService {
     }
 
     /** Nivel, racha, mejor semana y objetivo de un mes (spec 2026-12-23-objetivo-por-racha §2-§5) con lo que hay hoy en la
-     *  base (tabla de puntos, papeles y parámetros vigentes), leyendo el último año. Guarda la serie de días en memoria para
+     *  base (tabla de puntos y papeles), leyendo el último año. Los parámetros (pesos, jornadas de la racha y del equipo) son
+     *  los del mes si ya se calculó con la regla por racha, y si no los vigentes: un cambio en Objetivos entra el día 1
+     *  siguiente, no en el siguiente rehacer (§6). Guarda la serie de días en memoria para
      *  la vista previa de Objetivos y avisa a las estadísticas, que leen el objetivo guardado. Si falla, el mes queda por
      *  rehacer ({@link #apuntarRehacer()}) y la excepción sigue hacia quien llamó. */
     public List<Niveles.Nivel> rehacerMes(YearMonth mes) {
@@ -175,13 +177,16 @@ public class RendimientoService {
         try {
             long t0 = System.nanoTime();
             Medidas m = medidas(mes);
-            List<Niveles.Nivel> niveles = Niveles.calcular(m.ritmos(), m.dias(), papeles(), dao.parametros());
-            dao.guardarNiveles(mes, niveles, m.ritmos());
+            Optional<Niveles.Parametros> delMes = dao.parametrosDelMes(mes);
+            Niveles.Parametros p = delMes.orElseGet(dao::parametros);
+            List<Niveles.Nivel> niveles = Niveles.calcular(m.ritmos(), m.dias(), papeles(), p);
+            dao.guardarNiveles(mes, niveles, m.ritmos(), p);
             serie.set(Map.entry(mes, m.dias()));   // después de guardar: la vista previa no mezcla una serie nueva con filas viejas
             invalidar();
             estadisticas.invalidar();
-            log.info("Rendimiento: mes {} rehecho en {} ms ({} técnicos, {} días leídos)", mes,
-                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0), niveles.size(), diasLeidos(m.dias()));
+            log.info("Rendimiento: mes {} rehecho en {} ms ({} técnicos, {} días leídos; parámetros {} {})", mes,
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0), niveles.size(), diasLeidos(m.dias()),
+                    delMes.isPresent() ? "del mes" : "vigentes", p);
             return niveles;
         } catch (RuntimeException e) {
             apuntarRehacer();
@@ -463,9 +468,9 @@ public class RendimientoService {
         Set<Integer> activos = tecnicos.stream().map(Tecnico::getIdTec).collect(Collectors.toSet());
         Map<Integer, RendimientoDAO.NivelGuardado> niv = new LinkedHashMap<>(dao.niveles(YearMonth.from(hoy)));
         niv.keySet().retainAll(activos);   // los inactivos salen de la mediana desde el siguiente cálculo (spec §7)
+        double minEquipo = RendimientoDAO.parametrosDe(niv.values()).orElseGet(dao::parametros).minEquipo();   // el del mes
         Double med = Niveles.medianaTaller(niv.values().stream().filter(n -> !n.usaMediana())
-                .map(n -> new Niveles.Propio(Papel.de(n.papel()), n.nivel(), n.jornadas())).toList(),
-                dao.parametros().minEquipo());
+                .map(n -> new Niveles.Propio(Papel.de(n.papel()), n.nivel(), n.jornadas())).toList(), minEquipo);
         double mediana = med == null ? 0 : med;
         Map<Integer, Double> cien = new LinkedHashMap<>();
         Map<Integer, Double> objDia = new HashMap<>();
@@ -515,7 +520,9 @@ public class RendimientoService {
         Map<Integer, RendimientoDAO.NivelGuardado> niv = dao.niveles(YearMonth.from(hoy));
         Map<Integer, Papel> pap = papeles();
         Map<Integer, Horario> vigentes = horarioDao.vigentes(hoy);
-        Niveles.Parametros p = dao.parametros();
+        // los parámetros con los que se calculó el mes (spec §6): explican el objetivo guardado; sin ellos, los vigentes
+        Niveles.Parametros delMes = RendimientoDAO.parametrosDe(niv.values()).orElse(null);
+        Niveles.Parametros p = delMes != null ? delMes : dao.parametros();
         List<Tecnico> tecnicos = tecnicoDao.getAllActivos();
         // apoyo: también los inactivos, porque su trabajo pasado sigue fuera de la línea «Taller»
         Set<Integer> apoyo = dao.papeles().entrySet().stream().filter(e -> Papel.de(e.getValue()) == Papel.APOYO)
@@ -570,8 +577,8 @@ public class RendimientoService {
                 puntos(ev, delEquipo.and(e -> !e.extra()), iniMes, ayer), telHorario.size(),
                 puntos(ev, delEquipo.and(Evento::extra), iniMes, ayer), telExtra.size(),
                 puntos(ev, deApoyo, iniMes, ayer), telefonos(ev, deApoyo, iniMes, ayer).size());
-        VistaTecnicos out = new VistaTecnicos(ayer, taller, produccion, media, mejor, semanaMejor, referencia, idMejor, filas,
-                equipo(filas, p.minEquipo()), filasApoyo);
+        VistaTecnicos out = new VistaTecnicos(ayer, taller, produccion, media, mejor, semanaMejor, referencia, idMejor,
+                delMes == null ? null : objetivos(delMes), filas, equipo(filas, p.minEquipo()), filasApoyo);
         if (gen.get() == genInicial) cache = new Cache(hoy, genInicial, out);   // si se invalidó mientras se construía, no se guarda
         return out;
     }
@@ -847,7 +854,10 @@ public class RendimientoService {
     }
 
     public VistasRendimiento.Objetivos objetivos() {
-        Niveles.Parametros p = dao.parametros();
+        return objetivos(dao.parametros());
+    }
+
+    private static VistasRendimiento.Objetivos objetivos(Niveles.Parametros p) {
         return new VistasRendimiento.Objetivos(p.pesoMedia(), p.pesoMejor(), p.minEquipo(), p.minObjetivo());
     }
 
@@ -876,8 +886,8 @@ public class RendimientoService {
         if (det.length() == 0) return;
         dao.guardarParametros(nuevo);
         logDao.insertar(idUsu, "OBJETIVOS_RENDIMIENTO", det.toString());
-        // los objetivos guardados no cambian hasta el día 1 (spec §8), pero la fila del equipo de la vista usa el mínimo
-        // vigente: se recalcula ya, no a medianoche
+        // no rehace el mes: los objetivos guardados, y los parámetros con que se rehace el mes, no cambian hasta el día 1
+        // (spec §6). La vista sí se recalcula ya: si el mes aún no tiene sus parámetros guardados, usa los vigentes
         invalidar();
     }
 

@@ -409,6 +409,12 @@ class OpenApiContractTest {
             }
         });
         assertFalse(esquemas.path("EstFilaTecnico").path("properties").path("kpi").has("nullable"), "EstFilaTecnico.kpi no es nullable");
+        // Rendimiento: los parámetros con que se calculó el mes (null si no los tiene); Objetivos sigue sin nulos
+        JsonNode parametros = esquemas.path("VistaTecnicos").path("properties").path("parametros");
+        assertTrue(parametros.path("nullable").asBoolean(false), "VistaTecnicos.parametros nullable");
+        assertEquals("#/components/schemas/VistasRendimientoObjetivos", parametros.path("allOf").path(0).path("$ref").asText());
+        assertTrue(esquemas.path("VistaTecnicos").path("required").toString().contains("\"parametros\""));
+        assertFalse(esquemas.path("VistasRendimientoObjetivos").has("nullable"), "Objetivos no es nullable como componente");
         assertTrue(esquemas.path("EstSerie").path("properties").path("valores").path("items").path("nullable").asBoolean(false),
                 "EstSerie.valores admite null en sus elementos");
         assertNoNullable(esquemas, "RespuestaAsociaciones", "confirmadas", "intercambiadas", "puestas", "yaEstaban", "paraRevisar", "descartadas", "ajenos");

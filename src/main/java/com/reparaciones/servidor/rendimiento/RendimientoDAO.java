@@ -28,13 +28,27 @@ public class RendimientoDAO {
     public record NivelGuardado(int idTec, String papel, double puntos, double jornadas, double nivel, boolean usaMediana,
                                 Double mediaGrupo, Double mejorGrupo, Double objetivo,
                                 Double racha, LocalDate rachaDesde, LocalDate rachaHasta, Integer rachaDias,
-                                Double semana, LocalDate semanaDesde, Integer semanaDias, Double referencia, Integer idMejor) {
+                                Double semana, LocalDate semanaDesde, Integer semanaDias, Double referencia, Integer idMejor,
+                                Double pesoMedia, Double pesoReferencia, Integer jornadasRacha, Integer minEquipo) {
         /** Para quien no necesita racha ni semana: pruebas y la carga del panel. */
         public NivelGuardado(int idTec, String papel, double puntos, double jornadas, double nivel, boolean usaMediana,
                              Double mediaGrupo, Double mejorGrupo, Double objetivo) {
             this(idTec, papel, puntos, jornadas, nivel, usaMediana, mediaGrupo, mejorGrupo, objetivo,
-                    null, null, null, null, null, null, null, null, null);
+                    null, null, null, null, null, null, null, null, null, null, null, null, null);
         }
+
+        /** Los parámetros con los que se calculó la fila (spec 2026-12-23-objetivo-por-racha §6), o null si le falta
+         *  alguno (filas de la 1.18.2 o de antes de guardarlos). */
+        public Niveles.Parametros parametrosDelCalculo() {
+            if (pesoMedia == null || pesoReferencia == null || jornadasRacha == null || minEquipo == null) return null;
+            return new Niveles.Parametros(pesoMedia, pesoReferencia, minEquipo, jornadasRacha);
+        }
+    }
+
+    /** Los parámetros con los que se calculó el mes, de sus filas guardadas (todas llevan los mismos); vacío si ninguna los
+     *  tiene. */
+    public static Optional<Niveles.Parametros> parametrosDe(Collection<NivelGuardado> niveles) {
+        return niveles.stream().map(NivelGuardado::parametrosDelCalculo).filter(Objects::nonNull).findFirst();
     }
 
     public record FilaEstimacion(TipoAsignacion tipo, double puntos, Double puntosErp, boolean aMano, Integer casos) {}
@@ -112,36 +126,53 @@ public class RendimientoDAO {
         return o == null ? null : rs.getInt(col);
     }
 
+    /** Los parámetros con los que se calculó el mes (spec 2026-12-23-objetivo-por-racha §6): los de sus filas de la regla
+     *  por racha que los tienen todos (son los mismos en todas). Vacío si el mes no tiene ninguna: se calcula con los
+     *  vigentes y desde entonces el mes se queda con esos hasta el día 1 siguiente. */
+    public Optional<Niveles.Parametros> parametrosDelMes(YearMonth mes) {
+        List<Niveles.Parametros> l = jdbc.query("SELECT P_PESO_MEDIA, P_PESO_REF, P_MIN_EQUIPO, P_RACHA FROM Objetivo_mes"
+                        + " WHERE MES = ? AND REGLA = ? AND P_PESO_MEDIA IS NOT NULL AND P_PESO_REF IS NOT NULL"
+                        + " AND P_RACHA IS NOT NULL AND P_MIN_EQUIPO IS NOT NULL LIMIT 1",
+                (rs, i) -> new Niveles.Parametros(rs.getDouble("P_PESO_MEDIA"), rs.getDouble("P_PESO_REF"),
+                        rs.getInt("P_MIN_EQUIPO"), rs.getInt("P_RACHA")),
+                mes.toString(), REGLA_RACHA);
+        return l == null ? Optional.empty() : l.stream().findFirst();
+    }
+
+    /** Sustituye las filas del mes; cada una lleva los parámetros con los que se calculó ({@code p}). */
     @Transactional
-    public void guardarNiveles(YearMonth mes, List<Niveles.Nivel> niveles, Map<Integer, Niveles.Ritmo> ritmos) {
+    public void guardarNiveles(YearMonth mes, List<Niveles.Nivel> niveles, Map<Integer, Niveles.Ritmo> ritmos,
+                               Niveles.Parametros p) {
         jdbc.update("DELETE FROM Objetivo_mes WHERE MES = ?", mes.toString());
         for (Niveles.Nivel n : niveles) {
             Niveles.Ritmo r = ritmos.getOrDefault(n.idTec(), new Niveles.Ritmo(0, 0, 0, 0));
             Rachas.Tramo ra = n.racha(), se = n.semana();
             jdbc.update("INSERT INTO Objetivo_mes (MES, ID_TEC, PAPEL, PUNTOS, JORNADAS, NIVEL, USA_MEDIANA, MEDIA_GRUPO,"
                             + " MEJOR_GRUPO, OBJETIVO, RACHA, RACHA_DESDE, RACHA_HASTA, RACHA_DIAS, SEMANA, SEMANA_DESDE,"
-                            + " SEMANA_DIAS, REFERENCIA, ID_TEC_MEJOR, REGLA, CALCULADO_AT)"
-                            + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW())",
+                            + " SEMANA_DIAS, REFERENCIA, ID_TEC_MEJOR, REGLA, P_PESO_MEDIA, P_PESO_REF, P_RACHA, P_MIN_EQUIPO,"
+                            + " CALCULADO_AT) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW())",
                     mes.toString(), n.idTec(), n.papel().name(), r.puntos(), r.jornadas(), n.nivel(), n.usaMediana(),
                     n.mediaGrupo(), n.mejorGrupo(), n.objetivo(),
                     ra == null ? null : ra.media(), ra == null ? null : fecha(ra.desde()), ra == null ? null : fecha(ra.hasta()),
                     ra == null ? null : ra.dias(),
                     se == null ? null : se.media(), se == null ? null : fecha(se.desde()), se == null ? null : se.dias(),
-                    n.referencia(), n.idMejor(), REGLA_RACHA);
+                    n.referencia(), n.idMejor(), REGLA_RACHA, p.pesoMedia(), p.pesoMejor(), (int) Math.round(p.minObjetivo()),
+                    (int) Math.round(p.minEquipo()));
         }
     }
 
     public Map<Integer, NivelGuardado> niveles(YearMonth mes) {
         Map<Integer, NivelGuardado> out = new LinkedHashMap<>();
         jdbc.query("SELECT ID_TEC, PAPEL, PUNTOS, JORNADAS, NIVEL, USA_MEDIANA, MEDIA_GRUPO, MEJOR_GRUPO, OBJETIVO, RACHA,"
-                        + " RACHA_DESDE, RACHA_HASTA, RACHA_DIAS, SEMANA, SEMANA_DESDE, SEMANA_DIAS, REFERENCIA, ID_TEC_MEJOR"
-                        + " FROM Objetivo_mes WHERE MES = ?",
+                        + " RACHA_DESDE, RACHA_HASTA, RACHA_DIAS, SEMANA, SEMANA_DESDE, SEMANA_DIAS, REFERENCIA, ID_TEC_MEJOR,"
+                        + " P_PESO_MEDIA, P_PESO_REF, P_RACHA, P_MIN_EQUIPO FROM Objetivo_mes WHERE MES = ?",
                 (RowCallbackHandler) rs -> out.put(rs.getInt("ID_TEC"), new NivelGuardado(rs.getInt("ID_TEC"),
                         rs.getString("PAPEL"), rs.getDouble("PUNTOS"), rs.getDouble("JORNADAS"), rs.getDouble("NIVEL"),
                         rs.getBoolean("USA_MEDIANA"), dbl(rs, "MEDIA_GRUPO"), dbl(rs, "MEJOR_GRUPO"), dbl(rs, "OBJETIVO"),
                         dbl(rs, "RACHA"), fecha(rs, "RACHA_DESDE"), fecha(rs, "RACHA_HASTA"), entero(rs, "RACHA_DIAS"),
                         dbl(rs, "SEMANA"), fecha(rs, "SEMANA_DESDE"), entero(rs, "SEMANA_DIAS"), dbl(rs, "REFERENCIA"),
-                        entero(rs, "ID_TEC_MEJOR"))),
+                        entero(rs, "ID_TEC_MEJOR"), dbl(rs, "P_PESO_MEDIA"), dbl(rs, "P_PESO_REF"), entero(rs, "P_RACHA"),
+                        entero(rs, "P_MIN_EQUIPO"))),
                 mes.toString());
         return out;
     }
