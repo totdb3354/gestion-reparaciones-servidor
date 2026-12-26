@@ -99,7 +99,7 @@ class DificultadControllerTest {
         verify(dao).actualizar("bateria", 2.0);
         verify(dao).actualizar("revision", 0.25);
         verify(dao, never()).actualizar(eq("glass"), anyDouble());
-        verify(rendimiento).rehacerMes(java.time.YearMonth.of(2026, 12));
+        verify(rendimiento).rehacerMesDesdePeticion(java.time.YearMonth.of(2026, 12));
     }
 
     @Test void glassMarcoYLaserQuedanAManoPorqueLosIgualaElErp() {
@@ -119,7 +119,7 @@ class DificultadControllerTest {
         orden.verify(valores).guardar(anyList(), eq(1));
         orden.verify(dao).actualizar("bateria", 2.0);
         orden.verify(logDao).insertar(eq(1), eq("EDITAR_PUNTOS"), anyString());
-        orden.verify(rendimiento).rehacerMes(YearMonth.of(2026, 12));
+        orden.verify(rendimiento).rehacerMesDesdePeticion(YearMonth.of(2026, 12));
     }
 
     @Test void laTransaccionEsLaDelGuardadoEnReadCommittedYElControladorNoTieneNinguna() throws Exception {
@@ -136,9 +136,10 @@ class DificultadControllerTest {
         RendimientoDAO rDao = mock(RendimientoDAO.class);
         when(rDao.parametros()).thenReturn(Niveles.Parametros.porDefecto());
         when(rDao.hayNiveles(any())).thenReturn(true);
+        when(rDao.hayNivelesConRacha(any())).thenReturn(true);   // el mes ya está con la regla por racha
         when(rDao.hayIgualacion(any())).thenReturn(true);
         when(rDao.calibracionIntentada(any())).thenReturn(true);
-        doThrow(new RuntimeException("sin base")).doNothing().when(rDao).guardarNiveles(any(), any(), any());
+        doThrow(new RuntimeException("sin base")).doNothing().when(rDao).guardarNiveles(any(), any(), any(), any());
         RendimientoService real = new RendimientoService(rDao, dao, mock(HorarioDAO.class), mock(CalendarioLaboral.class),
                 mock(TecnicoDAO.class), logDao, mock(AusenciaDAO.class), est);
         DificultadController c = new DificultadController(dao, valores, real, est);
@@ -146,11 +147,11 @@ class DificultadControllerTest {
         assertDoesNotThrow(() -> c.actualizarValores(List.of(new ValorDificultad("bateria", 2.0)), admin));
         verify(dao).actualizar("bateria", 2.0);
         verify(logDao).insertar(eq(1), eq("EDITAR_PUNTOS"), contains("bateria: 1,0 -> 2,0"));
-        verify(rDao, times(1)).guardarNiveles(any(), any(), any());
+        verify(rDao, times(1)).guardarNiveles(any(), any(), any(), any());
         real.tareaHoraria();
-        verify(rDao, times(2)).guardarNiveles(any(), any(), any());   // estaba pendiente
+        verify(rDao, times(2)).guardarNiveles(any(), any(), any(), any());   // estaba pendiente
         real.tareaHoraria();
-        verify(rDao, times(2)).guardarNiveles(any(), any(), any());   // ya no
+        verify(rDao, times(2)).guardarNiveles(any(), any(), any(), any());   // ya no
     }
 
     @Test void sinCambiosNoRehaceElMesNiAvisaALasEstadisticas() {
@@ -211,7 +212,7 @@ class DificultadControllerTest {
         orden.verify(dao).fijarAMano("glass", 0.625);
         orden.verify(logDao).insertar(eq(1), eq("EDITAR_PUNTOS"), anyString());
         orden.verify(est).invalidar();
-        orden.verify(rendimiento).rehacerMes(YearMonth.of(2026, 12));
+        orden.verify(rendimiento).rehacerMesDesdePeticion(YearMonth.of(2026, 12));
     }
 
     @Test void siElRegistroFallaNoAvisaNiRehaceElMes() {

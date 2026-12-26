@@ -57,7 +57,7 @@ public class DificultadController {
         // Ya confirmado: la foto nueva de las estadísticas (1.15.0) verá los valores nuevos.
         estadisticas.invalidar();
         try {
-            rendimiento.rehacerMes(YearMonth.from(rendimiento.hoy()));
+            rendimiento.rehacerMesDesdePeticion(YearMonth.from(rendimiento.hoy()));
         } catch (RuntimeException x) {
             log.warn("No se pudo rehacer el mes tras editar los puntos; lo hará la tarea de cada hora", x);
         }

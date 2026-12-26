@@ -51,7 +51,7 @@ class PapelEstadisticaTest {
         ctl.cambiarPapel(11, new UsuariosController.PapelRequest("APOYO"), admin);
         verify(dao).cambiarPapel(21, Papel.APOYO);
         verify(est).invalidar();
-        verify(rendimiento).rehacerMes(YearMonth.of(2026, 12));
+        verify(rendimiento).rehacerMesDesdePeticion(YearMonth.of(2026, 12));
         verify(logDao).insertar(1, "PAPEL_ESTADISTICA", "ID_USU: 11, NOMBRE: Persona A, ANTES: TALLER, DESPUES: APOYO");
     }
 
@@ -60,7 +60,7 @@ class PapelEstadisticaTest {
         ctl.cambiarPapel(11, new UsuariosController.PapelRequest("TALLER"), admin);
         verify(dao).cambiarPapel(21, Papel.TALLER);
         verify(est).invalidar();
-        verify(rendimiento).rehacerMes(YearMonth.of(2026, 12));
+        verify(rendimiento).rehacerMesDesdePeticion(YearMonth.of(2026, 12));
         verify(logDao).insertar(1, "PAPEL_ESTADISTICA", "ID_USU: 11, NOMBRE: Persona A, ANTES: APOYO, DESPUES: TALLER");
     }
 
@@ -87,7 +87,7 @@ class PapelEstadisticaTest {
             assertEquals("Grupo no válido.", e.getReason());
         }
         verify(dao, never()).cambiarPapel(anyInt(), any());
-        verify(rendimiento, never()).rehacerMes(any());
+        verify(rendimiento, never()).rehacerMesDesdePeticion(any());
     }
 
     @Test void elMismoPapelNoEscribeNada() {
@@ -96,14 +96,14 @@ class PapelEstadisticaTest {
         tecnico("APOYO");
         ctl.cambiarPapel(11, new UsuariosController.PapelRequest("APOYO"), admin);
         verify(dao, never()).cambiarPapel(anyInt(), any());
-        verify(rendimiento, never()).rehacerMes(any());
+        verify(rendimiento, never()).rehacerMesDesdePeticion(any());
         verify(est, never()).invalidar();
         verifyNoInteractions(logDao, est, rendimiento);
     }
 
     @Test void siRehacerFallaElPapelQuedaGuardado() {
         tecnico("TALLER");
-        when(rendimiento.rehacerMes(any())).thenThrow(new RuntimeException("sin base"));
+        when(rendimiento.rehacerMesDesdePeticion(any())).thenThrow(new RuntimeException("sin base"));
         assertDoesNotThrow(() -> ctl.cambiarPapel(11, new UsuariosController.PapelRequest("APOYO"), admin));
         verify(dao).cambiarPapel(21, Papel.APOYO);
         verify(est).invalidar();

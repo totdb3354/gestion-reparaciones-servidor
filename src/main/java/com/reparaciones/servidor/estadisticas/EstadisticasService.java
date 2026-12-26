@@ -4,12 +4,16 @@ import com.reparaciones.servidor.dao.DificultadPuntosDAO;
 import com.reparaciones.servidor.dao.HorarioDAO;
 import com.reparaciones.servidor.util.Jornada;
 import jakarta.annotation.PreDestroy;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
+import java.util.Map;
 
 /**
  * La foto de las estadísticas en memoria (spec §6.1, opción A): se calcula al pedirla y vale 5 minutos, salvo que algo
@@ -18,6 +22,7 @@ import java.time.LocalDateTime;
 @Service
 public class EstadisticasService {
 
+    private static final Logger log = LoggerFactory.getLogger(EstadisticasService.class);
     static final Duration VIGENCIA = Duration.ofMinutes(5);
 
     private final EstadisticasDAO dao;
@@ -53,13 +58,23 @@ public class EstadisticasService {
             try {
                 LocalDateTime ahora = LocalDateTime.now(clock);
                 foto = Foto.construir(ahora, dao.trabajos(), dao.tecnicos(), dao.festivos(), horarioDao.todos(),
-                        new Valores(valoresDao.getValores()));
+                        new Valores(valoresDao.getValores()), objetivosDelMes(ahora));
             } catch (RuntimeException | Error e) {
                 // Sin esto la vieja volvería a valer hasta sus 5 minutos: la siguiente petición vuelve a intentarlo.
                 invalidada = true;
                 throw e;
             }
             return foto;
+        }
+    }
+
+    /** Los objetivos guardados del mes; si no se pueden leer, la foto sale sin ellos (sin colores). */
+    private Map<Integer, Referencias.Objetivo> objetivosDelMes(LocalDateTime ahora) {
+        try {
+            return dao.objetivos(YearMonth.from(ahora));
+        } catch (RuntimeException e) {
+            log.warn("No se pudieron leer los objetivos del mes: las estadísticas salen sin ellos", e);
+            return Map.of();
         }
     }
 
