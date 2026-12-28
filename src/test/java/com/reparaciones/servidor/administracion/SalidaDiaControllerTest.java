@@ -15,6 +15,7 @@ import com.reparaciones.servidor.util.Horario;
 import com.reparaciones.servidor.util.Periodos;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -23,6 +24,11 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
@@ -30,6 +36,9 @@ import java.time.LocalTime;
 import java.util.*;
 
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.nullValue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -59,6 +68,8 @@ class SalidaDiaControllerTest {
     @MockBean CalendarioLaboral calendario;
     @MockBean LogDAO logDao;
     @MockBean RendimientoService rendimiento;
+    /** El PUT es @Transactional y este test no tiene base de datos: sin esto no abre conexión. */
+    @MockBean PlatformTransactionManager transactionManager;
 
     static final LocalDate HOY = LocalDate.of(2026, 12, 28);   // lunes
     static LocalTime t(String hm) { return LocalTime.parse(hm); }
@@ -68,8 +79,14 @@ class SalidaDiaControllerTest {
     }
     private String rendimiento() { return token(Set.of(Rol.RENDIMIENTO)); }
 
+    /** El motivo que lleva la respuesta: así un cuerpo rechazado por otra regla no pasa. */
+    private static String motivo(MvcResult r) {
+        return ((ResponseStatusException) r.getResolvedException()).getReason();
+    }
+
     /** Técnico 21: de lunes a viernes de 8:30 a 14:30; el miércoles de 15:00 a 21:00. Festivo el 01/01; no viene el 31/12. */
     @BeforeEach void montar() {
+        when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
         when(rendimiento.hoy()).thenReturn(HOY);
         when(tecnicoDao.getAllActivos()).thenReturn(List.of(new Tecnico(21, "Técnico A", true, false)));
         when(calendario.festivos()).thenReturn(Set.of(LocalDate.of(2027, 1, 1)));
@@ -99,6 +116,14 @@ class SalidaDiaControllerTest {
         mvc.perform(get("/api/tecnicos/99/salidas").header("Authorization", rendimiento())).andExpect(status().isNotFound());
     }
 
+    @Test void marcarAUnTecnicoQueNoExisteEs404SinEscribir() throws Exception {
+        MvcResult r = mvc.perform(put("/api/tecnicos/99/salidas").header("Authorization", rendimiento())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"salida\":\"18:00\"}")).andExpect(status().isNotFound()).andReturn();
+        assertEquals("No existe ese técnico o no está activo.", motivo(r));
+        verify(ausenciaDao, never()).cambiarSalidas(anyInt(), any(), any(), any(), anyInt());
+        verifyNoInteractions(logDao);
+    }
+
     @Test void laVistaTraeSuFranjaDeHoySusDiasYLasMarcadas() throws Exception {
         when(ausenciaDao.salidasDe(eq(21), any(), any())).thenReturn(new TreeMap<>(Map.of(
                 HOY, new Salidas.Marca(t("18:00"), "Responsable"))));
@@ -116,6 +141,16 @@ class SalidaDiaControllerTest {
                 .andExpect(jsonPath("$.saltados", hasSize(0)));
     }
 
+    @Test void siHoyNoTieneFranjaLaEntradaYLaSalidaDeHoyVanANull() throws Exception {
+        when(rendimiento.hoy()).thenReturn(LocalDate.of(2026, 12, 27));   // domingo
+        mvc.perform(get("/api/tecnicos/21/salidas").header("Authorization", rendimiento()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.hoy").value("2026-12-27"))
+                .andExpect(jsonPath("$.entradaHoy").value(nullValue()))
+                .andExpect(jsonPath("$.salidaNormalHoy").value(nullValue()))
+                .andExpect(jsonPath("$.dias[0].fecha").value("2026-12-28"));
+    }
+
     @Test void marcarHastaUnDiaPoneLosLaborablesSaltaLosQueNoCuadranYDejaLog() throws Exception {
         mvc.perform(put("/api/tecnicos/21/salidas").header("Authorization", rendimiento()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"salida\":\"13:00\",\"hasta\":\"2027-01-04\"}"))
@@ -125,6 +160,40 @@ class SalidaDiaControllerTest {
         verify(ausenciaDao).cambiarSalidas(21,
                 List.of(LocalDate.of(2026, 12, 28), LocalDate.of(2026, 12, 29), LocalDate.of(2027, 1, 4)), t("13:00"), List.of(), 1);
         verify(logDao).insertar(1, "SALIDA_DIA", "Salida de Técnico A: 13:00 el 28/12, 29/12, 04/01 (3 días)");
+    }
+
+    @Test void marcarLeeDeHoyAHastaYLaVistaLasMarcadasDeUnAnyo() throws Exception {
+        LocalDate fin = LocalDate.of(2027, 1, 4);
+        mvc.perform(put("/api/tecnicos/21/salidas").header("Authorization", rendimiento()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"salida\":\"18:00\",\"hasta\":\"2027-01-04\"}")).andExpect(status().isOk());
+        verify(ausenciaDao).deTecnico(21, HOY, fin);
+        verify(ausenciaDao).salidasDe(21, HOY, fin);
+        verify(ausenciaDao).salidasDe(21, HOY, HOY.plusYears(1));   // las marcadas de la vista
+    }
+
+    @Test void hastaJustoA31DiasSeAcepta() throws Exception {
+        mvc.perform(put("/api/tecnicos/21/salidas").header("Authorization", rendimiento()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"salida\":\"18:00\",\"hasta\":\"2027-01-28\"}")).andExpect(status().isOk());
+        verify(ausenciaDao).cambiarSalidas(eq(21), argThat(d -> d.contains(HOY) && d.contains(LocalDate.of(2027, 1, 28))),
+                eq(t("18:00")), eq(List.of()), eq(1));
+    }
+
+    @Test void elPutVaEnUnaTransaccionReadCommitted() throws Exception {
+        mvc.perform(put("/api/tecnicos/21/salidas").header("Authorization", rendimiento()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"salida\":\"18:00\"}")).andExpect(status().isOk());
+        ArgumentCaptor<TransactionDefinition> tx = ArgumentCaptor.forClass(TransactionDefinition.class);
+        verify(transactionManager).getTransaction(tx.capture());
+        assertEquals(TransactionDefinition.ISOLATION_READ_COMMITTED, tx.getValue().getIsolationLevel());
+        verify(transactionManager).commit(any());
+    }
+
+    @Test void siFallaElLogNoQuedaLaSalida() {
+        doThrow(new IllegalStateException("log")).when(logDao).insertar(anyInt(), anyString(), anyString());
+        assertThrows(Exception.class, () -> mvc.perform(put("/api/tecnicos/21/salidas").header("Authorization", rendimiento())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"salida\":\"18:00\"}")));
+        verify(ausenciaDao).cambiarSalidas(21, List.of(HOY), t("18:00"), List.of(), 1);
+        verify(transactionManager).rollback(any());
+        verify(transactionManager, never()).commit(any());
     }
 
     @Test void sinHastaEsSoloHoyYSuSalidaNormalBorraLaDeHoy() throws Exception {
@@ -152,17 +221,19 @@ class SalidaDiaControllerTest {
     }
 
     @Test void reglasDel422SinEscribir() throws Exception {
-        for (String cuerpo : List.of(
-                "{}",                                                   // ni salida ni quitar
-                "{\"salida\":\"18:00\",\"quitar\":[\"2026-12-29\"]}",  // las dos cosas
-                "{\"salida\":\"18:15\"}",                               // no en punto ni y media
-                "{\"salida\":\"21:30\"}",                               // pasa de las 21:00
-                "{\"salida\":\"18:00\",\"hasta\":\"2026-12-27\"}",     // antes de hoy
-                "{\"salida\":\"18:00\",\"hasta\":\"2027-01-29\"}",     // más de 31 días
-                "{\"quitar\":[\"2026-12-27\"]}",                       // un día pasado
-                "{\"quitar\":[null]}")) {
-            mvc.perform(put("/api/tecnicos/21/salidas").header("Authorization", rendimiento()).contentType(MediaType.APPLICATION_JSON)
-                    .content(cuerpo)).andExpect(status().isUnprocessableEntity());
+        String hora = "La salida va en punto o y media, de 6:00 a 21:00.", hasta = "«Hasta» tiene que ser de hoy a 31 días.";
+        for (String[] caso : new String[][] {
+                { "{}", "Falta la salida o los días a quitar." },
+                { "{\"salida\":\"18:00\",\"quitar\":[\"2026-12-29\"]}", "O una salida o días a quitar, no las dos cosas." },
+                { "{\"salida\":\"18:15\"}", hora },                              // no en punto ni y media
+                { "{\"salida\":\"21:30\"}", hora },                              // pasa de las 21:00
+                { "{\"salida\":\"18:00\",\"hasta\":\"2026-12-27\"}", hasta },    // antes de hoy
+                { "{\"salida\":\"18:00\",\"hasta\":\"2027-01-29\"}", hasta },    // más de 31 días
+                { "{\"quitar\":[\"2026-12-27\"]}", "Solo se pueden quitar días de hoy en adelante." },
+                { "{\"quitar\":[null]}", "Falta una fecha." } }) {
+            MvcResult r = mvc.perform(put("/api/tecnicos/21/salidas").header("Authorization", rendimiento())
+                    .contentType(MediaType.APPLICATION_JSON).content(caso[0])).andExpect(status().isUnprocessableEntity()).andReturn();
+            assertEquals(caso[1], motivo(r), caso[0]);
         }
         verify(ausenciaDao, never()).cambiarSalidas(anyInt(), any(), any(), any(), anyInt());
         verifyNoInteractions(logDao);

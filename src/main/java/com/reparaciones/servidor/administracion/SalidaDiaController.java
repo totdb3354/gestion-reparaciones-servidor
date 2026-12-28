@@ -17,6 +17,8 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -60,7 +62,10 @@ public class SalidaDiaController {
         return vista(idTec, List.of());
     }
 
+    /** Marca o quita. Las salidas y su línea del Log van juntas, todo o nada. READ COMMITTED porque lee antes de escribir: con el
+     *  aislamiento por defecto, MariaDB daría el error 1020 si otra persona cambia la misma fila a la vez. */
     @PutMapping
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     @ApiResponses({ @ApiResponse(responseCode = "200"), @ApiResponse(responseCode = "404", content = @Content),
             @ApiResponse(responseCode = "422", content = @Content) })
     public Salidas.Vista cambiar(@PathVariable int idTec, @RequestBody Salidas.Cambio c,
