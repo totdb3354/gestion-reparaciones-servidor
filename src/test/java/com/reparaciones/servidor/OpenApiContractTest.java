@@ -811,6 +811,8 @@ class OpenApiContractTest {
         assertNullable(esquemas, "PeriodoHorario", "hasta");
         assertNoNullable(esquemas, "PeriodoHorario", "desde", "taller", "dias");
         assertNoNullable(esquemas, "CargaTecnicosRespuestaFilaCarga", "horasHoy", "horarioPropio");
+        // 1.20.0 (spec 2026-12-28-salida-del-dia §4.1): la salida marcada hoy y quién la marcó.
+        assertNullable(esquemas, "CargaTecnicosRespuestaFilaCarga", "salidaHoy", "salidaHoyPor");
     }
 
     /** 1.15.0: Estadísticas, subproyecto 1. */

@@ -409,6 +409,7 @@ class CargaTecnicosControllerTest {
 
         mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", supertecnico()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.total[1].horasHoy").value(6.0));
+                .andExpect(jsonPath("$.total[1].horasHoy").value(6.0))
+                .andExpect(jsonPath("$.total[1].salidaHoy", nullValue()));
     }
 }
