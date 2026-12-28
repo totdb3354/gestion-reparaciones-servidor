@@ -283,8 +283,8 @@ class CargaTecnicosControllerTest {
     }
 
     private void mockearPuntos() {
-        var fila1 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(1, 9.0, 3.0, 18.0, 50.0, 16.6667);
-        var fila2 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(2, 0, 0, 16.0, 0, 0);
+        var fila1 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(1, 9.0, 3.0, 18.0, 50.0, 16.6667, List.of());
+        var fila2 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(2, 0, 0, 16.0, 0, 0, List.of());
         var nivel1 = new com.reparaciones.servidor.rendimiento.RendimientoDAO.NivelGuardado(1, "TALLER", 800, 50, 16.0,
                 false, null, null, 17.0);
         when(rendimiento.cargaDeHoy(any(), any(), any())).thenReturn(new com.reparaciones.servidor.rendimiento.RendimientoService.CargaHoy(
@@ -332,8 +332,8 @@ class CargaTecnicosControllerTest {
     @Test void quienNoVieneHoySaleAusenteSinPorcentajesNiPuntos() throws Exception {
         mockearTecnicosActivos();
         // el 2 con % y puntos distintos de cero, para que el «ausente» se note
-        var fila1 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(1, 9.0, 3.0, 18.0, 50.0, 16.6667);
-        var fila2 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(2, 4.0, 2.0, 16.0, 25.0, 12.5);
+        var fila1 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(1, 9.0, 3.0, 18.0, 50.0, 16.6667, List.of());
+        var fila2 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(2, 4.0, 2.0, 16.0, 25.0, 12.5, List.of());
         when(rendimiento.cargaDeHoy(any(), any(), any())).thenReturn(new com.reparaciones.servidor.rendimiento.RendimientoService.CargaHoy(
                 java.util.Map.of(1, fila1, 2, fila2), java.util.Map.of(1, fila1, 2, fila2), java.util.Map.of(), java.util.Map.of()));
         when(ausenciaDao.ausentesEl(any())).thenReturn(java.util.Set.of(2));
@@ -443,6 +443,23 @@ class CargaTecnicosControllerTest {
                 .andExpect(jsonPath("$.pedidos[0].hechoPorTarea[0].cantidad").value(2))
                 .andExpect(jsonPath("$.total[1].hechoPorTarea", org.hamcrest.Matchers.hasSize(0)))
                 .andExpect(jsonPath("$.total[0].puntosHecho", nullValue()));
+    }
+
+    /** §8.2.3: quien hoy no viene pero ha guardado algo lleva sus recuentos como cualquiera (los % sí van a 0). */
+    @Test void elAusenteConTrabajoGuardadoHoyLlevaSusRecuentos() throws Exception {
+        mockearTecnicosActivos();
+        when(dao.getAsignaciones(any())).thenReturn(List.of());
+        mockearPuntosConTareas();
+        when(ausenciaDao.ausentesEl(any())).thenReturn(Set.of(1));
+        mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", supertecnico()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total[0].idTec").value(1))
+                .andExpect(jsonPath("$.total[0].ausente").value(true))
+                .andExpect(jsonPath("$.total[0].pctHecho").value(0.0))
+                .andExpect(jsonPath("$.total[0].hechoPorTarea", org.hamcrest.Matchers.hasSize(2)))
+                .andExpect(jsonPath("$.total[0].hechoPorTarea[0].cantidad").value(3))
+                .andExpect(jsonPath("$.pedidos[0].hechoPorTarea", org.hamcrest.Matchers.hasSize(1)))
+                .andExpect(jsonPath("$.pedidos[0].hechoPorTarea[0].cantidad").value(2));
     }
 
     /** D12: si la carga en puntos falla, no hay recuentos (null, no []); lo pendiente sigue saliendo de las asignaciones. */

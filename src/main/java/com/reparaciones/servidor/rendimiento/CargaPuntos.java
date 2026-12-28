@@ -19,12 +19,7 @@ public final class CargaPuntos {
 
     /** tareas: lo hecho hoy por pieza o tarea en este alcance, agrupado y en orden ({@link HechoPorTarea}). */
     public record Fila(int idTec, double hecho, double pendiente, double cien, double pctHecho, double pctPendiente,
-                       List<TareaHecha> tareas) {
-        /** Sin recuentos (las pruebas de antes de la 1.20.0). */
-        public Fila(int idTec, double hecho, double pendiente, double cien, double pctHecho, double pctPendiente) {
-            this(idTec, hecho, pendiente, cien, pctHecho, pctPendiente, List.of());
-        }
-    }
+                       List<TareaHecha> tareas) {}
 
     /** @param imeiConCliente null = alcance Total; si no, solo cuenta lo de los IMEI con cliente (alcance Pedidos). */
     public static Map<Integer, Fila> calcular(LocalDate hoy, List<Evento> conPuntos, List<Asignacion> abiertas,

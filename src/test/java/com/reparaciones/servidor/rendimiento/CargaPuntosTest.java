@@ -121,8 +121,4 @@ class CargaPuntosTest {
         assertEquals(List.of(new TareaHecha("Batería", 1, null)), pedidos.get(1).tareas());   // solo el IMEI con cliente
         assertEquals(List.of(), pedidos.get(2).tareas());
     }
-
-    @Test void laFilaDeSeisArgumentosVaSinRecuentos() {
-        assertEquals(List.of(), new CargaPuntos.Fila(1, 0, 0, 18.0, 0, 0).tareas());
-    }
 }

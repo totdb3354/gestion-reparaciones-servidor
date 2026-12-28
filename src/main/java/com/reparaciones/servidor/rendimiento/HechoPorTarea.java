@@ -2,6 +2,7 @@ package com.reparaciones.servidor.rendimiento;
 
 import com.reparaciones.servidor.estadisticas.Evento;
 import com.reparaciones.servidor.estadisticas.Tarea;
+import com.reparaciones.servidor.estadisticas.Tareas;
 import com.reparaciones.servidor.model.CargaTecnicosRespuesta.TareaHecha;
 
 import java.util.*;
@@ -46,7 +47,7 @@ public final class HechoPorTarea {
 
     /** Un detalle de «otro» que se enseña: no el texto libre que no se reconoce («otro: …») ni «pieza desconocida». */
     private static boolean seEnsena(String detalle) {
-        return detalle != null && !detalle.startsWith("otro: ") && !detalle.equals("pieza desconocida");
+        return detalle != null && !detalle.startsWith(Tareas.OTRO_SIN_RECONOCER) && !detalle.equals(Tareas.PIEZA_DESCONOCIDA);
     }
 
     /** Las líneas de los eventos de un técnico, ya filtrados por día y alcance. Sin líneas a 0. */

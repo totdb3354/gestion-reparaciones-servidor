@@ -1,7 +1,9 @@
 package com.reparaciones.servidor.rendimiento;
 
 import com.reparaciones.servidor.estadisticas.Evento;
+import com.reparaciones.servidor.estadisticas.FilaTrabajo;
 import com.reparaciones.servidor.estadisticas.Tarea;
+import com.reparaciones.servidor.estadisticas.Tareas;
 import com.reparaciones.servidor.model.CargaTecnicosRespuesta.TareaHecha;
 import org.junit.jupiter.api.Test;
 
@@ -45,6 +47,15 @@ class HechoPorTareaTest {
                 ev(Tarea.OTRO, "altavoz"), ev(Tarea.OTRO, "otro: cambio de tornillo"), ev(Tarea.OTRO, "pieza desconocida")));
         assertEquals(List.of(new TareaHecha("Otro", 5, "altavoz, lavado/limpieza")), l);
         assertEquals(List.of(new TareaHecha("Otro", 1, null)), HechoPorTarea.lineas(List.of(ev(Tarea.OTRO, "otro: algo"))));
+    }
+
+    /** Desde las filas del ERP: el texto libre que no se reconoce y la pieza desconocida cuentan, pero su detalle no sale. */
+    @Test void elTextoLibreDeUnOtroYLaPiezaDesconocidaNoSalenEnElDetalle() {
+        var eventos = Tareas.eventos(List.of(
+                new FilaTrabajo("R1", 1, "350000000000001", HOY, "otroi13", "cambio de tornillo"),
+                new FilaTrabajo("R2", 1, "350000000000002", HOY, "zzi13", null))).eventos();
+        assertEquals(List.of("otro: cambio de tornillo", "pieza desconocida"), eventos.stream().map(Evento::detalle).toList());
+        assertEquals(List.of(new TareaHecha("Otro", 2, null)), HechoPorTarea.lineas(eventos));
     }
 
     @Test void sinEventosNoHayLineas() {
