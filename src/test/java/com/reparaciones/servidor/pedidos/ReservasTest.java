@@ -259,8 +259,8 @@ class ReservasTest {
         verify(dao).soltarReserva(eq(1), anyString(), eq(Reservas.CANCELADA), eq(AHORA));
     }
 
-    @Test void conMarcaYEtiquetaImpresaSeSueltaComoConEtiqueta() {
-        for (String marca : List.of("CANCELADO", "EN_REVISION")) {
+    @Test void conOtraMarcaYEtiquetaImpresaSeSueltaComoConEtiqueta() {
+        for (String marca : List.of("ESPERA_STOCK", "EN_REVISION")) {
             org.mockito.Mockito.clearInvocations(dao);
             FilaPedido f = fila(1, null, marca, null, null, IMEI_1, null);
             filas(new FilaPedido(f.id(), f.fecha(), f.plataforma(), f.sku(), f.imei(), f.pedido(), f.fechaCompra(), f.origen(), f.canal(),
@@ -651,12 +651,36 @@ class ReservasTest {
         assertEquals(Reservas.PUESTO_EN_OTRA, Reservas.motivoParaSoltar(f, enStock(IMEI_1), vale, true, true, false, null, false));
     }
 
-    @Test void canceladaConLaEtiquetaImpresaEnUnaFilaEnviadaSigueSiendoConEtiqueta() {
+    @Test void canceladaConLaEtiquetaImpresaEnUnaFilaEnviadaSeSueltaComoCancelada() {
         filas(enviadaCon(1, HACE_UNA_HORA, HACE_UNA_HORA, "CANCELADO", HACE_UNA_HORA, null, IMEI_1));
         reservados(enStock(IMEI_1));
         stock();
         reservas.pasada(AHORA);
-        verify(dao).soltarReserva(1, IMEI_1, Reservas.CON_ETIQUETA, AHORA);
+        verify(dao).soltarReserva(1, IMEI_1, Reservas.CANCELADA, AHORA);
+    }
+
+    /** Una fila cerrada con envio, cancelada a {@code marcaEn} e impresa a {@code impresa}, con su IMEI puesto o reservado. */
+    private static FilaPedido enviadaCancelada(int id, LocalDateTime marcaEn, LocalDateTime impresa, String imei, String reservado) {
+        return new FilaPedido(id, HOY, "Distribuidor", SKU, imei, "W-" + id, HOY, "SHIPPYPRO", Canal.DISTRIBUIDORES, null, HACE_UNA_HORA,
+                HACE_UNA_HORA, null, null, null, null, impresa, null, null, "CANCELADO", null, marcaEn, null, null, null, null, null, null,
+                null, "ES", reservado, reservado == null ? null : AHORA.minusHours(2), null);
+    }
+
+    @Test void canceladaSinImprimirConEnvioSeSueltaAlMomentoComoCanceladaYSuMovilQuedaLibre() {
+        filas(enviadaCancelada(1, AHORA.minusMinutes(30), null, null, IMEI_1), esperando(2));
+        reservados(enStock(IMEI_1));
+        stock(enStock(IMEI_1));
+        assertEquals(new Reservas.Resumen(1, 1, 0), reservas.pasada(AHORA));
+        verify(dao).soltarReserva(1, IMEI_1, Reservas.CANCELADA, AHORA);
+        verify(dao).reservar(eq(2), eq(IMEI_1), anyString(), eq(AHORA));
+    }
+
+    @Test void canceladaSeSueltaComoCanceladaSeImprimieraAntesODespuesDeCancelar() {
+        LocalDateTime cancelada = AHORA.minusMinutes(30);
+        Function<MovilNsys, LoQueVale.Valor> vale = m -> new LoQueVale.Valor(m.color(), m.grade(), m.sku(), null, null, null, false);
+        for (LocalDateTime impresa : List.of(cancelada.minusMinutes(1), cancelada, cancelada.plusMinutes(1)))
+            assertEquals(Reservas.CANCELADA, Reservas.motivoParaSoltar(enviadaCancelada(1, cancelada, impresa, null, IMEI_1),
+                    enStock(IMEI_1), vale, false, true, false, null, true));
     }
 
     @Test void elTopeCuentaDesdeElCierreSiElEnvioSeMarcoTarde() {

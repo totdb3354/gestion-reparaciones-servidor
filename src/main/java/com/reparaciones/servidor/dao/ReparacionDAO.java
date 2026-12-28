@@ -1,5 +1,6 @@
 package com.reparaciones.servidor.dao;
 
+import com.reparaciones.servidor.security.PropiedadAsignacion;
 import com.reparaciones.servidor.service.CambioTipo;
 import com.reparaciones.servidor.service.TipoTrabajo;
 import com.reparaciones.servidor.model.*;
@@ -8,6 +9,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -79,6 +81,11 @@ public class ReparacionDAO {
             JOIN_CLIENTES +
             " WHERE r.ID_REP LIKE 'R%'";
 
+    /** De qué solicitud hablan ESTADO_SOL, TIPO_SOL y STOCK_SOL: una pendiente manda sobre una gestionada, y una rechazada
+     *  solo sale si no hay otra (no tapa a la pieza que ya llegó). El ID_RC desempata para que las tres elijan la misma. */
+    private static final String ORDEN_SOLICITUD =
+            "  ORDER BY CASE rc2.ESTADO_SOLICITUD WHEN 'PENDIENTE' THEN 0 WHEN 'GESTIONADA' THEN 1 ELSE 2 END, rc2.ID_RC";
+
     private static final String ASIGNACION_SELECT =
             "SELECT r.ID_REP, r.IMEI, t.NOMBRE AS NOMBRE_TEC," +
             " r.FECHA_ASIG, r.FECHA_FIN," +
@@ -88,17 +95,17 @@ public class ReparacionDAO {
             " COUNT(rc.ID_RC) AS ES_SOLICITUD, NULL AS DESC_SOL," +
             " (SELECT rc2.ESTADO_SOLICITUD FROM Reparacion_componente rc2" +
             "  WHERE rc2.ID_REP = r.ID_REP AND rc2.ES_SOLICITUD = 1" +
-            "  ORDER BY CASE rc2.ESTADO_SOLICITUD WHEN 'PENDIENTE' THEN 0 WHEN 'RECHAZADA' THEN 1 ELSE 2 END LIMIT 1) AS ESTADO_SOL," +
+            ORDEN_SOLICITUD + " LIMIT 1) AS ESTADO_SOL," +
             " (SELECT c2.TIPO FROM Reparacion_componente rc2" +
             "  JOIN Componente c2 ON rc2.ID_COM = c2.ID_COM" +
             "  WHERE rc2.ID_REP = r.ID_REP AND rc2.ES_SOLICITUD = 1" +
-            "  ORDER BY CASE rc2.ESTADO_SOLICITUD WHEN 'PENDIENTE' THEN 0 WHEN 'RECHAZADA' THEN 1 ELSE 2 END LIMIT 1) AS TIPO_SOL," +
+            ORDEN_SOLICITUD + " LIMIT 1) AS TIPO_SOL," +
             " (SELECT COALESCE(master2.STOCK, c2.STOCK)" +
             "  FROM Reparacion_componente rc2" +
             "  JOIN Componente c2 ON rc2.ID_COM = c2.ID_COM" +
             "  LEFT JOIN Componente master2 ON c2.ID_COM_MASTER = master2.ID_COM" +
             "  WHERE rc2.ID_REP = r.ID_REP AND rc2.ES_SOLICITUD = 1" +
-            "  ORDER BY CASE rc2.ESTADO_SOLICITUD WHEN 'PENDIENTE' THEN 0 WHEN 'RECHAZADA' THEN 1 ELSE 2 END LIMIT 1) AS STOCK_SOL," +
+            ORDEN_SOLICITUD + " LIMIT 1) AS STOCK_SOL," +
             " (SELECT CASE WHEN COUNT(*) > 0 THEN 1 ELSE 0 END FROM Compra_componente cc" +
             "  WHERE cc.ESTADO = 'en_camino' AND cc.ID_COM IN (" +
             "   SELECT rc2.ID_COM FROM Reparacion_componente rc2" +
@@ -123,6 +130,8 @@ public class ReparacionDAO {
             " (SELECT tg.NOMBRE FROM Reparacion g JOIN Tecnico tg ON g.ID_TEC = tg.ID_TEC" +
             "  WHERE g.IMEI = r.IMEI AND g.ID_REP LIKE 'AG%' AND g.FECHA_FIN IS NULL" +
             "  ORDER BY g.FECHA_ASIG ASC LIMIT 1) AS GLASS_TECNICO_NOMBRE," +
+            // «Pantalla rota»: la marca abierta del IMEI (spec 2026-12-23), igual en todas las asignaciones del teléfono
+            " (SELECT pr.TIPO FROM Pantalla_rota pr WHERE pr.IMEI = r.IMEI AND pr.ESTADO = 'ABIERTA' LIMIT 1) AS PANTALLA_ROTA," +
             " ta.NOMBRE AS NOMBRE_TEC_ASIGNA," +
             COLUMNAS_CLIENTE +
             " FROM Reparacion r" +
@@ -178,6 +187,7 @@ public class ReparacionDAO {
         try { rr.setGlassTecnicoNombre(rs.getString("GLASS_TECNICO_NOMBRE")); } catch (Exception ignored) {}
         try { rr.setEntregadoPor((Integer) rs.getObject("ENTREGADO_POR")); } catch (Exception ignored) {}
         try { rr.setGlassEntregadoPor((Integer) rs.getObject("GLASS_ENTREGADO_POR")); } catch (Exception ignored) {}
+        try { String pr = rs.getString("PANTALLA_ROTA"); rr.setPantallaRota(pr == null ? null : PantallaRota.valueOf(pr)); } catch (Exception ignored) {}
         try { rr.setNormalAbierta(rs.getInt("NORMAL_ABIERTAS") > 0); } catch (Exception ignored) {}
         try { rr.setNormalTecnicoNombre(rs.getString("NORMAL_TECNICO_NOMBRE")); } catch (Exception ignored) {}
         rr.setCliente(rs.getString("CLIENTE"));
@@ -347,6 +357,16 @@ public class ReparacionDAO {
                 "SELECT ID_TEC FROM Reparacion WHERE ID_REP = ?",
                 (rs, row) -> rs.getInt(1), idAsignacion);
         return result.isEmpty() ? null : result.get(0);
+    }
+
+    /** Los de estos componentes que son pantalla: los de código ({@code Componente.TIPO}) que empieza por «lcd», sin mirar
+     *  mayúsculas (lo mismo que las estadísticas llaman «Pantalla», {@code Tareas.dePieza}). Cierra la marca «Pantalla rota». */
+    public Set<Integer> idComsDePantalla(Collection<Integer> idComs) {
+        if (idComs.isEmpty()) return Set.of();
+        String marcas = String.join(",", Collections.nCopies(idComs.size(), "?"));
+        return new HashSet<>(jdbc.query(
+                "SELECT ID_COM FROM Componente WHERE LOWER(TIPO) LIKE 'lcd%' AND ID_COM IN (" + marcas + ")",
+                (rs, row) -> rs.getInt(1), idComs.toArray()));
     }
 
     public Set<Integer> getIdComsYaReparados(String imei, String idRepExcluir) {
@@ -969,22 +989,33 @@ public class ReparacionDAO {
         if (tieneAbiertaUrgente(imei)) propagarUrgente(imei, true);
     }
 
-    @Transactional
+    /**
+     * Quita las incidencias sin resolver del IMEI en esa categoría y las asignaciones abiertas que vienen de ellas. Las
+     * asignaciones normales del mismo IMEI no se tocan. Las incidencias se leen antes de desmarcarlas: después no habría
+     * forma de saber de cuáles venía cada asignación. READ COMMITTED: esa lectura no fija una foto que choque (error 1020
+     * de MariaDB 11.6+) con el cierre de un técnico al que quitarIncidencia haya esperado; aquí no se usa nextId.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void borrarIncidenciaPorImei(String imei, String categoria) {
-        String likeRep  = "G".equals(categoria) ? "G%" : "R%";
-        String likeAsig = "G".equals(categoria) ? "AG%" : "A%";
-        jdbc.update(
-                "UPDATE Reparacion_componente rc" +
-                " JOIN Reparacion r ON rc.ID_REP = r.ID_REP" +
-                " SET rc.ES_INCIDENCIA = 0, rc.INCIDENCIA = NULL" +
+        String likeRep = "G".equals(categoria) ? "G%" : "R%";
+        List<String> incidencias = jdbc.query(
+                "SELECT DISTINCT r.ID_REP FROM Reparacion r" +
+                " JOIN Reparacion_componente rc ON rc.ID_REP = r.ID_REP" +
                 " WHERE r.IMEI = ? AND r.ID_REP LIKE ?" +
                 " AND rc.ES_INCIDENCIA = 1 AND rc.ES_RESUELTO = 0",
-                imei, likeRep);
+                (rs, row) -> rs.getString(1), imei, likeRep);
+        for (String idRep : incidencias) quitarIncidencia(jdbc, idRep);
+    }
+
+    /**
+     * Borra las asignaciones abiertas que vienen de la incidencia de {@code idRep} y la desmarca si sigue sin resolver.
+     * Lo comparten el borrado por IMEI y ReparacionComponenteDAO.borrarIncidencia, que abren la transacción. Primero la
+     * asignación y después la incidencia, el mismo orden que insertarCompleta: al revés, las dos podrían esperarse.
+     */
+    static void quitarIncidencia(JdbcTemplate jdbc, String idRep) {
         List<String> asigs = jdbc.query(
-                "SELECT ID_REP FROM Reparacion WHERE IMEI = ? AND ID_REP LIKE ?" +
-                ("G".equals(categoria) ? "" : " AND ID_REP NOT LIKE 'AP%' AND ID_REP NOT LIKE 'AG%'") +
-                " AND FECHA_FIN IS NULL",
-                (rs, row) -> rs.getString(1), imei, likeAsig);
+                "SELECT ID_REP FROM Reparacion WHERE ID_REP_ANTERIOR = ? AND ID_REP LIKE 'A%' AND FECHA_FIN IS NULL",
+                (rs, row) -> rs.getString(1), idRep);
         for (String idAsig : asigs) {
             // FOR UPDATE: si insertarCompleta tiene la fila bloqueada, esperamos.
             // Tras el lock re-chequeamos FECHA_FIN: si el técnico ya cerró la A*, la saltamos.
@@ -995,6 +1026,11 @@ public class ReparacionDAO {
             jdbc.update("DELETE FROM Reparacion_componente WHERE ID_REP = ?", idAsig);
             jdbc.update("DELETE FROM Reparacion WHERE ID_REP = ?", idAsig);
         }
+        // Si el técnico la cerró mientras tanto, la incidencia ya está resuelta y se queda en el historial.
+        jdbc.update(
+                "UPDATE Reparacion_componente SET ES_INCIDENCIA = 0, INCIDENCIA = NULL" +
+                " WHERE ID_REP = ? AND ES_INCIDENCIA = 1 AND ES_RESUELTO = 0",
+                idRep);
     }
 
     @Transactional
@@ -1145,17 +1181,17 @@ public class ReparacionDAO {
             " COUNT(rc.ID_RC) AS ES_SOLICITUD, NULL AS DESC_SOL," +
             " (SELECT rc2.ESTADO_SOLICITUD FROM Reparacion_componente rc2" +
             "  WHERE rc2.ID_REP = r.ID_REP AND rc2.ES_SOLICITUD = 1" +
-            "  ORDER BY CASE rc2.ESTADO_SOLICITUD WHEN 'PENDIENTE' THEN 0 WHEN 'RECHAZADA' THEN 1 ELSE 2 END LIMIT 1) AS ESTADO_SOL," +
+            ORDEN_SOLICITUD + " LIMIT 1) AS ESTADO_SOL," +
             " (SELECT c2.TIPO FROM Reparacion_componente rc2" +
             "  JOIN Componente c2 ON rc2.ID_COM = c2.ID_COM" +
             "  WHERE rc2.ID_REP = r.ID_REP AND rc2.ES_SOLICITUD = 1" +
-            "  ORDER BY CASE rc2.ESTADO_SOLICITUD WHEN 'PENDIENTE' THEN 0 WHEN 'RECHAZADA' THEN 1 ELSE 2 END LIMIT 1) AS TIPO_SOL," +
+            ORDEN_SOLICITUD + " LIMIT 1) AS TIPO_SOL," +
             " (SELECT COALESCE(master2.STOCK, c2.STOCK)" +
             "  FROM Reparacion_componente rc2" +
             "  JOIN Componente c2 ON rc2.ID_COM = c2.ID_COM" +
             "  LEFT JOIN Componente master2 ON c2.ID_COM_MASTER = master2.ID_COM" +
             "  WHERE rc2.ID_REP = r.ID_REP AND rc2.ES_SOLICITUD = 1" +
-            "  ORDER BY CASE rc2.ESTADO_SOLICITUD WHEN 'PENDIENTE' THEN 0 WHEN 'RECHAZADA' THEN 1 ELSE 2 END LIMIT 1) AS STOCK_SOL," +
+            ORDEN_SOLICITUD + " LIMIT 1) AS STOCK_SOL," +
             " (SELECT CASE WHEN COUNT(*) > 0 THEN 1 ELSE 0 END FROM Compra_componente cc" +
             "  WHERE cc.ESTADO = 'en_camino' AND cc.ID_COM IN (" +
             "   SELECT rc2.ID_COM FROM Reparacion_componente rc2" +
@@ -1174,6 +1210,8 @@ public class ReparacionDAO {
             " (SELECT tn.NOMBRE FROM Reparacion n JOIN Tecnico tn ON n.ID_TEC = tn.ID_TEC" +
             "  WHERE n.IMEI = r.IMEI AND n.ID_REP LIKE 'A%' AND n.ID_REP NOT LIKE 'AG%' AND n.ID_REP NOT LIKE 'AP%' AND n.FECHA_FIN IS NULL" +
             "  ORDER BY n.FECHA_ASIG ASC, n.ID_REP ASC LIMIT 1) AS NORMAL_TECNICO_NOMBRE," +
+            // «Pantalla rota»: la marca abierta del IMEI (spec 2026-12-23), igual en todas las asignaciones del teléfono
+            " (SELECT pr.TIPO FROM Pantalla_rota pr WHERE pr.IMEI = r.IMEI AND pr.ESTADO = 'ABIERTA' LIMIT 1) AS PANTALLA_ROTA," +
             " ta.NOMBRE AS NOMBRE_TEC_ASIGNA," +
             COLUMNAS_CLIENTE +
             " FROM Reparacion r" +
@@ -1285,8 +1323,10 @@ public class ReparacionDAO {
         return idRep;
     }
 
+    /** Cierra un pulido. Devuelve el ID_TEC de quien lo hizo (para quitar su marca de «no viene», spec
+     *  2026-12-17-carga-por-puntos §17). */
     @Transactional
-    public void completarPulido(String idAP) {
+    public int completarPulido(String idAP) {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT IMEI, ID_TEC, COMENTARIO_ASIGNACION, ID_TEC_ASIGNA FROM Reparacion WHERE ID_REP = ? AND FECHA_FIN IS NULL FOR UPDATE", idAP);
         if (rows.isEmpty())
@@ -1298,11 +1338,28 @@ public class ReparacionDAO {
                 " VALUES (?,?,?,?,NOW(),NOW(),?,?," + CLIENTE_DEL_IMEI + ")",
                 idP, row.get("IMEI"), row.get("ID_TEC"), idAP, row.get("COMENTARIO_ASIGNACION"), row.get("ID_TEC_ASIGNA"), row.get("IMEI"));
         jdbc.update("UPDATE Reparacion SET FECHA_FIN = NOW(), ID_CLI = " + CLIENTE_DE_LA_FILA + " WHERE ID_REP = ?", idAP);
+        return ((Number) row.get("ID_TEC")).intValue();
     }
 
+    /** Todo o nada: con las filas bloqueadas se comprueba el lote entero antes de cerrar el primero. Solo pulidos (AP…) y
+     *  solo los del técnico que llama, como el resto de escrituras del trabajo propio. Devuelve los técnicos, en orden y sin
+     *  repetir (la carga por puntos avisa a sus ausencias). */
     @Transactional
-    public void completarPulidoLote(List<String> ids) {
-        for (String idAP : ids) completarPulido(idAP);
+    public Set<Integer> completarPulidoLote(List<String> ids, int idTec) {
+        for (String idAP : ids) {
+            if (idAP == null || !idAP.startsWith("AP"))
+                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "No es una asignación de pulido: " + idAP);
+            List<Integer> dueno = jdbc.query(
+                    "SELECT ID_TEC FROM Reparacion WHERE ID_REP = ? AND FECHA_FIN IS NULL FOR UPDATE",
+                    (rs, row) -> rs.getInt(1), idAP);
+            if (dueno.isEmpty())
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Pulido ya completado o no existe");
+            if (dueno.get(0) != idTec)
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, PropiedadAsignacion.MSG_NO_ES_TUYA);
+        }
+        Set<Integer> tecs = new LinkedHashSet<>();
+        for (String idAP : ids) tecs.add(completarPulido(idAP));
+        return tecs;
     }
 
     public void eliminarAsignacionPulido(String idAP) {

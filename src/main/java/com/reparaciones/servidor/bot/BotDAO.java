@@ -122,7 +122,7 @@ public class BotDAO {
             + " AND (TIPO IN ('VENTA_DESHECHA', 'REENTRADA') OR (TIPO = 'UBICACION' AND (DE = 'Pedidos realizados' OR COALESCE(A_NSYS, '') = '')))";
     /** La ultima fila cancelada («Cancelar móvil») que se quedo con el IMEI. */
     static final String SQL_ULTIMA_CANCELACION = "SELECT f.ID_FILA, f.MARCA_EN, (SELECT NOMBRE_USUARIO FROM Usuario WHERE ID_USU = f.MARCA_USU) AS MARCA_POR"
-            + " FROM Pedido_fila f WHERE f.IMEI = ? AND f.ORIGEN = 'SHIPPYPRO' AND f.MARCA = 'CANCELADO' AND f.MARCA_EN IS NOT NULL AND f.IMPRESA_EN IS NULL"
+            + " FROM Pedido_fila f WHERE f.IMEI = ? AND f.ORIGEN = 'SHIPPYPRO' AND f.MARCA = 'CANCELADO' AND f.MARCA_EN IS NOT NULL"
             + " ORDER BY f.MARCA_EN DESC, f.ID_FILA DESC LIMIT 1";
     static final String SQL_ULTIMA_SALIDA = "SELECT c.ID_FILA, c.FECHA, c.IMEI_ANTERIOR, c.IMEI_NUEVO, c.TIPO, c.DETALLE, u.NOMBRE_USUARIO"
             + " FROM Pedido_fila_cambio c LEFT JOIN Usuario u ON u.ID_USU = c.ID_USU"

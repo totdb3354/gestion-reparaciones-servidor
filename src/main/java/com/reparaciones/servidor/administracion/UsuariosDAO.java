@@ -51,7 +51,8 @@ public class UsuariosDAO {
             return new UsuarioVista(rs.getInt("ID_USU"), rs.getString("NOMBRE"), rs.getString("NOMBRE_USUARIO"),
                     textos(roles), rs.getBoolean("ACTIVO"), idTec,
                     idTec == null ? null : rs.getBoolean("ES_GLASS"),
-                    idTec == null || !roles.contains(Rol.TECNICO) ? null : rs.getString("PAPEL_ESTADISTICA"), null, null);
+                    idTec == null || !roles.contains(Rol.TECNICO) ? null : rs.getString("PAPEL_ESTADISTICA"), null, null,
+                    false, null, null);
         });
     }
 

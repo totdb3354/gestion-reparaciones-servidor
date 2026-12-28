@@ -1,5 +1,6 @@
 package com.reparaciones.servidor.controller;
 
+import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.reparaciones.servidor.dao.ReparacionDAO;
 import com.reparaciones.servidor.dao.TecnicoDAO;
 import com.reparaciones.servidor.model.ReparacionResumen;
@@ -45,6 +46,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "springdoc.api-docs.enabled=true"
 })
 class PrediccionGlassControllerTest {
+
+    /** Días que no viene (carga por puntos): sin él, lo que lo use esperaría 30 s a la base. */
+    @MockBean AusenciaDAO ausenciaDao;
 
     private static final String IMEI = "111111111111111";
     private static final String CUERPO = """
@@ -130,6 +134,15 @@ class PrediccionGlassControllerTest {
                 {"imei":"000000000000009","conCliente":false,"verdes":[]}""")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.idTec").value(2));
+    }
+
+    @Test void laGlassAutomaticaNoLeDaNadaAQuienNoViene() throws Exception {
+        // dos técnicos de glass activos, 1 y 2, sin carga; el 1 no viene hoy
+        dosHabilitados();
+        when(ausenciaDao.ausentesEl(any())).thenReturn(java.util.Set.of(1));
+        predecir(supertecnico(), """
+                {"imei":"350000000000001","conCliente":false,"verdes":[]}""")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.idTec").value(2));
     }
 
     @Test void imeiNuloEs422() throws Exception {

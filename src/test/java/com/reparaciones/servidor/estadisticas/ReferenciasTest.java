@@ -6,6 +6,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import static com.reparaciones.servidor.estadisticas.Fabrica.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -15,8 +16,8 @@ class ReferenciasTest {
 
     static final LocalDateTime AHORA = LocalDateTime.of(2026, 12, 15, 20, 0);
     static final LocalDate DESDE = LocalDate.of(2026, 6, 22), HASTA = LocalDate.of(2026, 12, 15);
-    static final TecnicoEst A = new TecnicoEst(1, "Técnico A", Papel.REPARACION), B = new TecnicoEst(2, "Técnico B", Papel.REPARACION),
-            P = new TecnicoEst(3, "Técnico P", Papel.POSVENTA);
+    static final TecnicoEst A = new TecnicoEst(1, "Técnico A", Papel.TALLER), B = new TecnicoEst(2, "Técnico B", Papel.TALLER),
+            P = new TecnicoEst(3, "Apoyo P", Papel.APOYO), G = new TecnicoEst(4, "Técnico G", Papel.TALLER);
 
     /** A hace 8 baterías al día y B 16, los mismos días: A está a la mitad que B. */
     static Foto dosRitmos() {
@@ -26,32 +27,29 @@ class ReferenciasTest {
         return foto(AHORA, List.of(A, B, P), f);
     }
 
-    @Test void elObjetivoEsLaMitadDelCaminoHastaElRestoDeSuGrupo() {
-        Foto f = dosRitmos();
-        var a = Referencias.objetivo(f, 1).orElseThrow();
-        assertEquals(a.resto(), 2 * a.nivel(), 1e-9);
-        assertEquals(1.5 * a.nivel(), a.objetivo(), 1e-9);
-        assertFalse(a.mantener());
-        var b = Referencias.objetivo(f, 2).orElseThrow();
-        assertTrue(b.mantener());
-        assertEquals(b.nivel(), b.objetivo(), 1e-9);
-        assertTrue(Referencias.objetivo(f, 3).isEmpty());          // la posventa no tiene objetivo de ritmo
+    /** dosRitmos con objetivos guardados: A (id 1) nivel 15, objetivo 17,8; B (id 2) nivel 10, objetivo 11; el apoyo
+     *  (id 3) con una fila que no debe usarse. */
+    static Foto conObjetivos() {
+        return dosRitmos().conObjetivos(java.util.Map.of(1, new Referencias.Objetivo(15.0, 16.0, 17.8),
+                2, new Referencias.Objetivo(10.0, 10.5, 11.0), 3, new Referencias.Objetivo(5.0, 5.0, 6.0)));
     }
 
-    @Test void sinVeinteJornadasNoHayObjetivo() {
-        var f = foto(AHORA, List.of(A, B), new ArrayList<>(baterias(1, LocalDate.of(2026, 12, 1), HASTA, 8)) {{
-            addAll(baterias(2, LocalDate.of(2026, 12, 1), HASTA, 8)); }});
-        assertTrue(Referencias.objetivo(f, 1).isEmpty());
+    @Test void elObjetivoEsElGuardadoDelMesYSoloDelEquipo() {
+        Foto f = conObjetivos();
+        assertEquals(new Referencias.Objetivo(15.0, 16.0, 17.8), Referencias.objetivo(f, 1).orElseThrow());
+        assertTrue(Referencias.objetivo(f, 3).isEmpty());             // el apoyo no tiene objetivo de ritmo
+        assertTrue(Referencias.objetivo(dosRitmos(), 1).isEmpty());   // sin fila guardada: sin objetivo
     }
 
-    @Test void colorFrenteAlObjetivo() {
-        Foto f = dosRitmos();
+    @Test void colorFrenteAlObjetivoYAlNivelGuardados() {
+        Foto f = conObjetivos();
         var semana = f.calendario().de(Calendario.Tipo.SEMANA).get(1);
-        Kpi kB = Indicadores.kpi(f, Indicadores.tecnico(f, 2), Indicadores.Seleccion.de(semana));
-        assertEquals("bueno", Referencias.color(f, 2, kB, Calendario.Tipo.SEMANA));
         Kpi kA = Indicadores.kpi(f, Indicadores.tecnico(f, 1), Indicadores.Seleccion.de(semana));
-        assertNull(Referencias.color(f, 1, kA, Calendario.Tipo.SEMANA));   // en su nivel: ni verde ni rojo
+        Kpi kB = Indicadores.kpi(f, Indicadores.tecnico(f, 2), Indicadores.Seleccion.de(semana));
+        assertEquals("malo", Referencias.color(f, 1, kA, Calendario.Tipo.SEMANA));
+        assertEquals("bueno", Referencias.color(f, 2, kB, Calendario.Tipo.SEMANA));
         assertNull(Referencias.color(f, 2, kB, Calendario.Tipo.DIA));       // un día, sin colores
+        assertNull(Referencias.color(dosRitmos(), 2, kB, Calendario.Tipo.SEMANA));   // sin objetivo, sin color
     }
 
     @Test void destacableConUnaSemanaMala() {

@@ -687,4 +687,12 @@ class StockTelefonosControllerTest {
         assertTrue(stock.get(0).get("reserva").get("aviso").get("na").asBoolean());
         assertTrue(stock.get(1).get("reserva").isNull());
     }
+
+    @Test void rastroIncluyeLaPantallaRotaDelImei() {
+        StockTelefonosController conMarca = new StockTelefonosController(dao, new TallerNsys(dao, tallerDao, logDao, reloj),
+                reloj, Map::of, imei -> imei.equals(IMEI) ? List.of(new com.reparaciones.servidor.model.PantallaRotaHistorial(
+                1, com.reparaciones.servidor.model.PantallaRota.GLASS, "Técnico 1", "Usuario 1", AHORA, "ABIERTA", null, null,
+                null, null)) : List.of());
+        assertEquals(List.of("PANTALLA_ROTA"), conMarca.rastro(IMEI).stream().map(EventoRastro::tipo).toList());
+    }
 }

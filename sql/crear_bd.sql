@@ -12,6 +12,10 @@ SET NAMES utf8mb4;
 
 SET FOREIGN_KEY_CHECKS = 0;
 
+DROP TABLE IF EXISTS Igualacion_glass;
+DROP TABLE IF EXISTS Ausencia;
+DROP TABLE IF EXISTS Objetivo_mes;
+DROP TABLE IF EXISTS Carga_estimacion;
 DROP TABLE IF EXISTS Horario_Dia;
 DROP TABLE IF EXISTS Horario_Periodo;
 DROP TABLE IF EXISTS Pedido_asociacion_revisar;
@@ -42,6 +46,7 @@ DROP TABLE IF EXISTS Compra_componente;
 DROP TABLE IF EXISTS Proveedor_tipo_excluido;
 DROP TABLE IF EXISTS Proveedor_tipo;
 DROP TABLE IF EXISTS Bloque_compra;
+DROP TABLE IF EXISTS Pantalla_rota;
 DROP TABLE IF EXISTS Reparacion_borrador;
 DROP TABLE IF EXISTS Reparacion;
 DROP TABLE IF EXISTS Usuario;
@@ -78,7 +83,8 @@ CREATE TABLE Tecnico (
     ACTIVO         BOOLEAN      NOT NULL DEFAULT TRUE,
     ES_ESTADISTICA BOOLEAN      NOT NULL DEFAULT TRUE,
     ES_GLASS       BOOLEAN      NOT NULL DEFAULT FALSE,
-    PAPEL_ESTADISTICA ENUM('REPARACION','CRISTAL','POSVENTA','APOYO','NO_CUENTA') NOT NULL DEFAULT 'REPARACION',
+    -- Grupo (spec 2026-12-17-carga-por-puntos §9.3): un solo equipo, Taller, y el apoyo aparte (como las horas extra).
+    PAPEL_ESTADISTICA ENUM('TALLER','APOYO') NOT NULL DEFAULT 'TALLER',
     PRIMARY KEY (ID_TEC)
 );
 
@@ -155,7 +161,7 @@ CREATE TABLE Usuario (
 -- Roles que se suman (1.4.0): los marcados de cada usuario. ADMIN incluye LOGISTICA en el servidor, no aquí.
 CREATE TABLE Usuario_Rol (
     ID_USU INT NOT NULL,
-    ROL    ENUM('TECNICO','LOGISTICA','ADMIN') NOT NULL,
+    ROL    ENUM('TECNICO','LOGISTICA','ADMIN','RENDIMIENTO') NOT NULL,
     PRIMARY KEY (ID_USU, ROL),
     CONSTRAINT fk_usuario_rol_usuario FOREIGN KEY (ID_USU) REFERENCES Usuario (ID_USU) ON DELETE CASCADE
 );
@@ -248,6 +254,29 @@ CREATE TABLE Reparacion (
     CONSTRAINT fk_reparacion_cliente FOREIGN KEY (ID_CLI)       REFERENCES Cliente  (ID_CLI)
 );
 
+-- Marca «Pantalla rota» del IMEI (spec 2026-12-23-pantalla-rota-etiqueta): una fila por marca; las cerradas y quitadas se
+-- quedan como rastro. IMEI_ABIERTA (UNIQUE) garantiza una sola ABIERTA por IMEI. ID_REP_CIERRE = la R… que puso la pantalla.
+CREATE TABLE Pantalla_rota (
+    ID_PR          INT          NOT NULL AUTO_INCREMENT,
+    IMEI           VARCHAR(15)  NOT NULL,
+    TIPO           ENUM('GLASS','ABRIR') NOT NULL,
+    ID_TEC_CARGADO INT          NULL COMMENT 'A quién se carga la rotura, fijado al poner o cambiar la marca',
+    ID_USU_PUESTA  INT          NULL COMMENT 'Quién la puso o cambió por última vez',
+    PUESTA_AT      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    ESTADO         ENUM('ABIERTA','CERRADA','QUITADA') NOT NULL DEFAULT 'ABIERTA',
+    ID_REP_CIERRE  VARCHAR(30)  NULL,
+    CERRADA_AT     DATETIME     NULL,
+    ID_USU_QUITADA INT          NULL,
+    QUITADA_AT     DATETIME     NULL,
+    IMEI_ABIERTA   VARCHAR(15)  GENERATED ALWAYS AS (IF(ESTADO = 'ABIERTA', IMEI, NULL)) STORED,
+    PRIMARY KEY (ID_PR),
+    UNIQUE KEY uq_pantalla_rota_abierta (IMEI_ABIERTA),
+    KEY idx_pantalla_rota_imei (IMEI),
+    CONSTRAINT fk_pantalla_rota_tec    FOREIGN KEY (ID_TEC_CARGADO) REFERENCES Tecnico (ID_TEC),
+    CONSTRAINT fk_pantalla_rota_puesta FOREIGN KEY (ID_USU_PUESTA)  REFERENCES Usuario (ID_USU) ON DELETE SET NULL,
+    CONSTRAINT fk_pantalla_rota_quitada FOREIGN KEY (ID_USU_QUITADA) REFERENCES Usuario (ID_USU) ON DELETE SET NULL
+);
+
 -- Borrador del modal de reparación por componente (1:0..1 con Reparacion, entidad débil).
 CREATE TABLE Reparacion_borrador (
     ID_REP     VARCHAR(30) NOT NULL,
@@ -292,9 +321,16 @@ CREATE TABLE TipoCambio (
 );
 
 CREATE TABLE Dificultad_puntos (
-    CLAVE      VARCHAR(20)  NOT NULL,
-    PUNTOS     DECIMAL(5,3) NOT NULL,
-    UPDATED_AT TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CLAVE        VARCHAR(20)  NOT NULL,
+    PUNTOS       DECIMAL(5,3) NOT NULL,
+    PUNTOS_ERP   DECIMAL(5,3) NULL,
+    A_MANO       BOOLEAN      NOT NULL DEFAULT FALSE,
+    MINUTOS      DECIMAL(5,1) NULL,
+    CASOS        INT          NULL,
+    MEDIDO       DECIMAL(5,3) NULL,
+    MARGEN       DECIMAL(5,1) NULL,
+    CALCULADO_AT DATETIME     NULL,
+    UPDATED_AT   TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (CLAVE)
 );
 
@@ -304,7 +340,7 @@ INSERT INTO Dificultad_puntos (CLAVE, PUNTOS) VALUES
     ('pantalla',             1.500),
     ('glass',                0.625),
     ('marco',                0.625),
-    ('puerto_carga',         1.500),
+    ('puerto_carga',         1.200),
     ('camara',               0.700),
     ('face_id',              1.000),
     ('digitalizador',        1.000),
@@ -332,6 +368,12 @@ INSERT INTO Parametro (CLAVE, VALOR) VALUES
     ('PREVISION_PESO_1', 50),
     ('PREVISION_PESO_2', 30),
     ('PREVISION_PESO_3', 20);
+
+INSERT INTO Parametro (CLAVE, VALOR) VALUES
+    ('OBJ_PESO_MEDIA', 10),
+    ('OBJ_PESO_MEJOR', 25),
+    ('OBJ_MIN_EQUIPO', 60),
+    ('OBJ_MIN_OBJETIVO', 20);
 
 CREATE TABLE Bloque_compra (
     ID_BLOQUE    INT          NOT NULL AUTO_INCREMENT,
@@ -928,4 +970,70 @@ CREATE TABLE Venta_fila (
     CONSTRAINT fk_venta_fila_venta FOREIGN KEY (ID_VENTA) REFERENCES Venta_pedido (ID_VENTA),
     CONSTRAINT fk_venta_fila_fila FOREIGN KEY (ID_FILA) REFERENCES Pedido_fila (ID_FILA) ON DELETE SET NULL,
     CONSTRAINT fk_venta_fila_usu FOREIGN KEY (CREADO_USU) REFERENCES Usuario (ID_USU) ON DELETE SET NULL
+);
+
+-- Carga por puntos: estimación por asignación (PUNTOS es el vigente; PUNTOS_ERP, el último cálculo de la noche).
+CREATE TABLE Carga_estimacion (
+    TIPO         ENUM('NORMAL','CHASIS','GLASS','PULIDO') NOT NULL,
+    PUNTOS       DECIMAL(5,3) NOT NULL,
+    PUNTOS_ERP   DECIMAL(5,3) NULL,
+    A_MANO       BOOLEAN      NOT NULL DEFAULT FALSE,
+    CASOS        INT          NULL,
+    CALCULADO_AT DATETIME     NULL,
+    PRIMARY KEY (TIPO)
+);
+INSERT INTO Carga_estimacion (TIPO, PUNTOS) VALUES ('NORMAL', 1.140), ('CHASIS', 3.380), ('GLASS', 1.430), ('PULIDO', 0.750);
+
+-- Nivel y objetivo de cada técnico, fijados el día 1 de cada mes.
+-- PUNTOS y JORNADAS son los del último año (en horario laboral); RACHA y SEMANA, sus mejores tramos (spec 2026-12-23-objetivo-por-racha).
+CREATE TABLE Objetivo_mes (
+    MES          CHAR(7)      NOT NULL,              -- '2026-12'
+    ID_TEC       INT          NOT NULL,
+    PAPEL        VARCHAR(12)  NOT NULL,
+    PUNTOS       DECIMAL(8,2) NOT NULL,
+    JORNADAS     DECIMAL(6,2) NOT NULL,
+    NIVEL        DECIMAL(5,2) NOT NULL,              -- el suyo o, si USA_MEDIANA, la mediana del taller
+    USA_MEDIANA  BOOLEAN      NOT NULL,
+    MEDIA_GRUPO  DECIMAL(5,2) NULL,
+    MEJOR_GRUPO  DECIMAL(5,2) NULL,
+    OBJETIVO     DECIMAL(5,2) NULL,
+    RACHA        DECIMAL(5,2) NULL,
+    RACHA_DESDE  DATE NULL,
+    RACHA_HASTA  DATE NULL,
+    RACHA_DIAS   SMALLINT NULL,
+    SEMANA       DECIMAL(5,2) NULL,
+    SEMANA_DESDE DATE NULL,
+    SEMANA_DIAS  TINYINT NULL,
+    REFERENCIA   DECIMAL(5,2) NULL,
+    ID_TEC_MEJOR INT NULL,
+    REGLA        VARCHAR(10) NULL,
+    P_PESO_MEDIA DECIMAL(5,2) NULL,                  -- P_: parámetros con los que se calculó el mes (entran el día 1)
+    P_PESO_REF   DECIMAL(5,2) NULL,
+    P_RACHA      SMALLINT NULL,
+    P_MIN_EQUIPO SMALLINT NULL,
+    CALCULADO_AT DATETIME     NOT NULL,
+    PRIMARY KEY (MES, ID_TEC),
+    CONSTRAINT FK_OBJETIVO_MES_TEC FOREIGN KEY (ID_TEC) REFERENCES Tecnico (ID_TEC) ON DELETE CASCADE
+);
+
+-- Días enteros que no viene un técnico (spec §17). Se marcan a mano en Gestión › Usuarios › ⏱.
+CREATE TABLE Ausencia (
+    ID_TEC     INT      NOT NULL,
+    FECHA      DATE     NOT NULL,
+    CREADO_POR INT      NULL,                              -- ID_USU de quien lo marcó
+    CREADO_AT  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (ID_TEC, FECHA),
+    KEY idx_ausencia_fecha (FECHA),
+    CONSTRAINT FK_AUSENCIA_TEC FOREIGN KEY (ID_TEC) REFERENCES Tecnico (ID_TEC) ON DELETE CASCADE
+);
+
+-- Igualación de glass, marco y láser del día 1 (spec §10.3): la medida de cada mes, para la pestaña «Puntos por fila».
+CREATE TABLE Igualacion_glass (
+    MES          CHAR(7)      NOT NULL PRIMARY KEY,   -- '2026-12'
+    R            DECIMAL(6,3) NULL,                   -- puntos por jornada de los días de reparación
+    G            DECIMAL(6,3) NULL,                   -- lo mismo en los días de glass (con la v7)
+    DIAS_R       INT          NOT NULL,
+    DIAS_G       INT          NOT NULL,
+    FACTOR       DECIMAL(6,4) NULL,                   -- NULL: pocos días; se quedó el valor anterior
+    CALCULADO_AT DATETIME     NOT NULL
 );

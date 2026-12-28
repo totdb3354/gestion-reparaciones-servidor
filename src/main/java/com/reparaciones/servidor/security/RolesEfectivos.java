@@ -6,7 +6,7 @@ import java.util.EnumSet;
 import java.util.Set;
 
 /**
- * Reglas de los roles que se suman (spec 2026-12-03 §3.2 y §4). Es el único sitio que sabe que ADMIN incluye LOGISTICA
+ * Reglas de los roles que se suman (spec 2026-12-03 §3.2 y §4). Es el único sitio que sabe que ADMIN incluye LOGISTICA y RENDIMIENTO
  * (y nunca TECNICO) y cómo se traduce el rol único de antes: la columna {@code Usuario.ROL} y el claim «rol» de los
  * tokens de la 1.3.1, que se siguen escribiendo para poder volver atrás. Puro.
  */
@@ -14,10 +14,13 @@ public final class RolesEfectivos {
 
     private RolesEfectivos() {}
 
-    /** Roles con los que se decide qué puede hacer alguien: los marcados y, si está ADMIN, también LOGISTICA. */
+    /** Roles con los que se decide qué puede hacer alguien: los marcados y, si está ADMIN, también LOGISTICA y RENDIMIENTO. */
     public static Set<Rol> efectivos(Set<Rol> marcados) {
         EnumSet<Rol> r = marcados.isEmpty() ? EnumSet.noneOf(Rol.class) : EnumSet.copyOf(marcados);
-        if (r.contains(Rol.ADMIN)) r.add(Rol.LOGISTICA);
+        if (r.contains(Rol.ADMIN)) {
+            r.add(Rol.LOGISTICA);
+            r.add(Rol.RENDIMIENTO);
+        }
         return Collections.unmodifiableSet(r);
     }
 

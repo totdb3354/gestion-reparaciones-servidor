@@ -35,6 +35,34 @@ class PuntosTest {
         assertEquals(3.25, total(e(1, A, LUN, Tarea.CHASIS), e(1, A, LUN, Tarea.BATERIA)), 1e-9);
     }
 
+    @Test void laTapaConChasisNoSuma() {
+        assertEquals(3.0, total(e(1, A, LUN, Tarea.CHASIS), e(1, A, LUN, Tarea.TAPA)), 1e-9);
+    }
+
+    @Test void laTapaConChasisYPantallaNoSuma() {
+        // chasis 3 entero + pantalla 1,5 × 0,5; la tapa, 0
+        assertEquals(3.75, total(e(1, A, LUN, Tarea.PANTALLA), e(1, A, LUN, Tarea.CHASIS), e(1, A, LUN, Tarea.TAPA)), 1e-9);
+    }
+
+    @Test void laTapaConChasisNoSumaAunqueElChasisNoSeaLoQueMasVale() {
+        var m = new java.util.HashMap<>(V.mapa());
+        m.put("pantalla", 4.0);  // la pantalla por encima del chasis: antes la tapa iba × 0,5
+        Valores v = new Valores(m);
+        var ev = Reparaciones.asignar(List.of(e(1, A, LUN, Tarea.PANTALLA), e(1, A, LUN, Tarea.CHASIS),
+                e(1, A, LUN, Tarea.TAPA)), v.unionDias());
+        var out = Puntos.calcular(ev, v);
+        assertEquals(0.0, out.stream().filter(x -> x.tarea() == Tarea.TAPA).mapToDouble(Evento::puntos).sum(), 1e-9);
+    }
+
+    @Test void chasisBateriaYTapaSoloSumaElCuartoDeLaBateria() {
+        assertEquals(3.25, total(e(1, A, LUN, Tarea.CHASIS), e(1, A, LUN, Tarea.BATERIA), e(1, A, LUN, Tarea.TAPA)), 1e-9);
+    }
+
+    @Test void laTapaSinChasisSumaComoSiempre() {
+        assertEquals(1.0, total(e(1, A, LUN, Tarea.TAPA)), 1e-9);
+        assertEquals(1.5, total(e(1, A, LUN, Tarea.BATERIA), e(1, A, LUN, Tarea.TAPA)), 1e-9);
+    }
+
     @Test void bateriaYLavado() {
         assertEquals(1.75, total(e(1, A, LUN, Tarea.BATERIA), e(1, A, LUN, Tarea.OTRO)), 1e-9);
     }

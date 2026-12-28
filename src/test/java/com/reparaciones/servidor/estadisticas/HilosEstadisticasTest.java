@@ -19,8 +19,8 @@ import static org.mockito.Mockito.mock;
 /** Las piezas de la foto se adelantan en pocos hilos propios, sin repetir lo hecho y sin trabajar para una foto vieja. */
 class HilosEstadisticasTest {
 
-    /** Lo que adelanta {@link Vistas#empezarPiezas} con la foto de {@link VistasTest}: 4 piezas y el objetivo de A, B y C. */
-    static final List<String> PIEZAS = List.of("controles", "ritmo", "calibracion", "anotacion", "objetivo:1", "objetivo:2", "objetivo:4");
+    /** Lo que adelanta {@link Vistas#empezarPiezas} con la foto de {@link VistasTest}: 4 piezas (el objetivo ya es una consulta a un mapa). */
+    static final List<String> PIEZAS = List.of("controles", "ritmo", "calibracion", "anotacion");
 
     static Set<Thread> hilosPropios() {
         return Thread.getAllStackTraces().keySet().stream()
@@ -72,7 +72,7 @@ class HilosEstadisticasTest {
         esperar(Vistas.empezarPiezas(f));
         assertTrue(f.memo().isEmpty(), f.memo().keySet().toString());
         var m = Vistas.metodo(f);                                 // lo que se pide se calcula igual
-        assertEquals(4, m.objetivos().size());
+        assertEquals(3, m.objetivos().size());                   // A, B y G (el apoyo no tiene fila de objetivo)
         assertFalse(m.controles().isEmpty());
     }
 

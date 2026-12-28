@@ -14,15 +14,15 @@ import java.util.function.Supplier;
 
 /**
  * Todo lo calculado para las estadísticas en un momento (spec §6.1): los eventos ya con reparación, puntos y hora
- * extra, por día y, para no recorrer todo el taller por cada persona, por técnico y día. Lo que no depende del periodo (ritmo del día, calibración, controles, objetivos) se guarda en
- * {@code memo} la primera vez que se pide. {@code retirada}: ya hay otra (o la invalidaron); lo que se esté adelantando
+ * extra, por día y, para no recorrer todo el taller por cada persona, por técnico y día. Lo que no depende del periodo (ritmo del día, calibración, controles) se guarda en
+ * {@code memo} la primera vez que se pide. Los objetivos del mes vienen ya hechos en el componente {@code objetivos} (leídos de Objetivo_mes). {@code retirada}: ya hay otra (o la invalidaron); lo que se esté adelantando
  * para esta en otros hilos se salta.
  */
 public record Foto(LocalDateTime calculadoA, Valores valores, Map<Integer, TecnicoEst> tecnicos, Map<LocalDate, String> festivos,
                    Jornadas.Horarios horarios, Calendario calendario, NavigableMap<LocalDate, List<Evento>> porDia,
                    Map<Integer, NavigableMap<LocalDate, List<Evento>>> porTecnico,
-                   Tareas.Resultado limpieza, List<FilaTrabajo> deNoCuenta, Map<String, Object> memo,
-                   AtomicBoolean retirada) {
+                   Tareas.Resultado limpieza, Map<String, Object> memo,
+                   AtomicBoolean retirada, Map<Integer, Referencias.Objetivo> objetivos) {
 
     private static final NavigableMap<LocalDate, List<Evento>> SIN_EVENTOS = Collections.emptyNavigableMap();
     /** Lo que cada hilo está calculando en {@link #memo} (para no esperarse a sí mismo). */
@@ -30,13 +30,18 @@ public record Foto(LocalDateTime calculadoA, Valores valores, Map<Integer, Tecni
 
     public static Foto construir(LocalDateTime ahora, List<FilaTrabajo> filas, List<TecnicoEst> tecnicos,
                                  Map<LocalDate, String> festivos, Map<Integer, Periodos> periodos, Valores v) {
+        return construir(ahora, filas, tecnicos, festivos, periodos, v, Map.of());
+    }
+
+    public static Foto construir(LocalDateTime ahora, List<FilaTrabajo> filas, List<TecnicoEst> tecnicos,
+                                 Map<LocalDate, String> festivos, Map<Integer, Periodos> periodos, Valores v,
+                                 Map<Integer, Referencias.Objetivo> objetivos) {
         Map<Integer, TecnicoEst> tec = new LinkedHashMap<>();
         for (TecnicoEst t : tecnicos) tec.put(t.idTec(), t);
-        List<FilaTrabajo> validas = new ArrayList<>(), noCuenta = new ArrayList<>();
+        List<FilaTrabajo> validas = new ArrayList<>(filas.size());
         for (FilaTrabajo f : filas) {
-            TecnicoEst t = tec.get(f.idTec());
-            if (t == null || t.papel() == Papel.NO_CUENTA) noCuenta.add(f);
-            else validas.add(f);
+            if (!tec.containsKey(f.idTec())) continue;      // un técnico que no está en Tecnico (hoy no puede pasar)
+            validas.add(f);
         }
         Tareas.Resultado r = Tareas.eventos(validas);
         Jornadas.Horarios h = Jornadas.desde(periodos);
@@ -56,8 +61,14 @@ public record Foto(LocalDateTime calculadoA, Valores valores, Map<Integer, Tecni
         });
         Calendario cal = new Calendario(ahora.toLocalDate(), porDia.keySet());
         return new Foto(ahora, v, Collections.unmodifiableMap(tec), Map.copyOf(festivos), h, cal,
-                Collections.unmodifiableNavigableMap(porDia), Collections.unmodifiableMap(porTecnico), r, List.copyOf(noCuenta),
-                new ConcurrentHashMap<>(), new AtomicBoolean());
+                Collections.unmodifiableNavigableMap(porDia), Collections.unmodifiableMap(porTecnico), r,
+                new ConcurrentHashMap<>(), new AtomicBoolean(), Map.copyOf(objetivos));
+    }
+
+    /** Una copia con otros objetivos guardados y una memoria vacía (la de esta foto no se comparte). */
+    public Foto conObjetivos(Map<Integer, Referencias.Objetivo> otros) {
+        return new Foto(calculadoA, valores, tecnicos, festivos, horarios, calendario, porDia, porTecnico, limpieza,
+                new ConcurrentHashMap<>(), new AtomicBoolean(), Map.copyOf(otros));
     }
 
     /** Ya no es la foto que se sirve. Solo sirve para que no se adelante trabajo para ella; lo que se pida se calcula igual. */
@@ -72,9 +83,10 @@ public record Foto(LocalDateTime calculadoA, Valores valores, Map<Integer, Tecni
 
     public LocalDate hoy() { return calculadoA.toLocalDate(); }
 
+    /** Su grupo; Apoyo si no lo conoce (nunca cuenta en el equipo). */
     public Papel papel(int idTec) {
         TecnicoEst t = tecnicos.get(idTec);
-        return t == null ? Papel.NO_CUENTA : t.papel();
+        return t == null ? Papel.APOYO : t.papel();
     }
 
     public String nombre(int idTec) {

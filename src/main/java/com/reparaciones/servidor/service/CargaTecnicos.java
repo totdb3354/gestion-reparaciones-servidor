@@ -36,7 +36,7 @@ public final class CargaTecnicos {
 
     /** {@code true} si la solicitud de pieza de la fila está activa y aún no recibida
      *  (mismo criterio que el badge "Recibido": gestionada y con stock). */
-    private static boolean enEsperaDePieza(ReparacionResumen r) {
+    public static boolean enEsperaDePieza(ReparacionResumen r) {
         if (r.getEsSolicitud() <= 0) return false;
         boolean recibido = "GESTIONADA".equals(r.getEstadoSolicitud()) && r.getStockSolicitud() > 0;
         return !recibido;

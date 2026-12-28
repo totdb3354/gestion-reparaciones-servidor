@@ -1,5 +1,6 @@
 package com.reparaciones.servidor.controller;
 
+import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.reparaciones.servidor.UsuariosOperativosTestConfig;
 import com.reparaciones.servidor.bot.Devoluciones;
 import org.junit.jupiter.api.Test;
@@ -31,6 +32,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "pedidos.bot.clave="
 })
 class RolesBotApagadaTest {
+
+    /** Días que no viene (carga por puntos): sin él, lo que lo use esperaría 30 s a la base. */
+    @MockBean AusenciaDAO ausenciaDao;
 
     @Autowired MockMvc mvc;
     @MockBean Devoluciones devoluciones;

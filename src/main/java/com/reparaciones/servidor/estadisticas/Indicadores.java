@@ -12,11 +12,8 @@ public final class Indicadores {
 
     private Indicadores() {}
 
-    public static final Map<String, String> GRUPOS = Map.of(
-            "cristal", "Línea de cristal",
-            "reparacion", "Reparación (batería, chasis y posventa)");
-    /** Orden en que salen los grupos. */
-    public static final List<String> ORDEN_GRUPOS = List.of("cristal", "reparacion");
+    /** El equipo (spec 2026-12-17-carga-por-puntos D12): un solo grupo, el Taller. */
+    public static final String ID_EQUIPO = "grupo:taller", NOMBRE_EQUIPO = "Taller";
 
     public record Seleccion(LocalDate desde, LocalDate hasta, Set<LocalDate> dias, LocalTime corte) {
         public static Seleccion de(Calendario.Periodo p) { return new Seleccion(p.desde(), p.hasta(), null, null); }
@@ -28,18 +25,16 @@ public final class Indicadores {
     }
 
     public static Ambito tecnico(Foto f, int idTec) {
-        TecnicoEst t = f.tecnicos().get(idTec);
-        Papel p = t == null ? Papel.NO_CUENTA : t.papel();
+        Papel p = f.papel(idTec);
         return new Ambito("tec:" + idTec, f.nombre(idTec), p == Papel.APOYO ? Ambito.Tipo.APOYO : Ambito.Tipo.TECNICO,
-                Set.of(idTec), p.grupo());
+                Set.of(idTec), p.cuentaEnEquipo() ? "taller" : null);
     }
 
-    /** Un grupo para el ritmo: sin la posventa (programa externo: técnicos del grupo menos excluir_de_ritmo). */
-    public static Ambito grupo(Foto f, String grupo) {
-        Set<Integer> ids = f.tecnicos().values().stream()
-                .filter(t -> grupo.equals(t.papel().grupo()) && t.papel().cuentaEnRitmo())
+    /** El equipo: todos los del Taller (también quien se fue: su trabajo sigue en el taller), sin el apoyo. */
+    public static Ambito equipo(Foto f) {
+        Set<Integer> ids = f.tecnicos().values().stream().filter(t -> t.papel().cuentaEnEquipo())
                 .map(TecnicoEst::idTec).collect(Collectors.toUnmodifiableSet());
-        return new Ambito("grupo:" + grupo, GRUPOS.get(grupo), Ambito.Tipo.GRUPO, ids, grupo);
+        return new Ambito(ID_EQUIPO, NOMBRE_EQUIPO, Ambito.Tipo.GRUPO, ids, "taller");
     }
 
     public static Ambito taller() { return new Ambito("TALLER", "Todo el taller", Ambito.Tipo.TALLER, null, null); }
@@ -83,16 +78,6 @@ public final class Indicadores {
             dias.add(d.dia());
         }
         return horasO;
-    }
-
-    /** Solo los puntos por jornada: lo mismo que {@code kpi(f, a, s).puntosPorJornada()} (mismas sumas en el mismo
-     *  orden) sin contar teléfonos ni horas extra. Para el objetivo, que lo pide del resto del grupo de cada técnico. */
-    public static Double puntosPorJornada(Foto f, Ambito a, Seleccion s) {
-        List<Evento> ritmo = ritmo(f, a, s);
-        double pts = 0;
-        for (Evento e : ritmo) pts += e.puntos();
-        double jor = horasOrdinarias(f, ritmo, s, new HashSet<>()) / Jornadas.HORAS_JORNADA;
-        return jor > 0 ? pts / jor : null;
     }
 
     public static Kpi kpi(Foto f, Ambito a, Seleccion s) {

@@ -34,6 +34,8 @@ class ReparacionDAOClienteTest {
                 return sql.startsWith("SELECT COUNT(*) FROM Reparacion_componente") ? 0 : 1;
             if (metodo.equals("update")) return 1;
             if (metodo.equals("queryForMap")) return new HashMap<String, Object>();
+            if (metodo.equals("query") && sql.startsWith("SELECT ID_TEC FROM Reparacion WHERE ID_REP = ? AND FECHA_FIN IS NULL FOR UPDATE"))
+                return List.of(4);
             if (metodo.equals("queryForList") && sql.startsWith("SELECT IMEI, ID_TEC, COMENTARIO_ASIGNACION"))
                 return List.of(Map.of("IMEI", IMEI, "ID_TEC", 4));
             return RETURNS_DEFAULTS.answer(invocacion);
@@ -84,6 +86,11 @@ class ReparacionDAOClienteTest {
         List<Object> pieza = unico(jdbc, "INSERT INTO Reparacion (");
         assertTrue(String.valueOf(pieza.get(0)).endsWith(DEL_IMEI + ")"), pieza.toString());
         assertEquals(IMEI, pieza.get(pieza.size() - 1));
+    }
+
+    @Test void completarPulidoDevuelveElTecnicoYElLoteLosTecnicosSinRepetir() {
+        assertEquals(4, dao(jdbcQueDejaPasar()).completarPulido("AP20260916_1"));
+        assertEquals(List.of(4), List.copyOf(dao(jdbcQueDejaPasar()).completarPulidoLote(List.of("AP20260916_1", "AP20260916_2"), 4)));
     }
 
     @Test void pulidoHechoGuardaElClienteEnElPYEnSuAP() {

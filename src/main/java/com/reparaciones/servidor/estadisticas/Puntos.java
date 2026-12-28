@@ -8,8 +8,9 @@ import java.util.*;
  * 1. valor de la tarea (abrir, cerrar y «otro refurbish» empiezan en 0);
  * 2. abrir y cerrar se pagan si la reparación no tiene otro trabajo con puntos (el láser no cuenta) ni pantalla, con un
  *    máximo de abrir + cerrar;
- * 3. combinación: la principal de más valor entera y las demás × comb_segunda (la batería o la tapa con chasis,
- *    comb_bateria_chasis); los «otro» hasta comb_tope_otro; el total hasta comb_tope_telefono.
+ * 3. combinación: la tapa trasera con un chasis en la misma reparación vale 0 (desde el 22/12: cambiar el chasis ya
+ *    incluye la tapa); la principal de más valor entera y las demás × comb_segunda (la batería con chasis, comb_bateria_chasis);
+ *    los «otro» hasta comb_tope_otro; el total hasta comb_tope_telefono.
  */
 public final class Puntos {
 
@@ -58,6 +59,9 @@ public final class Puntos {
     }
 
     private static void combinar(List<Evento> ev, List<Integer> idx, double[] p, Valores v, double topeOtro, double tope) {
+        boolean conChasis = false;
+        for (int i : idx) if (ev.get(i).tarea() == Tarea.CHASIS && p[i] > 0) conChasis = true;
+        if (conChasis) for (int i : idx) if (ev.get(i).tarea() == Tarea.TAPA) p[i] = 0;  // la tapa va con el chasis
         List<Integer> principales = new ArrayList<>(idx.size());
         for (int i : idx) if (ev.get(i).tarea().principal() && p[i] > 0) principales.add(i);
         if (principales.size() > 1) {
@@ -66,7 +70,7 @@ public final class Puntos {
             for (int k = 1; k < principales.size(); k++) {
                 int i = principales.get(k);
                 Tarea t = ev.get(i).tarea();
-                p[i] = (top == Tarea.CHASIS && (t == Tarea.BATERIA || t == Tarea.TAPA))
+                p[i] = (top == Tarea.CHASIS && t == Tarea.BATERIA)
                         ? v.de("comb_bateria_chasis") : p[i] * v.de("comb_segunda");
             }
         }

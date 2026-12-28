@@ -3,7 +3,6 @@ package com.reparaciones.servidor.estadisticas;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.util.*;
-import java.util.stream.Collectors;
 
 /** Objetivo de cada técnico, color, «Lo más destacable» y tendencia (spec §4.3 y §5.9; programa externo
  *  indicadores.objetivos y la plantilla: colorObj, destacable, tendencia). */
@@ -15,7 +14,8 @@ public final class Referencias {
     public static final double ROJO = 0.85, DESTACA = 0.15;
     public static final double MIN_JORNADAS_DESTACABLE = 3;
 
-    public record Objetivo(double nivel, double resto, double objetivo, boolean mantener) {}
+    /** El objetivo del mes guardado en Objetivo_mes (spec 2026-12-23-objetivo-por-racha §7): un solo objetivo en el ERP. */
+    public record Objetivo(double nivel, double racha, double objetivo) {}
 
     @Schema(name = "FraseDestacable")
     public record Frase(String tono, @Schema(nullable = true) String nombre, String texto) {}
@@ -26,30 +26,10 @@ public final class Referencias {
                 Indicadores.Seleccion.de(f.calendario().seisMeses())));
     }
 
-    /** Guardado en la foto, y también sus dos piezas pesadas: los 6 meses del técnico y los puntos por jornada del resto
-     *  de su papel. */
     public static Optional<Objetivo> objetivo(Foto f, int idTec) {
-        return f.memo(claveObjetivo(idTec), () -> calcularObjetivo(f, idTec));
-    }
-
-    /** La clave del objetivo de un técnico en la memoria de la foto. */
-    static String claveObjetivo(int idTec) { return "objetivo:" + idTec; }
-
-    private static Optional<Objetivo> calcularObjetivo(Foto f, int idTec) {
         TecnicoEst t = f.tecnicos().get(idTec);
-        if (t == null || !t.papel().cuentaEnRitmo()) return Optional.empty();
-        Kpi yo = seisMeses(f, idTec);
-        if (yo.puntosPorJornada() == null || yo.jornadas() < Calendario.minJornadas(Calendario.Tipo.ULT6M)) return Optional.empty();
-        Set<Integer> resto = f.tecnicos().values().stream()
-                .filter(x -> x.idTec() != idTec && x.papel() == t.papel())
-                .map(TecnicoEst::idTec).collect(Collectors.toSet());
-        if (resto.isEmpty()) return Optional.empty();
-        Optional<Double> r = f.memo("resto6:" + idTec, () -> Optional.ofNullable(Indicadores.puntosPorJornada(f,
-                new Ambito("resto", "", Ambito.Tipo.GRUPO, resto, t.papel().grupo()), Indicadores.Seleccion.de(f.calendario().seisMeses()))));
-        if (r.isEmpty()) return Optional.empty();
-        double nivel = yo.puntosPorJornada(), media = r.get();
-        boolean peor = nivel < media;
-        return Optional.of(new Objetivo(nivel, media, peor ? (nivel + media) / 2 : nivel, !peor));
+        if (t == null || !t.papel().cuentaEnEquipo()) return Optional.empty();
+        return Optional.ofNullable(f.objetivos().get(idTec));
     }
 
     public static String color(Foto f, int idTec, Kpi k, Calendario.Tipo tipo) {
@@ -75,7 +55,7 @@ public final class Referencias {
         record Caso(TecnicoEst t, double r, double ppj, double ppj6) {}
         List<Caso> malos = new ArrayList<>(), buenos = new ArrayList<>();
         for (TecnicoEst t : f.tecnicos().values()) {
-            if (!t.papel().cuentaEnRitmo()) continue;
+            if (!t.papel().cuentaEnEquipo()) continue;
             Kpi k = Indicadores.kpi(f, Indicadores.tecnico(f, t.idTec()), Indicadores.Seleccion.de(p));
             Kpi k6 = seisMeses(f, t.idTec());
             if (k.jornadas() < MIN_JORNADAS_DESTACABLE || k.puntosPorJornada() == null || k6.puntosPorJornada() == null) continue;

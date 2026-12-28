@@ -25,7 +25,7 @@ class RendimientoEstadisticasTest {
         List<TecnicoEst> tecs = new ArrayList<>();
         List<FilaTrabajo> filas = new ArrayList<>();
         for (int t = 1; t <= 12; t++) {
-            tecs.add(new TecnicoEst(t, "Técnico " + t, t <= 2 ? Papel.CRISTAL : Papel.REPARACION));
+            tecs.add(new TecnicoEst(t, "Técnico " + t, Papel.TALLER));
             filas.addAll(Fabrica.baterias(t, desde, hasta, 24));
         }
         assertTrue(filas.size() > 140_000, "filas: " + filas.size());

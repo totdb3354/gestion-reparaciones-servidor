@@ -1,10 +1,12 @@
 package com.reparaciones.servidor.controller;
 
+import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.reparaciones.servidor.dao.BorradorDAO;
 import com.reparaciones.servidor.dao.ComponenteDAO;
 import com.reparaciones.servidor.dao.DificultadPuntosDAO;
 import com.reparaciones.servidor.dao.LogDAO;
 import com.reparaciones.servidor.dao.ReparacionComponenteDAO;
+import com.reparaciones.servidor.dao.PantallaRotaDAO;
 import com.reparaciones.servidor.dao.ReparacionDAO;
 import com.reparaciones.servidor.nsys.AvisoTaller;
 import com.reparaciones.servidor.nsys.TallerDAO;
@@ -56,6 +58,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 })
 class RolesReparacionFormularioTest {
 
+    /** Días que no viene (carga por puntos): sin él, lo que lo use esperaría 30 s a la base. */
+    @MockBean AusenciaDAO ausenciaDao;
+
     private static final String CUERPO_EDITAR =
             "{\"idComNuevo\":101,\"esReutilizadoNuevo\":false,\"observacionNueva\":null,"
             + "\"nNuevas\":1,\"updatedAt\":\"2026-09-16T07:02:00\"}";
@@ -93,6 +98,8 @@ class RolesReparacionFormularioTest {
      *  transacciones va mockeado, como en RolesParametrosPrevisionTest, y el taller también. */
     @MockBean TallerReparaciones taller;
     @MockBean PlatformTransactionManager transactionManager;
+    /** GuardadoReparacion depende de PantallaRotaDAO (cierre de la marca «Pantalla rota»): sin MariaDB va mockeado. */
+    @MockBean PantallaRotaDAO pantallaRotaDao;
 
     private String tecnico()      { return "Bearer " + jwtUtil.generateToken(new UsuarioPrincipal(8, "tecnico_n", "", "TECNICO", 4)); }
     private String supertecnico() { return "Bearer " + jwtUtil.generateToken(new UsuarioPrincipal(7, "tecnico_f", "", "SUPERTECNICO", 3)); }

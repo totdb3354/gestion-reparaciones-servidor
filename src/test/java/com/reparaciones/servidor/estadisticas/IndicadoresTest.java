@@ -14,10 +14,9 @@ class IndicadoresTest {
 
     static final LocalDate LUN = LocalDate.of(2026, 12, 14), MAR = LUN.plusDays(1), SAB = LocalDate.of(2026, 12, 12);
     static final LocalDateTime AHORA = MAR.atTime(20, 0);
-    static final TecnicoEst A = new TecnicoEst(1, "Técnico A", Papel.REPARACION), B = new TecnicoEst(2, "Técnico B", Papel.REPARACION),
-            P = new TecnicoEst(3, "Técnico P", Papel.POSVENTA), Y = new TecnicoEst(4, "Apoyo Y", Papel.APOYO),
-            N = new TecnicoEst(5, "Fuera N", Papel.NO_CUENTA), C = new TecnicoEst(6, "Cristal C", Papel.CRISTAL);
-    static final List<TecnicoEst> TODOS = List.of(A, B, P, Y, N, C);
+    static final TecnicoEst A = new TecnicoEst(1, "Técnico A", Papel.TALLER), B = new TecnicoEst(2, "Técnico B", Papel.TALLER),
+            Y = new TecnicoEst(4, "Apoyo Y", Papel.APOYO), G = new TecnicoEst(6, "Técnico G", Papel.TALLER);
+    static final List<TecnicoEst> TODOS = List.of(A, B, Y, G);
 
     static Indicadores.Seleccion dias(LocalDate desde, LocalDate hasta) { return new Indicadores.Seleccion(desde, hasta, null, null); }
 
@@ -37,7 +36,7 @@ class IndicadoresTest {
     @Test void enElGrupoUnTelefonoQueTocanDosEsUnoPeroCadaUnoSumaSuReparacion() {
         String t = imeiNuevo();
         var f = foto(AHORA, TODOS, List.of(r(1, t, LUN.atTime(10, 0), "bati13"), r(2, t, LUN.atTime(11, 0), "lcdi13")));
-        Kpi g = Indicadores.kpi(f, Indicadores.grupo(f, "reparacion"), dias(LUN, LUN));
+        Kpi g = Indicadores.kpi(f, Indicadores.equipo(f), dias(LUN, LUN));
         assertEquals(1, g.telefonos());
         assertEquals(2.25, g.jornadas(), 1e-9);
         assertEquals(2 / 2.25, g.telPorJornada(), 1e-9);
@@ -55,30 +54,41 @@ class IndicadoresTest {
         assertEquals(1, Indicadores.kpi(f, y, dias(LUN, LUN)).telefonos());
     }
 
-    @Test void laPosventaNoEntraEnElRitmoDelGrupoPeroSiEnElTaller() {
-        var f = foto(AHORA, TODOS, List.of(r(1, imeiNuevo(), LUN.atTime(10, 0), "bati13"), r(3, imeiNuevo(), LUN.atTime(10, 0), "bati13")));
-        Kpi g = Indicadores.kpi(f, Indicadores.grupo(f, "reparacion"), dias(LUN, LUN));
-        assertEquals(1, g.telefonos());
-        assertEquals(1.125, g.jornadas(), 1e-9);
-        Kpi t = Indicadores.kpi(f, Indicadores.taller(), dias(LUN, LUN));
-        assertEquals(2, t.telefonos());
-        assertEquals(2.25, t.jornadas(), 1e-9);
+    @Test void unSoloEquipoTallerConGlassYReparacionJuntos() {
+        var f = foto(AHORA, TODOS, List.of(r(1, imeiNuevo(), LUN.atTime(10, 0), "bati13"),
+                fila('G', 6, imeiNuevo(), LUN.atTime(10, 0), "gi14negra", null),
+                r(4, imeiNuevo(), LUN.atTime(11, 0), "bati13")));
+        Ambito eq = Indicadores.equipo(f);
+        assertEquals("grupo:taller", eq.id());
+        assertEquals("Taller", eq.nombre());
+        assertEquals(Set.of(1, 2, 6), eq.tecnicos());           // el apoyo no
+        Kpi k = Indicadores.kpi(f, eq, dias(LUN, LUN));
+        assertEquals(1.0 + 0.625, k.puntos(), 1e-9);             // la batería del apoyo no entra en el ritmo del equipo
     }
 
-    @Test void unGrupoDeUnaPersonaCuentaComoUnTecnico() {
+    @Test void elEquipoIncluyeAQuienSeFueYUnTecnicoDelTallerEsDelGrupoTaller() {
+        var x = new TecnicoEst(7, "Técnico X", Papel.TALLER, false);
+        var f = foto(AHORA, List.of(A, Y, x), List.of());
+        assertEquals(Set.of(1, 7), Indicadores.equipo(f).tecnicos());
+        assertEquals("taller", Indicadores.tecnico(f, 1).grupo());
+        assertNull(Indicadores.tecnico(f, 4).grupo());
+        assertEquals(Ambito.Tipo.APOYO, Indicadores.tecnico(f, 4).tipo());
+    }
+
+    @Test void unEquipoDeUnaPersonaCuentaComoUnTecnico() {
         String t = imeiNuevo();
-        // Dos cierres de C con más de unionDias (3) de hueco, en días laborables; A cierra en medio y une el teléfono.
+        // Dos cierres de G con más de unionDias (3) de hueco, en días laborables; el apoyo cierra en medio y une el teléfono.
         LocalDate d1 = LocalDate.of(2026, 12, 1), d7 = LocalDate.of(2026, 12, 7);
-        var f = foto(AHORA, TODOS, List.of(fila('G', 6, t, d1.atTime(10, 0), "gi14negra", null),
-                fila('G', 6, t, d7.atTime(10, 0), "gi14negra", null), r(1, t, LocalDate.of(2026, 12, 4).atTime(10, 0), "bati13")));
-        assertEquals(2, Indicadores.kpi(f, Indicadores.grupo(f, "cristal"), dias(d1, d7)).telefonos());   // por técnico, como el programa externo
-        assertEquals(1, Indicadores.kpi(f, Indicadores.taller(), dias(d1, d7)).telefonos());              // por teléfono
+        var f = foto(AHORA, List.of(G, Y), List.of(fila('G', 6, t, d1.atTime(10, 0), "gi14negra", null),
+                fila('G', 6, t, d7.atTime(10, 0), "gi14negra", null), r(4, t, LocalDate.of(2026, 12, 4).atTime(10, 0), "bati13")));
+        assertEquals(2, Indicadores.kpi(f, Indicadores.equipo(f), dias(d1, d7)).telefonos());   // por técnico, como el programa externo
+        assertEquals(1, Indicadores.kpi(f, Indicadores.taller(), dias(d1, d7)).telefonos());    // por teléfono
     }
 
-    @Test void noCuentaNoEntraEnNada() {
-        var f = foto(AHORA, TODOS, List.of(r(5, imeiNuevo(), LUN.atTime(10, 0), "bati13")));
+    @Test void unTecnicoQueNoEstaEnTecnicoSeDescarta() {
+        var f = foto(AHORA, TODOS, List.of(r(9, imeiNuevo(), LUN.atTime(10, 0), "bati13")));
         assertEquals(0, Indicadores.kpi(f, Indicadores.taller(), dias(LUN, LUN)).telefonosTotal());
-        assertEquals(1, f.deNoCuenta().size());
+        assertEquals(Papel.APOYO, f.papel(9));                   // no cuenta en el equipo
     }
 
     @Test void loDeHorasExtraVaAparte() {

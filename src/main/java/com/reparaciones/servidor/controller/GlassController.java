@@ -99,7 +99,9 @@ public class GlassController {
                 .filter(v -> v != null)
                 .map(v -> new PrediccionGlass.VerdeEnModal(v.imei(), v.idTec(), v.tipo(), v.esChasis(), v.conCliente()))
                 .toList();
-        Tecnico t = PrediccionGlass.elegir(tecnicoDao.getAllActivos(), estado.abiertas(), estado.cerradasHoy(), verdes,
+        List<Tecnico> presentes = tecnicoDao.getAllActivos().stream()
+                .filter(t -> !estado.ausentes().contains(t.getIdTec())).toList();   // spec §17: sigue siendo de glass, a mano sí
+        Tecnico t = PrediccionGlass.elegir(presentes, estado.abiertas(), estado.cerradasHoy(), verdes,
                 req.imei(), req.conCliente(), estado.inicioHoy(), id -> estado.horarioDe(id).horasSemana());
         return t == null ? new PrediccionGlassRespuesta(null, null)
                          : new PrediccionGlassRespuesta(t.getIdTec(), t.getNombre());

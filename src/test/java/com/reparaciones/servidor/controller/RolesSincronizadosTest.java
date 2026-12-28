@@ -1,5 +1,6 @@
 package com.reparaciones.servidor.controller;
 
+import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.reparaciones.servidor.UsuariosOperativosTestConfig;
 import com.reparaciones.servidor.pedidos.FilasDAO;
 import com.reparaciones.servidor.pedidos.VistaFilas;
@@ -42,6 +43,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "pedidos.sincronizados.clave=clave-del-plugin-inventada-0000002,corta"
 })
 class RolesSincronizadosTest {
+
+    /** Días que no viene (carga por puntos): sin él, lo que lo use esperaría 30 s a la base. */
+    @MockBean AusenciaDAO ausenciaDao;
 
     private static final String ESCRITURA = "clave-del-plugin-inventada-0000002";
     private static final String SOLO_LECTURA = "clave-solo-lectura-inventada-000001";

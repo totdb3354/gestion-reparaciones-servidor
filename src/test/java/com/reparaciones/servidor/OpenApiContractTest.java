@@ -1,5 +1,7 @@
 package com.reparaciones.servidor;
 
+import org.springframework.boot.test.mock.mockito.MockBean;
+import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -27,8 +29,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 /**
  * Hace de red de seguridad del arranque (el proyecto no tenía test de contexto) y del contrato
  * que consume la app web: levanta el contexto completo de Spring sin tocar la BD —nada consulta
- * al arrancar: el único @Scheduled siempre activo corre a medianoche y las tareas de NSYS (0.9.17) solo
- * existen con nsys.importacion.activa o nsys.historico.activo— y comprueba que /v3/api-docs exige sesión
+ * al arrancar: el único @Scheduled siempre activo corre a medianoche, las tareas de NSYS (0.9.17) solo
+ * existen con nsys.importacion.activa o nsys.historico.activo y la de rendimiento se apaga en los tests con
+ * rendimiento.tarea.activa=false (src/test/resources/config/application.properties)— y comprueba que /v3/api-docs exige sesión
  * y publica las rutas y esquemas de la Task 4. Deja el documento en target/openapi.json para que
  * la web genere de ahí sus tipos TypeScript.
  */
@@ -48,6 +51,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
         "springdoc.api-docs.enabled=true"
 })
 class OpenApiContractTest {
+
+    /** Días que no viene (carga por puntos): sin él, lo que lo use esperaría 30 s a la base. */
+    @MockBean AusenciaDAO ausenciaDao;
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -168,6 +174,19 @@ class OpenApiContractTest {
         assertTrue(paths.has("/api/reparaciones/imei/{imei}/cerrados"), "falta GET /imei/{imei}/cerrados (0.9.8)");
         assertTrue(paths.path("/api/reparaciones/cliente").has("patch"), "falta PATCH /api/reparaciones/cliente (0.9.8)");
         assertTrue(esquemas.has("TrabajoCerrado"), "falta el esquema TrabajoCerrado (0.9.8)");
+        assertTrue(paths.path("/api/usuarios/{idUsu}/papel-estadistica").has("put"), "falta PUT …/papel-estadistica");
+        assertTrue(paths.path("/api/rendimiento/tecnicos").has("get"), "falta GET /api/rendimiento/tecnicos");
+        assertTrue(paths.path("/api/rendimiento/puntos-fila").has("put"), "falta PUT /api/rendimiento/puntos-fila");
+        assertFalse(paths.has("/api/reparaciones/estadisticas/puntos"), "sigue el endpoint de puntos antiguo");
+        assertTrue(esquemas.path("UsuarioVista").path("properties").has("papelEstadistica"));
+        // Días que no viene (spec 2026-12-17-carga-por-puntos §17): GET y PUT, y tres campos sueltos al final de UsuarioVista.
+        assertTrue(paths.path("/api/usuarios/{idUsu}/ausencias").has("get"), "falta GET …/ausencias");
+        assertTrue(paths.path("/api/usuarios/{idUsu}/ausencias").has("put"), "falta PUT …/ausencias");
+        assertCodigos(paths, "/api/usuarios/{idUsu}/ausencias", "get", "200", "404", "409", "422");
+        assertCodigos(paths, "/api/usuarios/{idUsu}/ausencias", "put", "204", "404", "409", "422");
+        assertNoNullable(esquemas, "UsuarioVista", "ausenteHoy");
+        assertNullable(esquemas, "UsuarioVista", "ausenciaDesde", "ausenciaHasta");
+        assertTrue(esquemas.path("CargaTecnicosRespuestaFilaCarga").path("properties").has("puntosCien"));
 
         // Fix tras revisión (spec §5.3): comentario/motivo genuinamente opcionales en los cuerpos
         // de petición, verificado contra el DAO caso a caso (ver task-3-report.md).
@@ -427,6 +446,12 @@ class OpenApiContractTest {
             }
         });
         assertFalse(esquemas.path("EstFilaTecnico").path("properties").path("kpi").has("nullable"), "EstFilaTecnico.kpi no es nullable");
+        // Rendimiento: los parámetros con que se calculó el mes (null si no los tiene); Objetivos sigue sin nulos
+        JsonNode parametros = esquemas.path("VistaTecnicos").path("properties").path("parametros");
+        assertTrue(parametros.path("nullable").asBoolean(false), "VistaTecnicos.parametros nullable");
+        assertEquals("#/components/schemas/VistasRendimientoObjetivos", parametros.path("allOf").path(0).path("$ref").asText());
+        assertTrue(esquemas.path("VistaTecnicos").path("required").toString().contains("\"parametros\""));
+        assertFalse(esquemas.path("VistasRendimientoObjetivos").has("nullable"), "Objetivos no es nullable como componente");
         assertTrue(esquemas.path("EstSerie").path("properties").path("valores").path("items").path("nullable").asBoolean(false),
                 "EstSerie.valores admite null en sus elementos");
         assertNoNullable(esquemas, "RespuestaAsociaciones", "confirmadas", "intercambiadas", "puestas", "yaEstaban", "paraRevisar", "descartadas", "ajenos");
@@ -845,6 +870,29 @@ class OpenApiContractTest {
         JsonNode vista = esquemas.path("UsuarioVista").path("properties");
         assertTrue(vista.has("papelEstadistica"));
         assertFalse(vista.has("esEstadistica"));
+        // un solo equipo (carga por puntos, D12): el grupo es TALLER o APOYO en la vista y en el PUT
+        assertEquals("[\"TALLER\",\"APOYO\"]", vista.path("papelEstadistica").path("enum").toString());
+        assertEquals("[\"TALLER\",\"APOYO\"]", esquemas.path("UsuariosPapelRequest").path("properties").path("papel").path("enum").toString());
+    }
+
+    /** «Pantalla rota» como etiqueta del IMEI (spec 2026-12-23): una sola ruta PUT y el campo en el resumen. */
+    @Test void elContratoPublicaLaPantallaRota() throws Exception {
+        String token = jwtUtil.generateToken(new UsuarioPrincipal(1, "admin", "", "ADMIN", null));
+        var res = mvc.perform(get("/v3/api-docs").header("Authorization", "Bearer " + token)).andReturn().getResponse();
+        assertEquals(200, res.getStatus());
+        JsonNode doc = JSON.readTree(res.getContentAsString());
+        JsonNode paths = doc.get("paths");
+        JsonNode esquemas = doc.path("components").path("schemas");
+        JsonNode ruta = paths.path("/api/reparaciones/asignaciones/{idRep}/pantalla-rota");
+        assertTrue(ruta.has("put"), "falta PUT de la asignación");
+        assertFalse(ruta.has("patch"), "sigue el PATCH del 21/12");
+        assertFalse(ruta.has("get"), "sigue el GET del 21/12");
+        assertFalse(paths.has("/api/reparaciones/{idRep}/pantalla-rota"), "siguen las rutas …/{idRep}/pantalla-rota del 21/12");
+        assertNullable(esquemas, "ReparacionPantallaRotaRequest", "tipo");
+        assertNullable(esquemas, "ReparacionResumen", "pantallaRota");
+        assertEquals("[\"GLASS\",\"ABRIR\"]",
+                esquemas.path("ReparacionResumen").path("properties").path("pantallaRota").path("enum").toString());
+        assertFalse(esquemas.has("ReparacionPantallaRotaVista"), "sigue la vista del 21/12");
     }
 
     @Test void lasRutasRetiradasYaNoExisten() throws Exception {

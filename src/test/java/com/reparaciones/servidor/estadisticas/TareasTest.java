@@ -101,4 +101,61 @@ class TareasTest {
     @Test void piezasDeDosCaracteresOMenosNoCuentan() {
         assertTrue(ev(r("ab", null)).isEmpty());
     }
+
+    // ── Lectura del texto (spec 2026-12-22-calibracion-dias-mezclados §5) ──
+
+    static Evento uno(FilaTrabajo f) { return ev(f).get(0); }
+
+    @Test void elPuertoDeCargaEsSuTarea() {
+        for (String t : List.of("puerto de carga", "cambio puerto carga", "flex de carga"))
+            assertEquals(Tarea.PUERTO_CARGA, uno(r("otroi13", t)).tarea(), t);
+        assertEquals(Tarea.PUERTO_CARGA, uno(r("puerto carga", null)).tarea());     // escrito a mano en vez del código
+    }
+
+    @Test void elPuertoSimNoEsPuertoDeCargaYLaLimpiezaSigueSiendoLavado() {
+        var sim = uno(r("otroi13", "puerto sim"));
+        assertEquals(Tarea.OTRO, sim.tarea());
+        assertEquals("otro: puerto sim", sim.detalle());
+        assertEquals("otro: puerto esim roto", uno(r("otroi13", "puerto esim roto")).detalle());
+        assertEquals("lavado/limpieza", uno(r("otroi13", "limpieza puerto carga")).detalle());
+    }
+
+    @Test void elPuertoSimConPalabrasIntermediasTampocoEsPuertoDeCarga() {
+        // «puerto de la sim» / «puerto tarjeta sim» siguen siendo un otro, no la tarea puerto de carga
+        for (String t : List.of("puerto de la sim", "puerto tarjeta sim", "puerto para sim", "puerto de sim")) {
+            assertEquals(Tarea.OTRO, uno(r("otroi13", t)).tarea(), t);
+        }
+        assertEquals(Tarea.PUERTO_CARGA, uno(r("otroi13", "puerto de carga")).tarea());
+    }
+
+    @Test void elVibradorEsUnOtro() {
+        for (String t : List.of("vibrador", "taptic engine")) {
+            var e = uno(r("otroi13", t));
+            assertEquals(Tarea.OTRO, e.tarea(), t);
+            assertEquals("vibrador", e.detalle(), t);
+        }
+        assertEquals("flex", uno(r("otroi13", "flex vibrador")).detalle());      // gana la regla de antes
+    }
+
+    @Test void laCamaraEsSuTareaSalvoLaLente() {
+        for (String t : List.of("camara frontal", "cam frontal", "flex camara", "camaras face id calibracion"))
+            assertEquals(Tarea.CAMARA, uno(r("otroi13", t)).tarea(), t);
+        assertEquals("lente camara", uno(r("otroi13", "lente camara")).detalle());
+        assertEquals("lavado/limpieza", uno(r("otroi13", "Lavado cámara")).detalle());
+    }
+
+    @Test void lasFaltasDeAbrirYCerrarSeReconocen() {
+        assertEquals(Tarea.CERRAR, uno(r("otroi13", "cerar")).tarea());
+        assertEquals(Tarea.CERRAR, uno(r("otroi13", "cerrrar")).tarea());
+        assertEquals(Tarea.ABRIR, uno(r("otroi13", "abri")).tarea());
+        assertEquals(Tarea.ABRIR_CERRAR, uno(r("otroi13", "abrirr y cerar")).tarea());
+        assertEquals(Tarea.CERRAR, uno(g("otroi14", "cerar")).tarea());                 // también en glass
+        for (String t : List.of("fabricante", "encerar", "cerrado", "abrillantar"))      // solo al principio de palabra
+            assertEquals("otro: " + t, uno(r("otroi13", t)).detalle(), t);
+    }
+
+    @Test void enGlassUnOtroConPuertoOCamaraSigueSiendoRefurbish() {
+        assertEquals(Tarea.OTRO_REFURBISH, uno(g("otroi14", "puerto de carga")).tarea());
+        assertEquals(Tarea.OTRO_REFURBISH, uno(g("otroi14", "camara")).tarea());
+    }
 }
