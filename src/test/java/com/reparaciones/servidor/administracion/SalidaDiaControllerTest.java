@@ -136,9 +136,11 @@ class SalidaDiaControllerTest {
                 .andExpect(jsonPath("$.dias[2].fecha").value("2026-12-30"))
                 .andExpect(jsonPath("$.dias[2].entrada").value("15:00"))
                 .andExpect(jsonPath("$.dias[3].fecha").value("2027-01-04"))   // sin el 31/12 (no viene), el 01/01 ni el finde
+                .andExpect(jsonPath("$.dias[-1].fecha").value("2027-01-28"))   // el último, hoy + 31
                 .andExpect(jsonPath("$.marcadas[0].salida").value("18:00"))
                 .andExpect(jsonPath("$.marcadas[0].por").value("Responsable"))
                 .andExpect(jsonPath("$.saltados", hasSize(0)));
+        verify(ausenciaDao).deTecnico(21, HOY, HOY.plusDays(31));
     }
 
     @Test void siHoyNoTieneFranjaLaEntradaYLaSalidaDeHoyVanANull() throws Exception {
@@ -160,6 +162,23 @@ class SalidaDiaControllerTest {
         verify(ausenciaDao).cambiarSalidas(21,
                 List.of(LocalDate.of(2026, 12, 28), LocalDate.of(2026, 12, 29), LocalDate.of(2027, 1, 4)), t("13:00"), List.of(), 1);
         verify(logDao).insertar(1, "SALIDA_DIA", "Salida de Técnico A: 13:00 el 28/12, 29/12, 04/01 (3 días)");
+    }
+
+    @Test void unaSalidaEnUnCuartoDeHoraSeGuarda() throws Exception {
+        mvc.perform(put("/api/tecnicos/21/salidas").header("Authorization", rendimiento()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"salida\":\"18:15\"}")).andExpect(status().isOk());
+        verify(ausenciaDao).cambiarSalidas(21, List.of(HOY), t("18:15"), List.of(), 1);
+        verify(logDao).insertar(1, "SALIDA_DIA", "Salida de Técnico A: 18:15 el 28/12 (1 día)");
+    }
+
+    /** Las 6:00 pasan la regla de la hora; como hoy entra a las 8:30, el día se salta. */
+    @Test void lasSeisEsLaPrimeraSalidaQueSeAcepta() throws Exception {
+        mvc.perform(put("/api/tecnicos/21/salidas").header("Authorization", rendimiento()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"salida\":\"06:00\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.saltados[0].fecha").value("2026-12-28"))
+                .andExpect(jsonPath("$.saltados[0].entrada").value("08:30"));
+        verify(ausenciaDao, never()).cambiarSalidas(anyInt(), any(), any(), any(), anyInt());
     }
 
     @Test void marcarLeeDeHoyAHastaYLaVistaLasMarcadasDeUnAnyo() throws Exception {
@@ -216,16 +235,18 @@ class SalidaDiaControllerTest {
                 LocalDate.of(2026, 12, 29), new Salidas.Marca(t("18:00"), "R"))));
         mvc.perform(put("/api/tecnicos/21/salidas").header("Authorization", rendimiento()).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"quitar\":[\"2026-12-29\",\"2026-12-30\"]}")).andExpect(status().isOk());
+        verify(ausenciaDao).salidasDe(21, LocalDate.of(2026, 12, 29), LocalDate.of(2026, 12, 30));   // del primero al último pedido
         verify(ausenciaDao).cambiarSalidas(21, List.of(), null, List.of(LocalDate.of(2026, 12, 29)), 1);
         verify(logDao).insertar(1, "SALIDA_DIA", "Salida de Técnico A: quitada el 29/12");
     }
 
     @Test void reglasDel422SinEscribir() throws Exception {
-        String hora = "La salida va en punto o y media, de 6:00 a 21:00.", hasta = "«Hasta» tiene que ser de hoy a 31 días.";
+        String hora = "La salida va en cuartos de hora, de 6:00 a 21:00.", hasta = "«Hasta» tiene que ser de hoy a 31 días.";
         for (String[] caso : new String[][] {
                 { "{}", "Falta la salida o los días a quitar." },
                 { "{\"salida\":\"18:00\",\"quitar\":[\"2026-12-29\"]}", "O una salida o días a quitar, no las dos cosas." },
-                { "{\"salida\":\"18:15\"}", hora },                              // no en punto ni y media
+                { "{\"salida\":\"18:10\"}", hora },                              // no es un cuarto de hora
+                { "{\"salida\":\"05:45\"}", hora },                              // antes de las 6:00
                 { "{\"salida\":\"21:30\"}", hora },                              // pasa de las 21:00
                 { "{\"salida\":\"18:00\",\"hasta\":\"2026-12-27\"}", hasta },    // antes de hoy
                 { "{\"salida\":\"18:00\",\"hasta\":\"2027-01-29\"}", hasta },    // más de 31 días

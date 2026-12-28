@@ -27,8 +27,8 @@ public final class Salidas {
     public static final LocalTime PRIMERA = LocalTime.of(6, 0), ULTIMA = LocalTime.of(21, 0);
     /** Hasta cuántos días después de hoy se puede marcar con «Hasta el…». */
     public static final int MAX_DIAS = 31;
-    private static final Pattern EN_PUNTO_O_Y_MEDIA = Pattern.compile("([01]\\d|2[0-3]):(00|30)");
-    static final String MSG_SALIDA = "La salida va en punto o y media, de 6:00 a 21:00.";
+    private static final Pattern CUARTO_DE_HORA = Pattern.compile("([01]\\d|2[0-3]):(00|15|30|45)");
+    static final String MSG_SALIDA = "La salida va en cuartos de hora, de 6:00 a 21:00.";
 
     /** Una salida guardada: la hora y el nombre de quien la marcó (null si esa persona ya no existe). */
     public record Marca(LocalTime salida, String por) {}
@@ -91,9 +91,9 @@ public final class Salidas {
         return new Plan(poner, quitar, saltados);
     }
 
-    /** «18:00» → 18:00. 422 si no va en punto o y media, o queda fuera de 6:00-21:00. */
+    /** «18:00» → 18:00. 422 si no va en cuartos de hora (como el horario), o queda fuera de 6:00-21:00. */
     public static LocalTime leerSalida(String texto) {
-        if (texto == null || !EN_PUNTO_O_Y_MEDIA.matcher(texto).matches()) throw ValidacionUsuarios.regla(MSG_SALIDA);
+        if (texto == null || !CUARTO_DE_HORA.matcher(texto).matches()) throw ValidacionUsuarios.regla(MSG_SALIDA);
         LocalTime s = LocalTime.parse(texto);
         if (s.isBefore(PRIMERA) || s.isAfter(ULTIMA)) throw ValidacionUsuarios.regla(MSG_SALIDA);
         return s;

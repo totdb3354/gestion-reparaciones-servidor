@@ -105,11 +105,14 @@ class SalidasTest {
         assertEquals(List.of(new Salidas.Salto(LocalDate.of(2026, 12, 30), t("15:00"))), salta.saltados());
     }
 
-    @Test void leerSalidaSoloEnPuntoOYMediaDe6A21() {
+    @Test void leerSalidaSoloEnCuartosDeHoraDe6A21() {
         assertEquals(t("18:00"), Salidas.leerSalida("18:00"));
         assertEquals(t("06:00"), Salidas.leerSalida("06:00"));
         assertEquals(t("21:00"), Salidas.leerSalida("21:00"));
-        for (String mal : List.of("18:15", "5:30", "05:30", "21:30", "8:00", "abc", ""))
+        assertEquals(t("18:15"), Salidas.leerSalida("18:15"));
+        assertEquals(t("06:15"), Salidas.leerSalida("06:15"));
+        assertEquals(t("14:45"), Salidas.leerSalida("14:45"));
+        for (String mal : List.of("18:10", "5:30", "05:45", "21:15", "21:30", "8:00", "abc", ""))
             assertEquals(422, assertThrows(ResponseStatusException.class, () -> Salidas.leerSalida(mal)).getStatusCode().value(), mal);
         assertEquals(422, assertThrows(ResponseStatusException.class, () -> Salidas.leerSalida(null)).getStatusCode().value());
     }
