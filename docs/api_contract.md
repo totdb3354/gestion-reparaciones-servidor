@@ -438,6 +438,33 @@ estadísticas de la 1.15.0.
 - `GET /api/reparaciones/carga-tecnicos`: LOGISTICA o RENDIMIENTO; los porcentajes van en puntos; los campos `puntos*`,
   `objetivoDia` y `usaMediana` solo llegan con RENDIMIENTO y nunca para quien está `ausente` (`ausente: true` lleva los
   porcentajes a 0). Si no hay nivel ni mediana, vuelven los porcentajes de antes.
+  - `salidaHoy` (`"18:00"`) y `salidaHoyPor` (1.20.0): la salida marcada para hoy y quién la marcó. `horasHoy` y los
+    porcentajes ya van con ella. Los dos son `null` si no hay salida, si está `ausente`, si hoy no trabaja según su horario
+    o si la salida no es posterior a su entrada de hoy; `salidaHoyPor` también lo es si esa persona ya no existe. Si falla la
+    lectura de las salidas, el panel sale con el horario de cada uno.
+  - `hechoPorTarea` (1.20.0): lo guardado hoy por pieza o tarea, `[{ tarea, cantidad, detalle }]`, en un orden fijo y sin
+    líneas a 0; en `pedidos` solo cuentan los IMEI con cliente. `detalle` solo va en «Otro» (`"altavoz, lavado/limpieza"`)
+    y es `null` si no hay ninguno conocido; el texto libre que no se reconoce no sale. `[]` = hoy no ha guardado nada en ese
+    alcance; `null` = no se pudo contar (falló la carga en puntos). Quien está `ausente` lleva los suyos.
+  - Estos tres campos llegan a todos los que ven el panel, también sin RENDIMIENTO.
+- `GET /api/tecnicos/{idTec}/salidas` (1.20.0; ADMIN o RENDIMIENTO): `{ hoy, entradaHoy, salidaNormalHoy, dias, marcadas,
+  saltados }`. `entradaHoy` y `salidaNormalHoy` son las de su horario (`null` si hoy no trabaja según él); `dias` = sus días
+  laborables de hoy a 31 días (`{ fecha, entrada, salidaNormal }`: de lunes a viernes, sin festivos, días que no trabaja ni
+  días que no viene); `marcadas` = las salidas guardadas de hoy en adelante, hasta un año (`{ fecha, salida, por }`, `por`
+  `null` si esa persona ya no existe); `saltados` va vacío. `404` «No existe ese técnico o no está activo.».
+- `PUT /api/tecnicos/{idTec}/salidas` (1.20.0; ADMIN o RENDIMIENTO): `{ "salida": "18:00", "hasta": "AAAA-MM-DD" }` marca sus
+  días laborables de hoy a `hasta` (sin `hasta`, solo hoy); `{ "quitar": [fechas] }` quita esos días (los que no tienen
+  salida se ignoran). `200` con lo mismo que el `GET`; al marcar, `saltados` trae los días que no se marcaron porque la
+  salida no es posterior a su entrada (`{ fecha, entrada }`), que conservan la que tuvieran. Una salida igual a la normal de
+  un día no se guarda: borra la que hubiera.
+  - `404` como el `GET`. `422`, sin escribir nada: «Falta la salida o los días a quitar.»; «O una salida o días a quitar, no
+    las dos cosas.»; «La salida va en cuartos de hora, de 6:00 a 21:00.»; ««Hasta» tiene que ser de hoy a 31 días.»; «Falta
+    una fecha.»; «Solo se pueden quitar días de hoy en adelante.».
+  - Su salida normal de hoy vale aunque no cumpla la regla de la hora (es volver a lo normal), salvo que algún día
+    laborable hasta `hasta` tenga otra salida normal: entonces, `422`.
+  - Las salidas y su registro (`SALIDA_DIA`, «Salida de X: 18:00 el dd/MM, dd/MM (2 días); quitada el dd/MM») van en una
+    transacción READ COMMITTED; si no cambia nada, no hay registro. No rehace ningún mes ni toca el reparto automático de
+    glass. Como toda escritura de `/api/tecnicos` que termina bien, avisa en directo para que los paneles se refresquen.
 - Registro sin petición (tarea de cada hora): `CALIBRACION_PUNTOS` (una vez al mes) e `IGUALACION_GLASS` (R, G, factor y
   días). Cada intento de escribir en la tabla de puntos (aunque falle a medias o no guarde nada) avisa a la foto de las
   estadísticas (1.15.0), que lee la misma tabla, y rehace el mes; como el `PUT /puntos-fila`.
