@@ -1,16 +1,22 @@
 package com.reparaciones.servidor.dao;
 
+import com.reparaciones.servidor.administracion.Salidas;
 import com.reparaciones.servidor.util.Jornada;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.Date;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Time;
 import java.sql.Timestamp;
 import java.time.*;
 import java.util.*;
 
-/** Tabla Ausencia: días enteros que no viene un técnico (spec 2026-12-17-carga-por-puntos §17). */
+/** Tabla Ausencia: días enteros que no viene un técnico (spec 2026-12-17-carga-por-puntos §17). Y tabla Salida_dia: la
+ *  salida de un día distinta de la de su horario (spec 2026-12-28-salida-del-dia; van aquí porque la carga del panel ya
+ *  depende de este DAO). */
 @Repository
 public class AusenciaDAO {
 
@@ -98,6 +104,41 @@ public class AusenciaDAO {
                     out.merge(t.toLocalDate(), t.toLocalTime(), (a, b) -> a.isBefore(b) ? a : b);
                 }, idTec, inicio(desde), inicio(hasta.plusDays(1)));
         return out;
+    }
+
+    // ── Salida_dia («Sale hoy a las…», spec 2026-12-28-salida-del-dia) ─────────────────────────────────────────────
+
+    static final String SQL_SALIDAS = "SELECT s.ID_TEC, s.FECHA, s.SALIDA, u.NOMBRE FROM Salida_dia s"
+            + " LEFT JOIN Usuario u ON u.ID_USU = s.CREADO_POR";
+
+    private static Salidas.Marca marca(ResultSet rs) throws SQLException {
+        return new Salidas.Marca(rs.getTime("SALIDA").toLocalTime(), rs.getString("NOMBRE"));
+    }
+
+    /** Salidas marcadas para ese día, por técnico. */
+    public Map<Integer, Salidas.Marca> salidasEl(LocalDate dia) {
+        Map<Integer, Salidas.Marca> out = new HashMap<>();
+        jdbc.query(SQL_SALIDAS + " WHERE s.FECHA = ?", rs -> { out.put(rs.getInt("ID_TEC"), marca(rs)); }, Date.valueOf(dia));
+        return out;
+    }
+
+    /** Salidas marcadas de un técnico en el rango (los dos días incluidos), por fecha. */
+    public Map<LocalDate, Salidas.Marca> salidasDe(int idTec, LocalDate desde, LocalDate hasta) {
+        Map<LocalDate, Salidas.Marca> out = new TreeMap<>();
+        jdbc.query(SQL_SALIDAS + " WHERE s.ID_TEC = ? AND s.FECHA BETWEEN ? AND ?",
+                rs -> { out.put(rs.getDate("FECHA").toLocalDate(), marca(rs)); }, idTec, Date.valueOf(desde), Date.valueOf(hasta));
+        return out;
+    }
+
+    /** Pone (o sustituye) la salida en esos días y borra la de los otros, todo o nada. */
+    @Transactional
+    public void cambiarSalidas(int idTec, Collection<LocalDate> poner, LocalTime salida, Collection<LocalDate> quitar, int idUsu) {
+        for (LocalDate d : poner)
+            jdbc.update("INSERT INTO Salida_dia (ID_TEC, FECHA, SALIDA, CREADO_POR) VALUES (?, ?, ?, ?)"
+                    + " ON DUPLICATE KEY UPDATE SALIDA = VALUES(SALIDA), CREADO_POR = VALUES(CREADO_POR), CREADO_AT = CURRENT_TIMESTAMP",
+                    idTec, Date.valueOf(d), Time.valueOf(salida), idUsu);
+        for (LocalDate d : quitar)
+            jdbc.update("DELETE FROM Salida_dia WHERE ID_TEC = ? AND FECHA = ?", idTec, Date.valueOf(d));
     }
 
     public String nombre(int idTec) {
