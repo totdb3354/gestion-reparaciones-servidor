@@ -2,6 +2,7 @@ package com.reparaciones.servidor.rendimiento;
 
 import com.reparaciones.servidor.estadisticas.Evento;
 import com.reparaciones.servidor.estadisticas.Tarea;
+import com.reparaciones.servidor.model.CargaTecnicosRespuesta.TareaHecha;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
@@ -97,5 +98,31 @@ class CargaPuntosTest {
         assertEquals(0, m.get(1).pctHecho(), 1e-9);
         assertEquals(1.0, m.get(1).hecho(), 1e-9);
         assertEquals(0, m.get(2).hecho(), 1e-9);
+    }
+
+    static Evento t(int tec, String imei, LocalDateTime cuando, Tarea tarea) {
+        return new Evento(tec, imei, cuando, tarea, null, "x", 'R', null, null, null, false, 0);
+    }
+
+    /** 1.20.0 (spec 2026-12-28-salida-del-dia §8.2.3): lo hecho hoy por pieza o tarea, en la misma pasada que los puntos. */
+    @Test void loHechoHoyPorPiezaOTareaPorTecnicoYAlcance() {
+        var ev = List.of(
+                t(1, A, HOY.atTime(9, 0), Tarea.BATERIA),
+                t(1, A, HOY.atTime(9, 5), Tarea.CHASIS),
+                t(1, B, HOY.atTime(10, 0), Tarea.BATERIA),
+                t(1, C, HOY.minusDays(1).atTime(10, 0), Tarea.PANTALLA),   // ayer: no cuenta
+                t(2, A, HOY.atTime(11, 0), Tarea.GLASS),                    // otro técnico
+                t(3, A, HOY.atTime(11, 0), Tarea.GLASS));                   // no está en el panel (inactivo)
+        var total = CargaPuntos.calcular(HOY, ev, List.of(), EST, Map.of(1, 18.0, 2, 18.0), null);
+        assertEquals(List.of(new TareaHecha("Batería", 2, null), new TareaHecha("Chasis", 1, null)), total.get(1).tareas());
+        assertEquals(List.of(new TareaHecha("Glass", 1, null)), total.get(2).tareas());
+        assertFalse(total.containsKey(3));
+        var pedidos = CargaPuntos.calcular(HOY, ev, List.of(), EST, Map.of(1, 18.0, 2, 18.0), Set.of(B)::contains);
+        assertEquals(List.of(new TareaHecha("Batería", 1, null)), pedidos.get(1).tareas());   // solo el IMEI con cliente
+        assertEquals(List.of(), pedidos.get(2).tareas());
+    }
+
+    @Test void laFilaDeSeisArgumentosVaSinRecuentos() {
+        assertEquals(List.of(), new CargaPuntos.Fila(1, 0, 0, 18.0, 0, 0).tareas());
     }
 }

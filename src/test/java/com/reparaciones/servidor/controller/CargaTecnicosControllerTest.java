@@ -412,4 +412,48 @@ class CargaTecnicosControllerTest {
                 .andExpect(jsonPath("$.total[1].horasHoy").value(6.0))
                 .andExpect(jsonPath("$.total[1].salidaHoy", nullValue()));
     }
+
+    /** 1.20.0 (spec 2026-12-28-salida-del-dia §8.2): lo hecho hoy por pieza o tarea, en cada alcance lo suyo. */
+    private void mockearPuntosConTareas() {
+        var bat3 = new com.reparaciones.servidor.model.CargaTecnicosRespuesta.TareaHecha("Batería", 3, null);
+        var cha1 = new com.reparaciones.servidor.model.CargaTecnicosRespuesta.TareaHecha("Chasis", 1, null);
+        var bat2 = new com.reparaciones.servidor.model.CargaTecnicosRespuesta.TareaHecha("Batería", 2, null);
+        var total1 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(1, 9.0, 3.0, 18.0, 50.0, 16.6667, List.of(bat3, cha1));
+        var pedidos1 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(1, 5.0, 1.0, 18.0, 27.7778, 5.5556, List.of(bat2));
+        var fila2 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(2, 0, 0, 16.0, 0, 0, List.of());
+        when(rendimiento.cargaDeHoy(any(), any(), any())).thenReturn(new com.reparaciones.servidor.rendimiento.RendimientoService.CargaHoy(
+                java.util.Map.of(1, total1, 2, fila2), java.util.Map.of(1, pedidos1, 2, fila2),
+                java.util.Map.of(), java.util.Map.of()));
+    }
+
+    /** Son recuentos, no puntos: LOGÍSTICA (aquí, el supertécnico) los ve, sin puntos. */
+    @Test void logisticaVeLoHechoHoyPorPiezaOTareaDeCadaAlcanceSinPuntos() throws Exception {
+        mockearTecnicosActivos();
+        when(dao.getAsignaciones(any())).thenReturn(List.of());
+        mockearPuntosConTareas();
+        mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", supertecnico()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total[0].idTec").value(1))
+                .andExpect(jsonPath("$.total[0].hechoPorTarea", org.hamcrest.Matchers.hasSize(2)))
+                .andExpect(jsonPath("$.total[0].hechoPorTarea[0].tarea").value("Batería"))
+                .andExpect(jsonPath("$.total[0].hechoPorTarea[0].cantidad").value(3))
+                .andExpect(jsonPath("$.total[0].hechoPorTarea[0].detalle", nullValue()))
+                .andExpect(jsonPath("$.total[0].hechoPorTarea[1].tarea").value("Chasis"))
+                .andExpect(jsonPath("$.pedidos[0].hechoPorTarea", org.hamcrest.Matchers.hasSize(1)))
+                .andExpect(jsonPath("$.pedidos[0].hechoPorTarea[0].cantidad").value(2))
+                .andExpect(jsonPath("$.total[1].hechoPorTarea", org.hamcrest.Matchers.hasSize(0)))
+                .andExpect(jsonPath("$.total[0].puntosHecho", nullValue()));
+    }
+
+    /** D12: si la carga en puntos falla, no hay recuentos (null, no []); lo pendiente sigue saliendo de las asignaciones. */
+    @Test void siLosPuntosFallanNoHayRecuentosDeHoy() throws Exception {
+        mockearTecnicosActivos();
+        when(dao.getAsignaciones(any())).thenReturn(List.of(asig("A1", 1, null)));
+        when(rendimiento.cargaDeHoy(any(), any(), any())).thenThrow(new RuntimeException("sin base"));
+        mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total[0].hechoPorTarea", nullValue()))
+                .andExpect(jsonPath("$.pedidos[0].hechoPorTarea", nullValue()))
+                .andExpect(jsonPath("$.total[0].pendiente.normales").value(1));
+    }
 }

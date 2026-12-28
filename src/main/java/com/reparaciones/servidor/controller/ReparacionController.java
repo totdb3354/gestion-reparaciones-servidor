@@ -170,7 +170,9 @@ public class ReparacionController {
     }
 
     /** Una fila por técnico ACTIVO, con ceros para quien no aparezca en el mapa, cada una con sus horas de hoy (1.11.0). El
-     *  desglose (recuentos del tooltip) sale siempre de las asignaciones; los % salen de los puntos si los hay. */
+     *  desglose por tipo de asignación (lo pendiente de la burbuja) sale siempre de las asignaciones; lo hecho hoy por pieza
+     *  o tarea, de la carga en puntos (null si falló, spec 2026-12-28-salida-del-dia §8.2); los % salen de los puntos si los
+     *  hay. */
     private List<CargaTecnicosRespuesta.FilaCarga> filas(Map<Integer, CargaTecnicos.DiaTecnico> mapa,
                                                           Map<Integer, CargaPuntos.Fila> enPuntos,
                                                           RendimientoService.CargaHoy carga, boolean verPuntos,
@@ -197,7 +199,9 @@ public class ReparacionController {
                             conPuntos ? carga.objetivoDia().get(t.getIdTec()) : null,
                             conPuntos ? (nivel == null || nivel.usaMediana()) : null, ausente,
                             salida == null ? null : salida.salida().format(Salidas.HM),
-                            salida == null ? null : salida.por());
+                            salida == null ? null : salida.por(),
+                            // para todos los roles: son recuentos, no puntos (D9); null si la carga en puntos falló (D12)
+                            p == null ? null : p.tareas());
                 })
                 .toList();
     }

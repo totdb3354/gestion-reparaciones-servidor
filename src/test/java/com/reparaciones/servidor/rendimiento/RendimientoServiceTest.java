@@ -9,6 +9,7 @@ import com.reparaciones.servidor.estadisticas.Evento;
 import com.reparaciones.servidor.estadisticas.FilaTrabajo;
 import com.reparaciones.servidor.estadisticas.Tarea;
 import com.reparaciones.servidor.estadisticas.Valores;
+import com.reparaciones.servidor.model.CargaTecnicosRespuesta.TareaHecha;
 import com.reparaciones.servidor.model.Tecnico;
 import com.reparaciones.servidor.pedidos.CalendarioLaboral;
 import com.reparaciones.servidor.util.Jornada;
@@ -347,6 +348,10 @@ class RendimientoServiceTest {
         assertEquals(0, c.pedidos().get(1).pendiente(), 1e-9);  // la abierta no
         assertEquals(15.0 * 9 / 8, c.total().get(2).cien(), 1e-9);
         assertFalse(c.objetivoDia().containsKey(2));
+        // 1.20.0: de punta a punta, la fila «bati13» de hoy es «1 Batería» en los dos alcances (su IMEI tiene cliente)
+        assertEquals(List.of(new TareaHecha("Batería", 1, null)), t1.tareas());
+        assertEquals(List.of(new TareaHecha("Batería", 1, null)), c.pedidos().get(1).tareas());
+        assertEquals(List.of(), c.total().get(2).tareas());
     }
 
     @Test void sinObjetivoElCienEsSuNivelYConObjetivoEsElObjetivo() {
