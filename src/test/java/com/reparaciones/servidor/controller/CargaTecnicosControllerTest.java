@@ -1,5 +1,6 @@
 package com.reparaciones.servidor.controller;
 
+import com.reparaciones.servidor.administracion.Salidas;
 import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.reparaciones.servidor.dao.ReparacionDAO;
 import com.reparaciones.servidor.dao.TecnicoDAO;
@@ -8,6 +9,7 @@ import com.reparaciones.servidor.model.Tecnico;
 import com.reparaciones.servidor.security.JwtUtil;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
 import com.reparaciones.servidor.service.CargaTecnicos;
+import com.reparaciones.servidor.util.Horario;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -20,8 +22,12 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.sql.Timestamp;
 import java.time.DayOfWeek;
+import java.time.LocalTime;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import static org.hamcrest.Matchers.closeTo;
 import static org.hamcrest.Matchers.everyItem;
@@ -347,5 +353,62 @@ class CargaTecnicosControllerTest {
         mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", admin()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total[?(@.idTec == 1)].puntosHecho").value(org.hamcrest.Matchers.contains((Object) null)));
+    }
+
+    /** 1.20.0: T2 trabaja de 8:30 a 14:30 TODOS los días; hoy sale a las 18:00 → 9 h hoy, y su % va sobre 9 h. */
+    private void t2DeOchoYMediaADosYMedia() {
+        mockearTecnicosActivos();
+        Map<DayOfWeek, Horario.Franja> todos = new EnumMap<>(DayOfWeek.class);
+        for (DayOfWeek d : DayOfWeek.values()) todos.put(d, new Horario.Franja(LocalTime.of(8, 30), LocalTime.of(14, 30)));
+        when(horarioDao.vigentes(any())).thenReturn(Map.of(2, new Horario(todos, true)));
+        when(dao.getAsignaciones(null)).thenReturn(List.of(asig("A_1", 2, "CLI")));
+        when(dao.getAsignacionesCompletadasHoy(any(Timestamp.class))).thenReturn(List.of());
+    }
+
+    @Test void conSalidaDeHoyLasHorasSonLasDeEsaSalida() throws Exception {
+        t2DeOchoYMediaADosYMedia();
+        when(ausenciaDao.salidasEl(any())).thenReturn(Map.of(2, new Salidas.Marca(LocalTime.of(18, 0), "Responsable")));
+
+        mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", supertecnico()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total[1].idTec").value(2))
+                .andExpect(jsonPath("$.total[1].horasHoy").value(9.0))
+                .andExpect(jsonPath("$.total[1].salidaHoy").value("18:00"))
+                .andExpect(jsonPath("$.total[1].salidaHoyPor").value("Responsable"))
+                .andExpect(jsonPath("$.pedidos[1].salidaHoy").value("18:00"))
+                .andExpect(jsonPath("$.total[1].pctPendiente", closeTo(5.0 * 9 / 9, 1e-6)))
+                .andExpect(jsonPath("$.total[0].salidaHoy", nullValue()));
+    }
+
+    @Test void unaSalidaQueNoEsPosteriorALaEntradaSeIgnora() throws Exception {
+        t2DeOchoYMediaADosYMedia();
+        when(ausenciaDao.salidasEl(any())).thenReturn(Map.of(2, new Salidas.Marca(LocalTime.of(8, 0), "Responsable")));
+
+        mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", supertecnico()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total[1].horasHoy").value(6.0))
+                .andExpect(jsonPath("$.total[1].salidaHoy", nullValue()))
+                .andExpect(jsonPath("$.total[1].salidaHoyPor", nullValue()));
+    }
+
+    @Test void siHoyNoVieneLaSalidaNoCuenta() throws Exception {
+        t2DeOchoYMediaADosYMedia();
+        when(ausenciaDao.ausentesEl(any())).thenReturn(Set.of(2));
+        when(ausenciaDao.salidasEl(any())).thenReturn(Map.of(2, new Salidas.Marca(LocalTime.of(18, 0), "Responsable")));
+
+        mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", supertecnico()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total[1].ausente").value(true))
+                .andExpect(jsonPath("$.total[1].horasHoy").value(6.0))
+                .andExpect(jsonPath("$.total[1].salidaHoy", nullValue()));
+    }
+
+    @Test void siFallaLaConsultaDeSalidasSeSigueConElHorario() throws Exception {
+        t2DeOchoYMediaADosYMedia();
+        when(ausenciaDao.salidasEl(any())).thenThrow(new RuntimeException("sin base"));
+
+        mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", supertecnico()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total[1].horasHoy").value(6.0));
     }
 }

@@ -1,5 +1,6 @@
 package com.reparaciones.servidor.service;
 
+import com.reparaciones.servidor.administracion.Salidas;
 import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.reparaciones.servidor.dao.HorarioDAO;
 import com.reparaciones.servidor.dao.ReparacionDAO;
@@ -13,6 +14,7 @@ import org.springframework.stereotype.Component;
 
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -44,11 +46,26 @@ public class CargaAsignacionesService {
     /** Abiertas (las tres categorías) + completadas hoy; cerradasHoy vacío si esa consulta falla. inicioHoy: el corte
      *  de las completadas hoy en la zona de la JVM, para saber qué «por cerrar» se marcó hoy (spec 2026-11-16 §2).
      *  horarios: el de hoy de cada técnico con periodos (1.11.0); vacío si esa consulta falla (todos con el del taller).
-     *  ausentes: quién no viene hoy (spec §17); vacío si esa consulta falla. */
+     *  ausentes: quién no viene hoy (spec §17); vacío si esa consulta falla. salidas: la salida marcada hoy de cada uno
+     *  («Sale hoy a las…», 1.20.0); vacío si esa consulta falla. Solo las usa la carga del panel ({@link #horasHoy}); la
+     *  glass automática sigue con {@link #horarioDe} (D1). */
     public record Estado(List<ReparacionResumen> abiertas, List<ReparacionResumen> cerradasHoy, LocalDateTime inicioHoy,
-                         Map<Integer, Horario> horarios, Set<Integer> ausentes) {
+                         Map<Integer, Horario> horarios, Set<Integer> ausentes, Map<Integer, Salidas.Marca> salidas) {
         public Horario horarioDe(int idTec) {
             return horarios.getOrDefault(idTec, Horario.TALLER);
+        }
+
+        /** La salida marcada hoy si vale (spec 2026-12-28 §4): no es ausente y es posterior a su entrada de hoy. null si no. */
+        public Salidas.Marca salidaHoy(int idTec, DayOfWeek dia) {
+            Salidas.Marca m = salidas.get(idTec);
+            if (m == null || ausentes.contains(idTec)) return null;
+            return Salidas.queVale(horarioDe(idTec), dia, m.salida()) == null ? null : m;
+        }
+
+        /** Horas de hoy para el panel de carga: con la salida marcada si vale; si no, las de su horario. */
+        public double horasHoy(int idTec, DayOfWeek dia) {
+            Salidas.Marca m = salidaHoy(idTec, dia);
+            return Salidas.horas(horarioDe(idTec), dia, m == null ? null : m.salida());
         }
     }
 
@@ -89,6 +106,14 @@ public class CargaAsignacionesService {
             log.warn("AusenciaDAO.ausentesEl() falló; la carga sale sin los días que no viene", e);
             ausentes = Set.of();
         }
-        return new Estado(abiertas, cerradasHoy, corte.toLocalDateTime(), horarios, ausentes);
+        Map<Integer, Salidas.Marca> salidas;
+        try {
+            salidas = ausenciaDao.salidasEl(LocalDate.now(Jornada.MADRID));
+        } catch (RuntimeException e) {
+            // degradación deliberada: sin las salidas del día, el panel va con el horario de cada uno
+            log.warn("AusenciaDAO.salidasEl() falló; la carga sale con el horario de cada uno", e);
+            salidas = Map.of();
+        }
+        return new Estado(abiertas, cerradasHoy, corte.toLocalDateTime(), horarios, ausentes, salidas);
     }
 }
