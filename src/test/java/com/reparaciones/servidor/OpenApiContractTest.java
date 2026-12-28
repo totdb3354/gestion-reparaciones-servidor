@@ -811,6 +811,25 @@ class OpenApiContractTest {
         assertNullable(esquemas, "PeriodoHorario", "hasta");
         assertNoNullable(esquemas, "PeriodoHorario", "desde", "taller", "dias");
         assertNoNullable(esquemas, "CargaTecnicosRespuestaFilaCarga", "horasHoy", "horarioPropio");
+        // 1.20.0 (spec 2026-12-28-salida-del-dia §4.1): la salida marcada hoy y quién la marcó.
+        assertNullable(esquemas, "CargaTecnicosRespuestaFilaCarga", "salidaHoy", "salidaHoyPor");
+        // 1.20.0 (§8.2): lo hecho hoy por pieza o tarea. La lista es nullable; TareaHecha, como componente, no (si lo fuera,
+        // el tipo de la web saldría «{…} | null»).
+        assertNullable(esquemas, "CargaTecnicosRespuestaFilaCarga", "hechoPorTarea");
+        JsonNode hechoPorTarea = esquemas.path("CargaTecnicosRespuestaFilaCarga").path("properties").path("hechoPorTarea");
+        assertEquals("array", hechoPorTarea.path("type").asText());
+        assertEquals("#/components/schemas/CargaTecnicosRespuestaTareaHecha", hechoPorTarea.path("items").path("$ref").asText());
+        assertFalse(esquemas.path("CargaTecnicosRespuestaTareaHecha").has("nullable"), "TareaHecha no es nullable como componente");
+        assertNoNullable(esquemas, "CargaTecnicosRespuestaTareaHecha", "tarea", "cantidad");
+        assertNullable(esquemas, "CargaTecnicosRespuestaTareaHecha", "detalle");
+        // 1.20.0 (§5): GET y PUT de las salidas de un técnico.
+        assertCodigos(paths, "/api/tecnicos/{idTec}/salidas", "get", "200", "404");
+        assertCodigos(paths, "/api/tecnicos/{idTec}/salidas", "put", "200", "404", "422");
+        assertNullable(esquemas, "SalidasVista", "entradaHoy", "salidaNormalHoy");
+        assertNoNullable(esquemas, "SalidasVista", "hoy", "dias", "marcadas", "saltados");
+        assertNullable(esquemas, "SalidasMarcada", "por");
+        assertNoNullable(esquemas, "SalidasMarcada", "fecha", "salida");
+        assertNullable(esquemas, "SalidasCambio", "salida", "hasta", "quitar");
     }
 
     /** 1.15.0: Estadísticas, subproyecto 1. */

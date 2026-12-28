@@ -97,7 +97,7 @@ class MigracionObjetivoRachaTest {
         assertTrue(alter.contains("ADD COLUMN IF NOT EXISTS P_PESO_REF DECIMAL(5,2) NULL AFTER P_PESO_MEDIA"), alter);
         assertTrue(alter.contains("ADD COLUMN IF NOT EXISTS P_RACHA SMALLINT NULL AFTER P_PESO_REF"), alter);
         assertTrue(alter.contains("ADD COLUMN IF NOT EXISTS P_MIN_EQUIPO SMALLINT NULL AFTER P_RACHA"), alter);
-        // la vuelta atrás no las quita: la 1.18.2 no las lee
+        // la vuelta atrás no las quita: la versión anterior no las lee
         for (String c : List.of("P_PESO_MEDIA", "P_PESO_REF", "P_RACHA", "P_MIN_EQUIPO")) assertFalse(leer(VUELTA).contains(c), c);
     }
 
@@ -105,6 +105,6 @@ class MigracionObjetivoRachaTest {
         String cabecera = leer(VUELTA);
         cabecera = cabecera.substring(0, cabecera.indexOf("USE gestion_reparaciones"));
         assertTrue(cabecera.contains("PARAR el servidor NUEVO"), cabecera);
-        assertTrue(cabecera.indexOf("PARAR") < cabecera.indexOf("Arrancar la 1.18.2"), cabecera);
+        assertTrue(cabecera.indexOf("PARAR") < cabecera.indexOf("Arrancar la versión anterior"), cabecera);
     }
 }

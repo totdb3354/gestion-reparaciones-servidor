@@ -15,6 +15,11 @@ public final class Tareas {
 
     private Tareas() {}
 
+    /** Con esto empieza el detalle de un «otro» cuyo texto no se reconoce; detrás va ese texto libre, recortado. */
+    public static final String OTRO_SIN_RECONOCER = "otro: ";
+    /** Detalle de un código de pieza que no se reconoce. */
+    public static final String PIEZA_DESCONOCIDA = "pieza desconocida";
+
     public record Resultado(List<Evento> eventos, List<FilaTrabajo> imeiNoValido, int duplicadosQuitados,
                             int pulirRepetidos, List<FilaTrabajo> sinPiezas) {}
 
@@ -74,7 +79,7 @@ public final class Tareas {
             if (c.contains(r[0])) return r[1];
         }
         if (c.contains("vibr") || c.contains("taptic")) return "vibrador";
-        return "otro: " + c.substring(0, Math.min(20, c.length()));
+        return OTRO_SIN_RECONOCER + c.substring(0, Math.min(20, c.length()));
     }
 
     /** ¿El texto dice que la PANTALLA se ha roto? (programa externo, anotacion_rotura). */
@@ -103,7 +108,7 @@ public final class Tareas {
     /** Tarea y detalle de un «otro» de reparación, o null si solo anota una pantalla rota. */
     private static Object[] deOtro(String texto) {
         String cat = categoriaOtro(texto);
-        boolean sinTarea = cat.startsWith("otro: ") || cat.equals("sin comentario");
+        boolean sinTarea = cat.startsWith(OTRO_SIN_RECONOCER) || cat.equals("sin comentario");
         if (anotaPantallaRota(texto) && sinTarea) return null;
         return deCategoria(cat);
     }
@@ -121,10 +126,10 @@ public final class Tareas {
         // tarea escrita a mano en vez de un código: es la tarea que dice, o un comentario
         if (p.contains(" ") || !CON_MODELO.matcher(p).find()) {
             String cat = categoriaOtro(norm(p));
-            if (cat.startsWith("otro: ")) return new Object[]{Tarea.OTRO, "pieza desconocida"};
+            if (cat.startsWith(OTRO_SIN_RECONOCER)) return new Object[]{Tarea.OTRO, PIEZA_DESCONOCIDA};
             return deCategoria(cat);
         }
-        return new Object[]{Tarea.OTRO, "pieza desconocida"};
+        return new Object[]{Tarea.OTRO, PIEZA_DESCONOCIDA};
     }
 
     /** Lo que sale del código de una pieza: la tarea si no es «otro» ni de glass, y el modelo. */

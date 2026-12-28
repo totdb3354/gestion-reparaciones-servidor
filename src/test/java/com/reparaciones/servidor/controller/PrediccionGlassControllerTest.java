@@ -1,5 +1,6 @@
 package com.reparaciones.servidor.controller;
 
+import com.reparaciones.servidor.administracion.Salidas;
 import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.reparaciones.servidor.dao.ReparacionDAO;
 import com.reparaciones.servidor.dao.TecnicoDAO;
@@ -7,6 +8,7 @@ import com.reparaciones.servidor.model.ReparacionResumen;
 import com.reparaciones.servidor.model.Tecnico;
 import com.reparaciones.servidor.security.JwtUtil;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
+import com.reparaciones.servidor.util.Horario;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -20,7 +22,11 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
 import java.sql.Timestamp;
+import java.time.DayOfWeek;
+import java.time.LocalTime;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
@@ -143,6 +149,25 @@ class PrediccionGlassControllerTest {
         predecir(supertecnico(), """
                 {"imei":"350000000000001","conCliente":false,"verdes":[]}""")
                 .andExpect(status().isOk()).andExpect(jsonPath("$.idTec").value(2));
+    }
+
+    /** 1.20.0 (spec 2026-12-28-salida-del-dia, D1): la salida marcada hoy no cambia el reparto. Mismo horario y misma carga:
+     *  la glass va al Técnico A por orden alfabético, y sigue yendo a él aunque el B salga hoy más tarde (con esas horas, el
+     *  B saldría con menos carga). Horario los siete días: la prueba no depende del día en que corre. */
+    @Test void laSalidaDeHoyNoCambiaQuienSeLlevaLaGlass() throws Exception {
+        dosHabilitados();
+        Map<DayOfWeek, Horario.Franja> todos = new EnumMap<>(DayOfWeek.class);
+        for (DayOfWeek d : DayOfWeek.values()) todos.put(d, new Horario.Franja(LocalTime.of(8, 30), LocalTime.of(14, 30)));
+        when(horarioDao.vigentes(any())).thenReturn(Map.of(1, new Horario(todos, true), 2, new Horario(todos, true)));
+        when(dao.getAsignaciones(null)).thenReturn(List.of(asig("A_1", "222222222222222", 1, null), asig("A_2", "333333333333333", 2, null)));
+        String cuerpo = """
+                {"imei":"111111111111111","conCliente":false,"verdes":[]}""";
+
+        when(ausenciaDao.salidasEl(any())).thenReturn(Map.of());
+        predecir(supertecnico(), cuerpo).andExpect(status().isOk()).andExpect(jsonPath("$.idTec").value(1));
+
+        when(ausenciaDao.salidasEl(any())).thenReturn(Map.of(2, new Salidas.Marca(LocalTime.of(21, 0), "Responsable")));
+        predecir(supertecnico(), cuerpo).andExpect(status().isOk()).andExpect(jsonPath("$.idTec").value(1));
     }
 
     @Test void imeiNuloEs422() throws Exception {

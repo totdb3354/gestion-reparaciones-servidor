@@ -1,5 +1,6 @@
 package com.reparaciones.servidor.controller;
 
+import com.reparaciones.servidor.administracion.Salidas;
 import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.reparaciones.servidor.dao.ReparacionDAO;
 import com.reparaciones.servidor.dao.TecnicoDAO;
@@ -8,7 +9,9 @@ import com.reparaciones.servidor.model.Tecnico;
 import com.reparaciones.servidor.security.JwtUtil;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
 import com.reparaciones.servidor.service.CargaTecnicos;
+import com.reparaciones.servidor.util.Horario;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -20,8 +23,13 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.sql.Timestamp;
 import java.time.DayOfWeek;
+import java.time.LocalTime;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.ToDoubleFunction;
 
 import static org.hamcrest.Matchers.closeTo;
 import static org.hamcrest.Matchers.everyItem;
@@ -31,6 +39,7 @@ import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -277,8 +286,8 @@ class CargaTecnicosControllerTest {
     }
 
     private void mockearPuntos() {
-        var fila1 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(1, 9.0, 3.0, 18.0, 50.0, 16.6667);
-        var fila2 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(2, 0, 0, 16.0, 0, 0);
+        var fila1 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(1, 9.0, 3.0, 18.0, 50.0, 16.6667, List.of());
+        var fila2 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(2, 0, 0, 16.0, 0, 0, List.of());
         var nivel1 = new com.reparaciones.servidor.rendimiento.RendimientoDAO.NivelGuardado(1, "TALLER", 800, 50, 16.0,
                 false, null, null, 17.0);
         when(rendimiento.cargaDeHoy(any(), any(), any())).thenReturn(new com.reparaciones.servidor.rendimiento.RendimientoService.CargaHoy(
@@ -326,8 +335,8 @@ class CargaTecnicosControllerTest {
     @Test void quienNoVieneHoySaleAusenteSinPorcentajesNiPuntos() throws Exception {
         mockearTecnicosActivos();
         // el 2 con % y puntos distintos de cero, para que el «ausente» se note
-        var fila1 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(1, 9.0, 3.0, 18.0, 50.0, 16.6667);
-        var fila2 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(2, 4.0, 2.0, 16.0, 25.0, 12.5);
+        var fila1 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(1, 9.0, 3.0, 18.0, 50.0, 16.6667, List.of());
+        var fila2 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(2, 4.0, 2.0, 16.0, 25.0, 12.5, List.of());
         when(rendimiento.cargaDeHoy(any(), any(), any())).thenReturn(new com.reparaciones.servidor.rendimiento.RendimientoService.CargaHoy(
                 java.util.Map.of(1, fila1, 2, fila2), java.util.Map.of(1, fila1, 2, fila2), java.util.Map.of(), java.util.Map.of()));
         when(ausenciaDao.ausentesEl(any())).thenReturn(java.util.Set.of(2));
@@ -347,5 +356,130 @@ class CargaTecnicosControllerTest {
         mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", admin()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total[?(@.idTec == 1)].puntosHecho").value(org.hamcrest.Matchers.contains((Object) null)));
+    }
+
+    /** 1.20.0: T2 trabaja de 8:30 a 14:30 TODOS los días; hoy sale a las 18:00 → 9 h hoy, y su % va sobre 9 h. */
+    private void t2DeOchoYMediaADosYMedia() {
+        mockearTecnicosActivos();
+        Map<DayOfWeek, Horario.Franja> todos = new EnumMap<>(DayOfWeek.class);
+        for (DayOfWeek d : DayOfWeek.values()) todos.put(d, new Horario.Franja(LocalTime.of(8, 30), LocalTime.of(14, 30)));
+        when(horarioDao.vigentes(any())).thenReturn(Map.of(2, new Horario(todos, true)));
+        when(dao.getAsignaciones(null)).thenReturn(List.of(asig("A_1", 2, "CLI")));
+        when(dao.getAsignacionesCompletadasHoy(any(Timestamp.class))).thenReturn(List.of());
+    }
+
+    @Test void conSalidaDeHoyLasHorasSonLasDeEsaSalida() throws Exception {
+        t2DeOchoYMediaADosYMedia();
+        when(ausenciaDao.salidasEl(any())).thenReturn(Map.of(2, new Salidas.Marca(LocalTime.of(18, 0), "Responsable")));
+
+        mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", supertecnico()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total[1].idTec").value(2))
+                .andExpect(jsonPath("$.total[1].horasHoy").value(9.0))
+                .andExpect(jsonPath("$.total[1].salidaHoy").value("18:00"))
+                .andExpect(jsonPath("$.total[1].salidaHoyPor").value("Responsable"))
+                .andExpect(jsonPath("$.pedidos[1].salidaHoy").value("18:00"))
+                .andExpect(jsonPath("$.total[1].pctPendiente", closeTo(5.0 * 9 / 9, 1e-6)))   // aquí, la fórmula de antes
+                .andExpect(jsonPath("$.total[0].salidaHoy", nullValue()));
+
+        // la carga en puntos recibe esas mismas horas: 9 las del T2 y las de su horario las del T1
+        ArgumentCaptor<ToDoubleFunction<Integer>> horasHoy = ArgumentCaptor.captor();
+        verify(rendimiento).cargaDeHoy(any(), any(), horasHoy.capture());
+        assertEquals(9.0, horasHoy.getValue().applyAsDouble(2), 1e-9);
+        assertEquals(Horario.TALLER.horasDe(CargaTecnicos.diaDeHoy()), horasHoy.getValue().applyAsDouble(1), 1e-9);
+    }
+
+    @Test void unaSalidaQueNoEsPosteriorALaEntradaSeIgnora() throws Exception {
+        t2DeOchoYMediaADosYMedia();
+        when(ausenciaDao.salidasEl(any())).thenReturn(Map.of(2, new Salidas.Marca(LocalTime.of(8, 0), "Responsable")));
+
+        mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", supertecnico()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total[1].horasHoy").value(6.0))
+                .andExpect(jsonPath("$.total[1].salidaHoy", nullValue()))
+                .andExpect(jsonPath("$.total[1].salidaHoyPor", nullValue()));
+    }
+
+    @Test void siHoyNoVieneLaSalidaNoCuenta() throws Exception {
+        t2DeOchoYMediaADosYMedia();
+        when(ausenciaDao.ausentesEl(any())).thenReturn(Set.of(2));
+        when(ausenciaDao.salidasEl(any())).thenReturn(Map.of(2, new Salidas.Marca(LocalTime.of(18, 0), "Responsable")));
+
+        mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", supertecnico()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total[1].ausente").value(true))
+                .andExpect(jsonPath("$.total[1].horasHoy").value(6.0))
+                .andExpect(jsonPath("$.total[1].salidaHoy", nullValue()));
+    }
+
+    @Test void siFallaLaConsultaDeSalidasSeSigueConElHorario() throws Exception {
+        t2DeOchoYMediaADosYMedia();
+        when(ausenciaDao.salidasEl(any())).thenThrow(new RuntimeException("sin base"));
+
+        mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", supertecnico()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total[1].horasHoy").value(6.0))
+                .andExpect(jsonPath("$.total[1].salidaHoy", nullValue()));
+    }
+
+    /** 1.20.0 (spec 2026-12-28-salida-del-dia §8.2): lo hecho hoy por pieza o tarea, en cada alcance lo suyo. */
+    private void mockearPuntosConTareas() {
+        var bat3 = new com.reparaciones.servidor.model.CargaTecnicosRespuesta.TareaHecha("Batería", 3, null);
+        var cha1 = new com.reparaciones.servidor.model.CargaTecnicosRespuesta.TareaHecha("Chasis", 1, null);
+        var bat2 = new com.reparaciones.servidor.model.CargaTecnicosRespuesta.TareaHecha("Batería", 2, null);
+        var total1 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(1, 9.0, 3.0, 18.0, 50.0, 16.6667, List.of(bat3, cha1));
+        var pedidos1 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(1, 5.0, 1.0, 18.0, 27.7778, 5.5556, List.of(bat2));
+        var fila2 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(2, 0, 0, 16.0, 0, 0, List.of());
+        when(rendimiento.cargaDeHoy(any(), any(), any())).thenReturn(new com.reparaciones.servidor.rendimiento.RendimientoService.CargaHoy(
+                java.util.Map.of(1, total1, 2, fila2), java.util.Map.of(1, pedidos1, 2, fila2),
+                java.util.Map.of(), java.util.Map.of()));
+    }
+
+    /** Son recuentos, no puntos: LOGÍSTICA (aquí, el supertécnico) los ve, sin puntos. */
+    @Test void logisticaVeLoHechoHoyPorPiezaOTareaDeCadaAlcanceSinPuntos() throws Exception {
+        mockearTecnicosActivos();
+        when(dao.getAsignaciones(any())).thenReturn(List.of());
+        mockearPuntosConTareas();
+        mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", supertecnico()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total[0].idTec").value(1))
+                .andExpect(jsonPath("$.total[0].hechoPorTarea", org.hamcrest.Matchers.hasSize(2)))
+                .andExpect(jsonPath("$.total[0].hechoPorTarea[0].tarea").value("Batería"))
+                .andExpect(jsonPath("$.total[0].hechoPorTarea[0].cantidad").value(3))
+                .andExpect(jsonPath("$.total[0].hechoPorTarea[0].detalle", nullValue()))
+                .andExpect(jsonPath("$.total[0].hechoPorTarea[1].tarea").value("Chasis"))
+                .andExpect(jsonPath("$.pedidos[0].hechoPorTarea", org.hamcrest.Matchers.hasSize(1)))
+                .andExpect(jsonPath("$.pedidos[0].hechoPorTarea[0].cantidad").value(2))
+                .andExpect(jsonPath("$.total[1].hechoPorTarea", org.hamcrest.Matchers.hasSize(0)))
+                .andExpect(jsonPath("$.total[0].puntosHecho", nullValue()));
+    }
+
+    /** §8.2.3: quien hoy no viene pero ha guardado algo lleva sus recuentos como cualquiera (los % sí van a 0). */
+    @Test void elAusenteConTrabajoGuardadoHoyLlevaSusRecuentos() throws Exception {
+        mockearTecnicosActivos();
+        when(dao.getAsignaciones(any())).thenReturn(List.of());
+        mockearPuntosConTareas();
+        when(ausenciaDao.ausentesEl(any())).thenReturn(Set.of(1));
+        mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", supertecnico()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total[0].idTec").value(1))
+                .andExpect(jsonPath("$.total[0].ausente").value(true))
+                .andExpect(jsonPath("$.total[0].pctHecho").value(0.0))
+                .andExpect(jsonPath("$.total[0].hechoPorTarea", org.hamcrest.Matchers.hasSize(2)))
+                .andExpect(jsonPath("$.total[0].hechoPorTarea[0].cantidad").value(3))
+                .andExpect(jsonPath("$.pedidos[0].hechoPorTarea", org.hamcrest.Matchers.hasSize(1)))
+                .andExpect(jsonPath("$.pedidos[0].hechoPorTarea[0].cantidad").value(2));
+    }
+
+    /** D12: si la carga en puntos falla, no hay recuentos (null, no []); lo pendiente sigue saliendo de las asignaciones. */
+    @Test void siLosPuntosFallanNoHayRecuentosDeHoy() throws Exception {
+        mockearTecnicosActivos();
+        when(dao.getAsignaciones(any())).thenReturn(List.of(asig("A1", 1, null)));
+        when(rendimiento.cargaDeHoy(any(), any(), any())).thenThrow(new RuntimeException("sin base"));
+        mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total[0].hechoPorTarea", nullValue()))
+                .andExpect(jsonPath("$.pedidos[0].hechoPorTarea", nullValue()))
+                .andExpect(jsonPath("$.total[0].pendiente.normales").value(1));
     }
 }

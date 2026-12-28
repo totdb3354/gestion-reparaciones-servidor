@@ -14,6 +14,7 @@ SET FOREIGN_KEY_CHECKS = 0;
 
 DROP TABLE IF EXISTS Igualacion_glass;
 DROP TABLE IF EXISTS Ausencia;
+DROP TABLE IF EXISTS Salida_dia;
 DROP TABLE IF EXISTS Objetivo_mes;
 DROP TABLE IF EXISTS Carga_estimacion;
 DROP TABLE IF EXISTS Horario_Dia;
@@ -935,6 +936,18 @@ CREATE TABLE Ausencia (
     PRIMARY KEY (ID_TEC, FECHA),
     KEY idx_ausencia_fecha (FECHA),
     CONSTRAINT FK_AUSENCIA_TEC FOREIGN KEY (ID_TEC) REFERENCES Tecnico (ID_TEC) ON DELETE CASCADE
+);
+
+-- Salida de un día distinta de la de su horario («Sale hoy a las…», 1.20.0). Solo la lee el panel de carga de hoy.
+CREATE TABLE Salida_dia (
+    ID_TEC     INT      NOT NULL,
+    FECHA      DATE     NOT NULL,
+    SALIDA     TIME     NOT NULL,
+    CREADO_POR INT      NULL,                              -- ID_USU de quien lo marcó
+    CREADO_AT  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (ID_TEC, FECHA),
+    KEY idx_salida_dia_fecha (FECHA),
+    CONSTRAINT FK_SALIDA_DIA_TEC FOREIGN KEY (ID_TEC) REFERENCES Tecnico (ID_TEC) ON DELETE CASCADE
 );
 
 -- Igualación de glass, marco y láser del día 1 (spec §10.3): la medida de cada mes, para la pestaña «Puntos por fila».
