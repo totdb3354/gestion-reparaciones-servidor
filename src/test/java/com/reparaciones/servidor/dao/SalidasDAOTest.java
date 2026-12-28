@@ -54,10 +54,13 @@ class SalidasDAOTest {
             h.processRow(a);
             h.processRow(b);
             return null;
-        }).when(jdbc).query(contains("s.ID_TEC = ?"), any(RowCallbackHandler.class), eq(21), any(), any());
+        }).when(jdbc).query(contains("s.ID_TEC = ?"), any(RowCallbackHandler.class),
+                eq(21), eq(Date.valueOf(d2)), eq(Date.valueOf(d1)));
 
         Map<LocalDate, Salidas.Marca> m = new AusenciaDAO(jdbc).salidasDe(21, d2, d1);
         assertEquals(List.of(d2, d1), List.copyOf(m.keySet()));
+        assertEquals(new Salidas.Marca(LocalTime.of(17, 0), "R"), m.get(d2));
+        assertEquals(new Salidas.Marca(LocalTime.of(18, 0), "R"), m.get(d1));
     }
 
     @Test void cambiarSalidasSustituyeYBorra() {
