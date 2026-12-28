@@ -2,6 +2,7 @@ package com.reparaciones.servidor.dao;
 
 import com.reparaciones.servidor.administracion.Salidas;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowCallbackHandler;
 
@@ -69,5 +70,19 @@ class SalidasDAOTest {
         new AusenciaDAO(jdbc).cambiarSalidas(21, List.of(d1), LocalTime.of(18, 0), List.of(d2), 7);
         verify(jdbc).update(contains("ON DUPLICATE KEY UPDATE"), eq(21), eq(Date.valueOf(d1)), eq(Time.valueOf(LocalTime.of(18, 0))), eq(7));
         verify(jdbc).update(contains("DELETE FROM Salida_dia"), eq(21), eq(Date.valueOf(d2)));
+    }
+
+    /** Dos guardados a la vez del mismo técnico cogen las filas en el mismo orden: no se bloquean entre ellos. */
+    @Test void cambiarSalidasEscribePorFechaMezclandoPonerYQuitar() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        LocalDate d = LocalDate.of(2026, 12, 28);
+        new AusenciaDAO(jdbc).cambiarSalidas(21, List.of(d.plusDays(3), d), LocalTime.of(18, 0), List.of(d.plusDays(2), d.plusDays(1)), 7);
+        InOrder orden = inOrder(jdbc);
+        Time alas18 = Time.valueOf(LocalTime.of(18, 0));
+        orden.verify(jdbc).update(startsWith("INSERT INTO Salida_dia"), eq(21), eq(Date.valueOf(d)), eq(alas18), eq(7));
+        orden.verify(jdbc).update(startsWith("DELETE FROM Salida_dia"), eq(21), eq(Date.valueOf(d.plusDays(1))));
+        orden.verify(jdbc).update(startsWith("DELETE FROM Salida_dia"), eq(21), eq(Date.valueOf(d.plusDays(2))));
+        orden.verify(jdbc).update(startsWith("INSERT INTO Salida_dia"), eq(21), eq(Date.valueOf(d.plusDays(3))), eq(alas18), eq(7));
+        verifyNoMoreInteractions(jdbc);
     }
 }

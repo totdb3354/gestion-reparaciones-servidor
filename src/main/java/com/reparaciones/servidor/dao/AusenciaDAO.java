@@ -130,15 +130,21 @@ public class AusenciaDAO {
         return out;
     }
 
-    /** Pone (o sustituye) la salida en esos días y borra la de los otros, todo o nada. */
+    /** Pone (o sustituye) la salida en esos días y borra la de los otros, todo o nada. Va por fecha, mezclando los dos: así
+     *  dos guardados a la vez del mismo técnico cogen las filas en el mismo orden y no se bloquean entre ellos. */
     @Transactional
     public void cambiarSalidas(int idTec, Collection<LocalDate> poner, LocalTime salida, Collection<LocalDate> quitar, int idUsu) {
-        for (LocalDate d : poner)
+        SortedSet<LocalDate> dias = new TreeSet<>(poner);
+        dias.addAll(quitar);
+        for (LocalDate d : dias) {
+            if (quitar.contains(d)) {
+                jdbc.update("DELETE FROM Salida_dia WHERE ID_TEC = ? AND FECHA = ?", idTec, Date.valueOf(d));
+                continue;
+            }
             jdbc.update("INSERT INTO Salida_dia (ID_TEC, FECHA, SALIDA, CREADO_POR) VALUES (?, ?, ?, ?)"
                     + " ON DUPLICATE KEY UPDATE SALIDA = VALUES(SALIDA), CREADO_POR = VALUES(CREADO_POR), CREADO_AT = CURRENT_TIMESTAMP",
                     idTec, Date.valueOf(d), Time.valueOf(salida), idUsu);
-        for (LocalDate d : quitar)
-            jdbc.update("DELETE FROM Salida_dia WHERE ID_TEC = ? AND FECHA = ?", idTec, Date.valueOf(d));
+        }
     }
 
     public String nombre(int idTec) {

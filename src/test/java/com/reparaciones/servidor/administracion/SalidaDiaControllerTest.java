@@ -223,6 +223,42 @@ class SalidaDiaControllerTest {
         verify(logDao).insertar(1, "SALIDA_DIA", "Salida de Técnico A: quitada el 28/12");
     }
 
+    /** Un horario puede salir a cualquier hora (22:10): volver a ella no pasa por la regla de los cuartos ni de las 21:00. */
+    private void saleALasDiezYDiez(DayOfWeek... dias) {
+        Map<DayOfWeek, Horario.Franja> m = new EnumMap<>(DayOfWeek.class);
+        for (DayOfWeek d : List.of(DayOfWeek.MONDAY, DayOfWeek.TUESDAY)) m.put(d, new Horario.Franja(t("08:30"), t("14:30")));
+        for (DayOfWeek d : dias) m.put(d, new Horario.Franja(t("15:00"), t("22:10")));
+        when(horarioDao.periodos(21)).thenReturn(new Periodos(List.of(new Periodos.Periodo(LocalDate.of(2026, 1, 1), new Horario(m, true)))));
+        when(ausenciaDao.salidasDe(eq(21), any(), any())).thenReturn(new TreeMap<>(Map.of(
+                HOY, new Salidas.Marca(t("18:00"), "R"), HOY.plusDays(1), new Salidas.Marca(t("18:00"), "R"))));
+    }
+
+    @Test void volverASuSalidaNormalDeHoyValeAunqueNoSeaUnCuartoNiAntesDeLas21() throws Exception {
+        saleALasDiezYDiez(DayOfWeek.MONDAY);
+        mvc.perform(put("/api/tecnicos/21/salidas").header("Authorization", rendimiento()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"salida\":\"22:10\"}")).andExpect(status().isOk());
+        verify(ausenciaDao).cambiarSalidas(21, List.of(), t("22:10"), List.of(HOY), 1);
+        verify(logDao).insertar(1, "SALIDA_DIA", "Salida de Técnico A: quitada el 28/12");
+    }
+
+    @Test void volverALaNormalConHastaBorraLosDiasQueSalenAEsaHora() throws Exception {
+        saleALasDiezYDiez(DayOfWeek.MONDAY, DayOfWeek.TUESDAY);
+        mvc.perform(put("/api/tecnicos/21/salidas").header("Authorization", rendimiento()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"salida\":\"22:10\",\"hasta\":\"2026-12-29\"}")).andExpect(status().isOk());
+        verify(ausenciaDao).cambiarSalidas(21, List.of(), t("22:10"), List.of(HOY, HOY.plusDays(1)), 1);
+    }
+
+    /** El martes sale a las 14:30: para ese día, las 22:10 son una salida marcada y no valen. Tampoco se toca el lunes. */
+    @Test void laNormalDeHoyFueraDeLimitesNoValeParaUnDiaConOtraSalida() throws Exception {
+        saleALasDiezYDiez(DayOfWeek.MONDAY);
+        MvcResult r = mvc.perform(put("/api/tecnicos/21/salidas").header("Authorization", rendimiento())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"salida\":\"22:10\",\"hasta\":\"2026-12-29\"}"))
+                .andExpect(status().isUnprocessableEntity()).andReturn();
+        assertEquals("La salida va en cuartos de hora, de 6:00 a 21:00.", motivo(r));
+        verify(ausenciaDao, never()).cambiarSalidas(anyInt(), any(), any(), any(), anyInt());
+        verifyNoInteractions(logDao);
+    }
+
     @Test void sinCambiosNoEscribeNiDejaLog() throws Exception {
         mvc.perform(put("/api/tecnicos/21/salidas").header("Authorization", rendimiento()).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"salida\":\"14:30\"}")).andExpect(status().isOk());

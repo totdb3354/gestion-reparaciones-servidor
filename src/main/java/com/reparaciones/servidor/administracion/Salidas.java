@@ -27,7 +27,7 @@ public final class Salidas {
     public static final LocalTime PRIMERA = LocalTime.of(6, 0), ULTIMA = LocalTime.of(21, 0);
     /** Hasta cuántos días después de hoy se puede marcar con «Hasta el…». */
     public static final int MAX_DIAS = 31;
-    private static final Pattern CUARTO_DE_HORA = Pattern.compile("([01]\\d|2[0-3]):(00|15|30|45)");
+    private static final Pattern HORA = Pattern.compile("([01]\\d|2[0-3]):[0-5]\\d");
     static final String MSG_SALIDA = "La salida va en cuartos de hora, de 6:00 a 21:00.";
 
     /** Una salida guardada: la hora y el nombre de quien la marcó (null si esa persona ya no existe). */
@@ -91,12 +91,25 @@ public final class Salidas {
         return new Plan(poner, quitar, saltados);
     }
 
-    /** «18:00» → 18:00. 422 si no va en cuartos de hora (como el horario), o queda fuera de 6:00-21:00. */
-    public static LocalTime leerSalida(String texto) {
-        if (texto == null || !CUARTO_DE_HORA.matcher(texto).matches()) throw ValidacionUsuarios.regla(MSG_SALIDA);
+    /** En cuartos de hora y de 6:00 a 21:00. El horario admite cualquier hora: una salida normal puede quedar fuera. */
+    private static boolean enLimites(LocalTime s) {
+        return s.getMinute() % 15 == 0 && !s.isBefore(PRIMERA) && !s.isAfter(ULTIMA);
+    }
+
+    /** «18:00» → 18:00. 422 si no es una hora o queda fuera de los límites, salvo que sea su salida normal de hoy
+     *  ({@code normalHoy}, null si hoy no tiene franja): esa es «volver a lo normal» y vale siempre. */
+    public static LocalTime leerSalida(String texto, LocalTime normalHoy) {
+        if (texto == null || !HORA.matcher(texto).matches()) throw ValidacionUsuarios.regla(MSG_SALIDA);
         LocalTime s = LocalTime.parse(texto);
-        if (s.isBefore(PRIMERA) || s.isAfter(ULTIMA)) throw ValidacionUsuarios.regla(MSG_SALIDA);
+        if (!s.equals(normalHoy) && !enLimites(s)) throw ValidacionUsuarios.regla(MSG_SALIDA);
         return s;
+    }
+
+    /** Una salida fuera de los límites (la normal de hoy) solo vale si lo es también de todos los días: 422 si alguno sale a
+     *  otra hora, porque ahí sería una salida marcada. */
+    public static void exigirQueValga(LocalTime salida, List<DiaLab> dias) {
+        if (!enLimites(salida) && dias.stream().anyMatch(d -> !salida.equals(d.salidaNormal())))
+            throw ValidacionUsuarios.regla(MSG_SALIDA);
     }
 
     /** «Salida de Técnico A: 18:00 el 28/12, 29/12 (2 días); quitada el 30/12». */

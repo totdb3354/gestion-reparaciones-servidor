@@ -78,12 +78,15 @@ public class SalidaDiaController {
         if (conSalida && conQuitar) throw regla("O una salida o días a quitar, no las dos cosas.");
         if (conQuitar) return quitar(t, c.quitar(), hoy, principal.getIdUsu());
 
-        LocalTime salida = Salidas.leerSalida(c.salida());
+        Periodos periodos = horarioDao.periodos(idTec);
+        Horario.Franja franjaHoy = periodos.en(hoy).franjaDe(hoy.getDayOfWeek());
+        LocalTime salida = Salidas.leerSalida(c.salida(), franjaHoy == null ? null : franjaHoy.salida());
         LocalDate fin = c.hasta() == null ? hoy : c.hasta();
         if (fin.isBefore(hoy) || fin.isAfter(hoy.plusDays(Salidas.MAX_DIAS)))
             throw regla("«Hasta» tiene que ser de hoy a " + Salidas.MAX_DIAS + " días.");
-        List<Salidas.DiaLab> dias = Salidas.laborables(horarioDao.periodos(idTec), calendario.festivos(),
+        List<Salidas.DiaLab> dias = Salidas.laborables(periodos, calendario.festivos(),
                 ausenciaDao.deTecnico(idTec, hoy, fin), hoy, fin);
+        Salidas.exigirQueValga(salida, dias);
         Map<LocalDate, LocalTime> ya = new HashMap<>();
         ausenciaDao.salidasDe(idTec, hoy, fin).forEach((d, m) -> ya.put(d, m.salida()));
         Salidas.Plan p = Salidas.planear(dias, salida, ya);

@@ -822,6 +822,14 @@ class OpenApiContractTest {
         assertFalse(esquemas.path("CargaTecnicosRespuestaTareaHecha").has("nullable"), "TareaHecha no es nullable como componente");
         assertNoNullable(esquemas, "CargaTecnicosRespuestaTareaHecha", "tarea", "cantidad");
         assertNullable(esquemas, "CargaTecnicosRespuestaTareaHecha", "detalle");
+        // 1.20.0 (§5): GET y PUT de las salidas de un técnico.
+        assertCodigos(paths, "/api/tecnicos/{idTec}/salidas", "get", "200", "404");
+        assertCodigos(paths, "/api/tecnicos/{idTec}/salidas", "put", "200", "404", "422");
+        assertNullable(esquemas, "SalidasVista", "entradaHoy", "salidaNormalHoy");
+        assertNoNullable(esquemas, "SalidasVista", "hoy", "dias", "marcadas", "saltados");
+        assertNullable(esquemas, "SalidasMarcada", "por");
+        assertNoNullable(esquemas, "SalidasMarcada", "fecha", "salida");
+        assertNullable(esquemas, "SalidasCambio", "salida", "hasta", "quitar");
     }
 
     /** 1.15.0: Estadísticas, subproyecto 1. */

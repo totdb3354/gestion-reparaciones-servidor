@@ -106,15 +106,32 @@ class SalidasTest {
     }
 
     @Test void leerSalidaSoloEnCuartosDeHoraDe6A21() {
-        assertEquals(t("18:00"), Salidas.leerSalida("18:00"));
-        assertEquals(t("06:00"), Salidas.leerSalida("06:00"));
-        assertEquals(t("21:00"), Salidas.leerSalida("21:00"));
-        assertEquals(t("18:15"), Salidas.leerSalida("18:15"));
-        assertEquals(t("06:15"), Salidas.leerSalida("06:15"));
-        assertEquals(t("14:45"), Salidas.leerSalida("14:45"));
+        assertEquals(t("18:00"), Salidas.leerSalida("18:00", null));
+        assertEquals(t("06:00"), Salidas.leerSalida("06:00", null));
+        assertEquals(t("21:00"), Salidas.leerSalida("21:00", null));
+        assertEquals(t("18:15"), Salidas.leerSalida("18:15", null));
+        assertEquals(t("06:15"), Salidas.leerSalida("06:15", null));
+        assertEquals(t("14:45"), Salidas.leerSalida("14:45", null));
         for (String mal : List.of("18:10", "5:30", "05:45", "21:15", "21:30", "8:00", "abc", ""))
-            assertEquals(422, assertThrows(ResponseStatusException.class, () -> Salidas.leerSalida(mal)).getStatusCode().value(), mal);
-        assertEquals(422, assertThrows(ResponseStatusException.class, () -> Salidas.leerSalida(null)).getStatusCode().value());
+            assertEquals(422, assertThrows(ResponseStatusException.class, () -> Salidas.leerSalida(mal, null)).getStatusCode().value(), mal);
+        assertEquals(422, assertThrows(ResponseStatusException.class, () -> Salidas.leerSalida(null, null)).getStatusCode().value());
+    }
+
+    @Test void suSalidaNormalDeHoyValeFueraDeLosLimites() {
+        assertEquals(t("22:10"), Salidas.leerSalida("22:10", t("22:10")));
+        assertEquals(t("18:00"), Salidas.leerSalida("18:00", t("22:10")));
+        for (String mal : List.of("22:15", "22:1", "abc"))
+            assertEquals(422, assertThrows(ResponseStatusException.class, () -> Salidas.leerSalida(mal, t("22:10"))).getStatusCode().value(), mal);
+    }
+
+    @Test void fueraDeLosLimitesSoloParaLosDiasQueSalenAEsaHora() {
+        var tarde = new Salidas.DiaLab(LUNES, t("15:00"), t("22:10"));
+        var manana = new Salidas.DiaLab(LUNES.plusDays(1), t("08:30"), t("14:30"));
+        assertDoesNotThrow(() -> Salidas.exigirQueValga(t("22:10"), List.of(tarde)));
+        assertDoesNotThrow(() -> Salidas.exigirQueValga(t("22:10"), List.of()));                 // hoy festivo: no hay nada que tocar
+        assertDoesNotThrow(() -> Salidas.exigirQueValga(t("18:00"), List.of(tarde, manana)));    // dentro de los límites, como siempre
+        assertEquals(422, assertThrows(ResponseStatusException.class,
+                () -> Salidas.exigirQueValga(t("22:10"), List.of(tarde, manana))).getStatusCode().value());
     }
 
     @Test void textoDelLog() {

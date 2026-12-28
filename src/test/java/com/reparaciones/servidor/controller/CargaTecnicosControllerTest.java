@@ -11,6 +11,7 @@ import com.reparaciones.servidor.security.UsuarioPrincipal;
 import com.reparaciones.servidor.service.CargaTecnicos;
 import com.reparaciones.servidor.util.Horario;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -28,6 +29,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.ToDoubleFunction;
 
 import static org.hamcrest.Matchers.closeTo;
 import static org.hamcrest.Matchers.everyItem;
@@ -37,6 +39,7 @@ import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -376,8 +379,14 @@ class CargaTecnicosControllerTest {
                 .andExpect(jsonPath("$.total[1].salidaHoy").value("18:00"))
                 .andExpect(jsonPath("$.total[1].salidaHoyPor").value("Responsable"))
                 .andExpect(jsonPath("$.pedidos[1].salidaHoy").value("18:00"))
-                .andExpect(jsonPath("$.total[1].pctPendiente", closeTo(5.0 * 9 / 9, 1e-6)))
+                .andExpect(jsonPath("$.total[1].pctPendiente", closeTo(5.0 * 9 / 9, 1e-6)))   // aquí, la fórmula de antes
                 .andExpect(jsonPath("$.total[0].salidaHoy", nullValue()));
+
+        // la carga en puntos recibe esas mismas horas: 9 las del T2 y las de su horario las del T1
+        ArgumentCaptor<ToDoubleFunction<Integer>> horasHoy = ArgumentCaptor.captor();
+        verify(rendimiento).cargaDeHoy(any(), any(), horasHoy.capture());
+        assertEquals(9.0, horasHoy.getValue().applyAsDouble(2), 1e-9);
+        assertEquals(Horario.TALLER.horasDe(CargaTecnicos.diaDeHoy()), horasHoy.getValue().applyAsDouble(1), 1e-9);
     }
 
     @Test void unaSalidaQueNoEsPosteriorALaEntradaSeIgnora() throws Exception {

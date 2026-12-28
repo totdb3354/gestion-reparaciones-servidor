@@ -59,6 +59,8 @@ class AvisoEscriturasTallerFilterTest {
     }
 
     @Test void rutasDelTaller() {
+        // la salida del día (1.20.0): los demás paneles de carga se refrescan al guardarla
+        assertTrue(AvisoEscriturasTallerFilter.esEscrituraDelTaller("PUT", "/api/tecnicos/21/salidas"));
         for (String r : new String[] {"/api/reparaciones", "/api/glass/asignaciones", "/api/pulidos/asignaciones/AP1",
                 "/api/asignaciones/lote", "/api/solicitudes/3", "/api/solicitudes-stock/4", "/api/reparacion-componentes/R1/incidencia",
                 "/api/telefonos/351111112222333/observacion", "/api/tecnicos/4/glass"})
