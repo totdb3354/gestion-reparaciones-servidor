@@ -60,6 +60,14 @@ class SalidasTest {
         assertEquals(t("21:00"), d.get(2).salidaNormal());
     }
 
+    @Test void laborablesSaltaUnDiaDeLaSemanaQueNoEstaEnSuHorario() {
+        Map<DayOfWeek, Horario.Franja> sinMartes = new EnumMap<>(reducida().dias());
+        sinMartes.remove(DayOfWeek.TUESDAY);
+        Periodos p = new Periodos(List.of(new Periodos.Periodo(LocalDate.of(2026, 1, 1), new Horario(sinMartes, true))));
+        List<Salidas.DiaLab> d = Salidas.laborables(p, Set.of(), Set.of(), LUNES, LocalDate.of(2026, 12, 30));
+        assertEquals(List.of(LocalDate.of(2026, 12, 28), LocalDate.of(2026, 12, 30)), d.stream().map(Salidas.DiaLab::fecha).toList());
+    }
+
     @Test void planearPoneSustituyeBorraLaNormalYSaltaLaQueNoCuadra() {
         List<Salidas.DiaLab> dias = List.of(
                 new Salidas.DiaLab(LocalDate.of(2026, 12, 28), t("08:30"), t("14:30")),
@@ -79,12 +87,31 @@ class SalidasTest {
         assertTrue(Salidas.planear(dias.subList(1, 2), t("13:00"), ya).vacio());
     }
 
+    @Test void planearCambiaUnaMarcaDistintaYElDiaSaltadoConservaLaSuya() {
+        List<Salidas.DiaLab> dias = List.of(
+                new Salidas.DiaLab(LocalDate.of(2026, 12, 28), t("08:30"), t("14:30")),
+                new Salidas.DiaLab(LocalDate.of(2026, 12, 29), t("08:30"), t("14:30")),
+                new Salidas.DiaLab(LocalDate.of(2026, 12, 30), t("15:00"), t("21:00")));
+        Map<LocalDate, LocalTime> ya = Map.of(LocalDate.of(2026, 12, 28), t("17:00"), LocalDate.of(2026, 12, 29), t("13:00"),
+                LocalDate.of(2026, 12, 30), t("19:00"));
+
+        Salidas.Plan cambia = Salidas.planear(dias.subList(0, 2), t("18:00"), ya);
+        assertEquals(List.of(LocalDate.of(2026, 12, 28), LocalDate.of(2026, 12, 29)), cambia.poner());
+        assertEquals(List.of(), cambia.quitar());
+        assertEquals(List.of(), cambia.saltados());
+
+        Salidas.Plan salta = Salidas.planear(dias.subList(2, 3), t("13:00"), ya);
+        assertTrue(salta.vacio());                                                    // ni se cambia ni se borra: sigue a las 19:00
+        assertEquals(List.of(new Salidas.Salto(LocalDate.of(2026, 12, 30), t("15:00"))), salta.saltados());
+    }
+
     @Test void leerSalidaSoloEnPuntoOYMediaDe6A21() {
         assertEquals(t("18:00"), Salidas.leerSalida("18:00"));
         assertEquals(t("06:00"), Salidas.leerSalida("06:00"));
         assertEquals(t("21:00"), Salidas.leerSalida("21:00"));
         for (String mal : List.of("18:15", "5:30", "05:30", "21:30", "8:00", "abc", ""))
             assertEquals(422, assertThrows(ResponseStatusException.class, () -> Salidas.leerSalida(mal)).getStatusCode().value(), mal);
+        assertEquals(422, assertThrows(ResponseStatusException.class, () -> Salidas.leerSalida(null)).getStatusCode().value());
     }
 
     @Test void textoDelLog() {

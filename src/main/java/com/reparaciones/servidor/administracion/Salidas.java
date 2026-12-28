@@ -72,7 +72,7 @@ public final class Salidas {
 
     /** Marcar «sale a las {@code salida}» en esos días, con lo que ya hay ({@code ya}, fecha → salida guardada): su salida
      *  normal no se guarda (borra la que hubiera), una salida no posterior a la entrada se salta, y lo que ya está igual no
-     *  se toca. */
+     *  se toca. Un día saltado que ya tenía una salida marcada la conserva. */
     public static Plan planear(List<DiaLab> dias, LocalTime salida, Map<LocalDate, LocalTime> ya) {
         List<LocalDate> poner = new ArrayList<>(), quitar = new ArrayList<>();
         List<Salto> saltados = new ArrayList<>();
