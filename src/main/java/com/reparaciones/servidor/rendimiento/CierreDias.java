@@ -50,7 +50,8 @@ public class CierreDias {
             // si uno falla no se sigue: el parámetro pasaría de largo y ese día se quedaría sin foto
             for (; !dia.isAfter(ayer); dia = dia.plusDays(1)) cerrar(dia);
         } catch (RuntimeException e) {
-            log.warn("Progreso: no se pudo cerrar el día {}; se reintenta en una hora", dia, e);
+            if (dia == null) log.warn("Progreso: no se pudo leer hasta qué día está cerrado; se reintenta en una hora", e);
+            else log.warn("Progreso: no se pudo cerrar el día {}; se reintenta en una hora", dia, e);
         }
     }
 

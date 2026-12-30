@@ -194,4 +194,13 @@ class CierreDiasTest {
         assertDoesNotThrow(cierre::cerrarPendientes);
         verifyNoInteractions(cargas);
     }
+
+    /** Sin día que nombrar, el registro dice qué no se pudo leer, no «el día null». */
+    @Test void siNoSePuedeLeerHastaDondeEstaCerradoElRegistroLoDice() {
+        String esperado = "WARN Progreso: no se pudo leer hasta qué día está cerrado; se reintenta en una hora";
+        when(dao.cerradoHasta()).thenThrow(new IllegalStateException("sin base"));
+        assertEquals(List.of(esperado), registroAlCerrar());
+        when(rendimiento.hoy()).thenThrow(new IllegalStateException("sin reloj"));
+        assertEquals(List.of(esperado), registroAlCerrar());
+    }
 }
