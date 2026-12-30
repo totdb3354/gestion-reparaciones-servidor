@@ -93,7 +93,7 @@ class RendimientoServiceTest {
         assertEquals("Los dos pesos juntos tienen que sumar menos de 100.", e.getReason());
         var r = assertThrows(ResponseStatusException.class,
                 () -> s.previaObjetivos(new VistasRendimiento.Objetivos(10, 25, 60, 4)));
-        assertEquals("Las jornadas de la racha van de 5 a 120.", r.getReason());
+        assertEquals("Las jornadas del mejor tramo van de 5 a 120.", r.getReason());
         assertThrows(ResponseStatusException.class, () -> s.previaObjetivos(new VistasRendimiento.Objetivos(10, 25, 60, 121)));
         assertThrows(ResponseStatusException.class, () -> s.previaObjetivos(new VistasRendimiento.Objetivos(10, 25, 0, 20)));
         when(dao.niveles(DIC)).thenReturn(Map.of());

@@ -875,7 +875,7 @@ public class RendimientoService {
             throw regla("Los pesos van de 0 a 100.");
         if (Math.round(o.pesoMedia()) + Math.round(o.pesoMejor()) >= 100)
             throw regla("Los dos pesos juntos tienen que sumar menos de 100.");
-        if (o.minObjetivo() < 5 || o.minObjetivo() > 120) throw regla("Las jornadas de la racha van de 5 a 120.");
+        if (o.minObjetivo() < 5 || o.minObjetivo() > 120) throw regla("Las jornadas del mejor tramo van de 5 a 120.");
         if (o.minEquipo() < 1 || o.minEquipo() > 250)
             throw regla("Las jornadas mínimas para contar en el equipo van de 1 a 250.");
         return new Niveles.Parametros(Math.round(o.pesoMedia()), Math.round(o.pesoMejor()), Math.round(o.minEquipo()),
@@ -885,7 +885,7 @@ public class RendimientoService {
     public void cambiarObjetivos(VistasRendimiento.Objetivos o, int idUsu) {
         Niveles.Parametros nuevo = validar(o), antes = dao.parametros();
         StringBuilder det = new StringBuilder();
-        String[] nombres = {"peso media", "peso referencia", "mínimo equipo", "jornadas de la racha"};
+        String[] nombres = {"peso media", "peso referencia", "mínimo equipo", "jornadas del mejor tramo"};
         double[] a = {antes.pesoMedia(), antes.pesoMejor(), antes.minEquipo(), antes.minObjetivo()};
         double[] d = {nuevo.pesoMedia(), nuevo.pesoMejor(), nuevo.minEquipo(), nuevo.minObjetivo()};
         for (int i = 0; i < 4; i++)
