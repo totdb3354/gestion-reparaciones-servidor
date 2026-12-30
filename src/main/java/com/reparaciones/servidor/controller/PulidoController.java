@@ -50,6 +50,7 @@ public class PulidoController {
         return descripcion.rellenar(dao.getAsignacionesPulido(FiltroTecnico.efectivo(principal, tecnico)));
     }
 
+    @PreAuthorize("hasRole('LOGISTICA')")
     @GetMapping("/historial")
     public List<ReparacionResumen> getHistorial(
             @RequestParam(required = false) Integer tecnico,

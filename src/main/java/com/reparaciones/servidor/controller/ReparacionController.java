@@ -111,6 +111,7 @@ public class ReparacionController {
         return idCli == null ? "—" : String.valueOf(idCli);
     }
 
+    @PreAuthorize("hasRole('LOGISTICA')")
     @GetMapping("/historial")
     public List<ReparacionResumen> getHistorial(
             @RequestParam(required = false) Integer tecnico,
@@ -193,6 +194,7 @@ public class ReparacionController {
         return new ValorTexto(dao.getReferenciadora(idRep));
     }
 
+    @PreAuthorize("hasRole('LOGISTICA')")
     @GetMapping("/imei/{imei}/ya-reparados")
     public Set<Integer> getIdComsYaReparados(@PathVariable String imei,
                                               @RequestParam String excluir) {
