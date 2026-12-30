@@ -94,7 +94,8 @@ de `model/` conservan su nombre.
     `"SIM_FISICA"` (al revés) o `null`; `na` y `ms` booleanos (el grado que cuenta es n/a; es un Ms); `dato` (nullable: lo que es el móvil
     para el motivo, sea modelo, capacidad, color o grado) y `trabajos` (lista de `TrabajoAbierto`, solo con motivo `EN_TALLER`; si no, vacía).
     `null` sin aviso o sin nada que decir. Motivos nuevos de `motivo`: `CAPACIDAD`, `COLOR` y `GRADO` (`COLOR_O_GRADO` solo queda si no se
-    puede decir cuál); `MS` ya no sale como motivo: un Ms es un `AVISO` con `motivo` `null` y `detalle.ms` `true`. Una fila validada
+    puede decir cuál); `MS` ya no sale como motivo: un Ms es un `AVISO` con `motivo` `null` y `detalle.ms` `true`. En un pedido de Ms (su
+    SKU acaba en `Ms` o `MsP`) un Ms es `OK`, y lo que no es Ms, también un n/a, es `MAL` con `GRADO`. Una fila validada
     conserva `sim`, `na` y `ms` en `detalle` (el `dato` va `null` y `trabajos` vacía).
     Reserva de IMEI (0.9.48): `FilaVista` gana después de `detalle` `imeiReservado` (nullable: el IMEI que el ERP aparta para la fila; `null` = sin reserva; la fila
     sigue contando como sin IMEI) y `reservadaEn` (nullable, hora de Madrid sin zona: cuándo se reservó). `CambioImei.tipo` admite además

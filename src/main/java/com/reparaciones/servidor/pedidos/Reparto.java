@@ -178,11 +178,12 @@ public final class Reparto {
         return conTrabajo(puesto, conTrabajo, ac, v);
     }
 
-    /** Tabla 4.2 (0.9.52, 01/12), siempre del mismo formato y nunca Ms ni ID: 1 el SKU exacto del pedido (mismo color); si el
+    /** Tabla 4.2 (0.9.52, 01/12), siempre del mismo formato y, salvo que el pedido los pida, nunca Ms ni ID: 1 el SKU exacto del pedido (mismo color); si el
      *  pedido es A o A100, 2 un C del mismo color y 3 un C de otro color (el taller le pone chasis); 4 un N/A del mismo color, pida el
      *  grado que pida; si el pedido es A o A100, 5 un B del mismo color y 6 un B de otro color; 7 un N/A de otro color. Un N/A por la
      *  caja (Devolución, sin caja) no vale como exacto: su SKU es el de un grado que aún no está revisado; cuenta como N/A. Con un
-     *  trabajo del taller abierto, solo el puesto 1. Un pedido que pide ID (04/12): solo el puesto 1 con un ID; ningún otro. */
+     *  trabajo del taller abierto, solo el puesto 1. Un pedido que pide ID (04/12): solo el puesto 1 con un ID; ningún otro.
+     *  Un pedido que pide Ms (30/12): solo el puesto 1 con un Ms. */
     static Integer puestoWeb(Fila f, MovilNsys m, LoQueVale.Valor v, boolean conTrabajo) {
         Aceptacion ac = f.aceptacion();
         return sirve(ac) ? puestoWeb(f, ac.pide(), m, v, conTrabajo) : null;
@@ -196,6 +197,13 @@ public final class Reparto {
             // 04/12: a un pedido de ID solo un ID exacto (puesto 1); si no hay, en blanco. Nunca un n/a, un Ms ni otro grado.
             if (!g.id() || g.ms() || m.esEsim() != pide.esEsim()) return null;
             boolean exacto = igualDato(v.color(), pide.color()) && !g.naPorCaja() && aceptaSku(ac, v);
+            return conTrabajo(exacto ? 1 : null, conTrabajo, ac, v);
+        }
+        if (ac.pideMs()) {
+            // 30/12: a un pedido de Ms solo un Ms de su SKU (puesto 1); si no hay, en blanco. Nunca un n/a: el Ms seguiría a la venta
+            // en la web y se vendería dos veces. También en Devolución o sin caja, que la web las publica.
+            if (!g.ms() || g.id() || m.esEsim() != pide.esEsim()) return null;
+            boolean exacto = igualDato(v.color(), pide.color()) && aceptaSku(ac, v);
             return conTrabajo(exacto ? 1 : null, conTrabajo, ac, v);
         }
         if (g.id() || g.ms() || m.esEsim() != pide.esEsim()) return null;
@@ -257,7 +265,7 @@ public final class Reparto {
         boolean naPorCaja = caja.isEmpty() || caja.equals(DEVOLUCION);
         if (SkuNa.esNa(v.grade())) return new Grado(true, naPorCaja, false, "N/A", false);
         String g = v.grade().strip();
-        boolean ms = g.length() >= 2 && g.substring(0, 2).equalsIgnoreCase("Ms");
+        boolean ms = GradoMs.es(g);
         if (ms) g = g.substring(2);
         boolean bateria = Normalizacion.bateriaNueva(g);
         String letra = Normalizacion.gradoSinBateria(g).toUpperCase(Locale.ROOT);

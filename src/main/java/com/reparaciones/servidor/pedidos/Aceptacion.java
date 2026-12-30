@@ -9,12 +9,18 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /** Los productos del maestro que acepta el SKU de un pedido (spec pieza 2 §6.4.1) y, en Amazon, los que acepta con el aviso
- *  «B por A». Es pura. */
-public record Aceptacion(List<ProductoMaestro> productos, List<ProductoMaestro> productosBporA) {
+ *  «B por A». {@code pideMs} (30/12): el SKU que compró el cliente es de grado Ms ({@link GradoMs#loPide}); a ese pedido solo se le
+ *  da un Ms. Es pura. */
+public record Aceptacion(List<ProductoMaestro> productos, List<ProductoMaestro> productosBporA, boolean pideMs) {
 
     public Aceptacion {
         productos = List.copyOf(productos);
         productosBporA = List.copyOf(productosBporA);
+    }
+
+    /** Un pedido que no es de Ms. */
+    public Aceptacion(List<ProductoMaestro> productos, List<ProductoMaestro> productosBporA) {
+        this(productos, productosBporA, false);
     }
 
     /** ¿Es uno de los nuestros (SKU (stock web)) que acepta el pedido? */

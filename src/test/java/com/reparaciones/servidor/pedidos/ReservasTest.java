@@ -335,6 +335,48 @@ class ReservasTest {
         verify(dao).soltarReserva(eq(2), anyString(), eq(Reservas.NO_VENDIBLE), eq(AHORA));
     }
 
+    // ── 30/12: a un pedido de Ms, solo un Ms ──
+
+    private static final String SKU_MS = "i13128AzulMs";
+
+    private void maestroConMs() {
+        when(nsys.productosPorSkuDeCanal(any())).thenReturn(List.of(new ProductoMaestro("clave-azul-msc", "13", "13", "128GB", "Azul",
+                "MsC", SKU_MS, null, "i13128Azul", false)));
+    }
+
+    private static FilaPedido reservadaDeMs(int id, String reservado) {
+        return new FilaPedido(id, HOY, "Distribuidor", SKU_MS, null, "W-" + id, HOY, "SHIPPYPRO", Canal.DISTRIBUIDORES, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, "ES",
+                reservado, AHORA.minusHours(1), null);
+    }
+
+    private static MovilNsys ms(String imei, EstadoMovil estado, String location) {
+        return new MovilNsys(imei, "BT-1", "Apple iPhone 13 128GB", "MsC", "Available", location, "Proveedor", null, null,
+                SKU_MS, "13", "13", "128GB", "Azul", "MsC", false, null, null, estado, null, null);
+    }
+
+    /** Las reservas de antes de la regla: el n/a ya descontado por el bot se suelta y la fila coge el Ms en la misma pasada. */
+    @Test void unNaReservadoParaUnPedidoDeMsSeSueltaYLaFilaCogeElMs() {
+        maestroConMs();
+        when(dao.reservadosAlBot()).thenReturn(true);
+        filas(reservadaDeMs(1, IMEI_1));
+        reservados(conGrado(IMEI_1, "n/a", EstadoMovil.DE_PEDIDO, "Pedidos realizados"));
+        stock(ms(IMEI_2, EstadoMovil.STOCK, LISTOS));
+        reservas.pasada(AHORA);
+        verify(dao).soltarReserva(1, IMEI_1, Reservas.NO_VENDIBLE, AHORA);
+        verify(dao).reservar(1, IMEI_2, "Puesto 1 · Caja · Listos · MsC", AHORA);
+    }
+
+    @Test void unMsReservadoParaUnPedidoDeMsSigue() {
+        maestroConMs();
+        when(dao.reservadosAlBot()).thenReturn(true);
+        filas(reservadaDeMs(1, IMEI_1), reservadaDeMs(2, IMEI_2));
+        reservados(ms(IMEI_1, EstadoMovil.STOCK, LISTOS), ms(IMEI_2, EstadoMovil.DE_PEDIDO, "Pedidos realizados"));
+        stock();
+        reservas.pasada(AHORA);
+        verify(dao, never()).soltarReserva(anyInt(), any(), any(), any());
+    }
+
     @Test void conUnSkuQueElMaestroNoConoceNoSeSueltaPorElId() {
         when(nsys.productosPorSkuDeCanal(any())).thenReturn(List.of());
         filas(reservada(1, IMEI_1));

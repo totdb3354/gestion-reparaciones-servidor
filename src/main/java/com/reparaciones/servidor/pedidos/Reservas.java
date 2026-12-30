@@ -59,7 +59,8 @@ public class Reservas {
     /** 1.1.0: el grado que vale es F, FD o RMA ({@link EstadoMovil#NO_VENDIBLES}) y el movil esta en stock o, con al-bot, «de pedido»
      *  por el propio descuento del bot: ya no se vende. Para el bot es una salida de reserva: si lo desconto, lo devuelve a su caja,
      *  salvo que la regla de devoluciones lo deje «sin destino» (NSYS ya le da grado F, FD o RMA, o se reparo despues del descuento).
-     *  04/12: tambien un ID que no va con su pedido (ID solo con ID): la regla de devoluciones lo devuelve a su caja. */
+     *  04/12: tambien un ID que no va con su pedido (ID solo con ID): la regla de devoluciones lo devuelve a su caja. 30/12: y lo que no
+     *  es Ms en un pedido de Ms. */
     public static final String NO_VENDIBLE = "NO_VENDIBLE";
     /** Sin al-bot, el reservado aparece «de pedido» en «Pedidos realizados»: se vendio por otro lado (Simulador) o lo desconto el bot
      *  cuando al-bot estaba encendido (y se apago despues). No se reserva otra vez ni se devuelve solo: una persona lo comprueba. */
@@ -183,7 +184,7 @@ public class Reservas {
                 }
                 String motivo = !simuladorActivo && delSimulador(f) ? SIMULADOR_APAGADO
                         : motivoParaSoltar(f, moviles.get(clave), vale, puestos.containsKey(clave), dao.reservadosAlBot(),
-                        dao.simuladorAlBot(), ac == null ? null : ac.pideId(), esperaPicado);
+                        dao.simuladorAlBot(), ac == null ? null : ac.pideId(), esperaPicado, ac != null && ac.pideMs());
                 if (motivo == null) {
                     retenidos.add(clave);
                     mantenidas.add(new Mantenida(f, ac));
@@ -357,6 +358,13 @@ public class Reservas {
      *  una venta en curso (como en {@link FilasDAO#SQL_POR_BUSCAR} y las devoluciones del bot) y no se le aplica el tope. */
     static String motivoParaSoltar(FilaPedido f, MovilNsys movil, Function<MovilNsys, LoQueVale.Valor> vale, boolean puesto,
                                    boolean alBot, boolean simuladorAlBot, Boolean pideId, boolean esperaPicado) {
+        return motivoParaSoltar(f, movil, vale, puesto, alBot, simuladorAlBot, pideId, esperaPicado, false);
+    }
+
+    /** Como la de 8 argumentos; {@code pideMs} (30/12): el pedido es de grado Ms. A un pedido de Ms solo un Ms: lo que tenga reservado
+     *  y no lo sea (un n/a de antes de esta regla) se suelta como {@link #NO_VENDIBLE}, para que el bot lo devuelva a su caja. */
+    static String motivoParaSoltar(FilaPedido f, MovilNsys movil, Function<MovilNsys, LoQueVale.Valor> vale, boolean puesto,
+                                   boolean alBot, boolean simuladorAlBot, Boolean pideId, boolean esperaPicado, boolean pideMs) {
         // «Cancelar móvil» antes que lo demas (con envio, «ya no está»), este o no impresa la etiqueta.
         if (Marca.cancelada(f.marca())) return CANCELADA;
         if (cerradaConEnvio(f)) {
@@ -376,6 +384,8 @@ public class Reservas {
         if (vivo && grado != null && EstadoMovil.NO_VENDIBLES.contains(grado.strip().toUpperCase(java.util.Locale.ROOT))) return NO_VENDIBLE;
         // 04/12: ID solo con ID.
         if (vivo && pideId != null && GradoId.es(grado) != pideId) return NO_VENDIBLE;
+        // 30/12: a un pedido de Ms solo un Ms.
+        if (vivo && pideMs && !GradoMs.es(grado)) return NO_VENDIBLE;
         if (estado != EstadoMovil.STOCK && estado != EstadoMovil.DE_PEDIDO) return NO_DISPONIBLE;
         if (puesto) return PUESTO_EN_OTRA;
         return null;

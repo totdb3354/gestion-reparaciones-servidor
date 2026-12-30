@@ -41,6 +41,25 @@ class EstadoUnidadTest {
                 "con un técnico también");
     }
 
+    private static final Aceptacion WEB_MS = ACEPTA.para(Canal.DISTRIBUIDORES, "i13128AzulMs");
+
+    /** 30/12: a un pedido de Ms solo un Ms, y un Ms es justo lo pedido (sin aviso, también un MsC). */
+    @Test void enUnPedidoDeMsUnMsCuadraSinAviso() {
+        for (String g : List.of("MsA", "MsB", "MsC"))
+            assertEquals(new EstadoUnidad.Resultado("CUADRA", null),
+                    de(WEB_MS, movil("13", g), vale("Azul", g, "i13128AzulMs", null), NINGUNO, Canal.DISTRIBUIDORES), g);
+        assertEquals(r("CON_AVISO", null, "ESIM", false, false, null),
+                de(WEB_MS, movil("13", "128GB", "MsA", true), vale("Azul", "MsA", "i13128AzulMs", null), NINGUNO, Canal.DISTRIBUIDORES));
+        assertEquals(r("NECESITA_TALLER", "COLOR", null, false, false, "Rojo"),
+                de(WEB_MS, movil("13", "MsA"), vale("Rojo", "MsA", "i13128RojoMs", null), NINGUNO, Canal.DISTRIBUIDORES), "otro color");
+    }
+
+    @Test void enUnPedidoDeMsLoQueNoEsMsNoCuadra() {
+        for (String g : List.of("A", "A100", "B", "C", "n/a"))
+            assertEquals(r("NO_CUADRA", "GRADO", null, false, false, g),
+                    de(WEB_MS, movil("13", g), vale("Azul", g, null, null), NINGUNO, Canal.DISTRIBUIDORES), g);
+    }
+
     private static MovilNsys movil(String modeloMaestro, String grade) {
         return new MovilNsys("350000000000001", "BT-9001", "Apple iPhone 13 128GB Blue", grade, "Available", "CAJA LISTOS",
                 "Proveedor A", LocalDate.of(2026, 9, 1), null, "i13128AzulA", "13", modeloMaestro, "128GB", "Azul", grade, false,

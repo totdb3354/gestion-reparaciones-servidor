@@ -44,7 +44,7 @@ public final class AceptaSku {
         List<ProductoMaestro> productos = columna.get(s);
         if (productos == null || productos.isEmpty()) return null;
         List<ProductoMaestro> b = canal.esAmazon() && s.endsWith("a") ? amazon.getOrDefault(varianteB(s), List.of()) : List.of();
-        return new Aceptacion(productos, b);
+        return new Aceptacion(productos, b, GradoMs.loPide(s));
     }
 
     /** Los SKU más sus variantes B (los que acaban en «A»), para cargar del maestro todo lo que puede hacer falta. Cada uno va
