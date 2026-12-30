@@ -16,6 +16,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.*;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -251,14 +252,23 @@ class MiProgresoServiceTest {
             return Map.of();
         });
         RachaDias.Resumen nada = cerrados(0, 0);
-        Thread primera = new Thread(() -> pedir(1, nada)), segunda = new Thread(() -> pedir(1, nada));
-        primera.start();
+        var una = new FutureTask<>(() -> pedir(1, nada));
+        var otra = new FutureTask<>(() -> pedir(1, nada));
+        Thread segunda = new Thread(otra);
+        new Thread(una).start();
         assertTrue(leyendo.await(5, TimeUnit.SECONDS));
         segunda.start();
         segunda.join(500);                                   // llega con la primera aún leyendo
         seguir.countDown();
-        primera.join(5000);
-        segunda.join(5000);
+        assertEquals(una.get(5, TimeUnit.SECONDS), otra.get(5, TimeUnit.SECONDS));   // get relanza el fallo del hilo
         verify(historico, times(1)).todos(AYER);
+    }
+
+    @Test void unFalloAlLeerElHistoricoNoSeQuedaGuardado() {
+        hoyLleva(20, 60);                                    // la misma carga en las dos llamadas
+        when(historico.todos(AYER)).thenThrow(new IllegalStateException("sin base")).thenReturn(Map.of());
+        assertThrows(IllegalStateException.class, () -> pedir(1, cerrados(0, 0)));
+        assertEquals(20, pedir(1, cerrados(0, 0)).pct());
+        verify(historico, times(2)).todos(AYER);
     }
 }
