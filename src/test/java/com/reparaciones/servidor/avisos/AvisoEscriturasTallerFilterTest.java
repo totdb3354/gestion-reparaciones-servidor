@@ -66,6 +66,31 @@ class AvisoEscriturasTallerFilterTest {
         verify(avisos, times(3)).avisarCambio();
     }
 
+    /** El grupo, lo que vale cada trabajo y lo que se estima de cada asignación también mueven ese %. */
+    @Test void elGrupoYLosPuntosAvisan() throws Exception {
+        pasar("PUT", "/api/usuarios/7/papel-estadistica", 204);
+        pasar("PUT", "/api/rendimiento/puntos-fila", 204);
+        pasar("PUT", "/api/rendimiento/estimacion", 204);
+        pasar("PUT", "/api/valores-dificultad", 200);
+        verify(avisos, times(4)).avisarCambio();
+    }
+
+    @Test void loDemasDeRendimientoYLosErroresNoAvisan() throws Exception {
+        pasar("PUT", "/api/rendimiento/objetivos", 204);                 // sus parámetros entran el día 1
+        pasar("POST", "/api/rendimiento/objetivos/previa", 200);
+        pasar("POST", "/api/rendimiento/calculadora", 200);
+        pasar("GET", "/api/rendimiento/puntos-fila", 200);
+        pasar("GET", "/api/rendimiento/estimacion", 200);
+        pasar("GET", "/api/valores-dificultad", 200);
+        pasar("PUT", "/api/usuarios/7/papel-estadistica", 422);
+        pasar("PUT", "/api/rendimiento/puntos-fila", 422);
+        pasar("PUT", "/api/rendimiento/estimacion", 403);
+        pasar("PUT", "/api/valores-dificultad", 422);
+        pasar("PUT", "/api/rendimiento/puntos-fila/x", 200);
+        pasar("PUT", "/api/valores-dificultad/x", 200);
+        verifyNoInteractions(avisos);
+    }
+
     @Test void loDemasDeUsuariosNoAvisa() throws Exception {
         pasar("GET", "/api/usuarios/7/horario", 200);
         pasar("GET", "/api/usuarios/7/ausencias", 200);

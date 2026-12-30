@@ -22,8 +22,11 @@ public class AvisoEscriturasTallerFilter extends OncePerRequestFilter {
     static final Set<String> METODOS = Set.of("POST", "PUT", "PATCH", "DELETE");
     static final List<String> RUTAS = List.of("/api/reparaciones", "/api/glass", "/api/pulidos", "/api/asignaciones",
             "/api/solicitudes", "/api/solicitudes-stock", "/api/reparacion-componentes", "/api/telefonos", "/api/tecnicos");
-    /** De los usuarios, solo su horario y los días que no viene: cambian el % del panel de carga y el de la barra del técnico. */
-    private static final Pattern HORARIO_O_AUSENCIAS = Pattern.compile("/api/usuarios/\\d+/(ausencias|horario(/[^/]+)?)");
+    /** Fuera del taller, las que cambian el % del panel de carga y el de la barra del técnico: su horario, los días que no viene, su
+     *  grupo, lo que vale cada trabajo y lo que se estima de cada asignación. Los objetivos no: sus parámetros entran el día 1. */
+    private static final Pattern CAMBIAN_EL_PORCENTAJE = Pattern.compile(
+            "/api/usuarios/\\d+/(ausencias|horario(/[^/]+)?|papel-estadistica)"
+                    + "|/api/rendimiento/(puntos-fila|estimacion)|/api/valores-dificultad");
 
     private static final String BORRADOR = "/borrador";
     private static final String PREDICCION_GLASS = "/api/glass/prediccion";
@@ -37,7 +40,7 @@ public class AvisoEscriturasTallerFilter extends OncePerRequestFilter {
     static boolean esEscrituraDelTaller(String metodo, String ruta) {
         if (ruta.endsWith(BORRADOR) || ruta.equals(PREDICCION_GLASS)) return false;
         return METODOS.contains(metodo) && (RUTAS.stream().anyMatch(r -> ruta.equals(r) || ruta.startsWith(r + "/"))
-                || HORARIO_O_AUSENCIAS.matcher(ruta).matches());
+                || CAMBIAN_EL_PORCENTAJE.matcher(ruta).matches());
     }
 
     @Override
