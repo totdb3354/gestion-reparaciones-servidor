@@ -182,4 +182,103 @@ class RendimientoDAOTest {
         assertTrue(RendimientoDAO.SQL_FILAS.contains("rc.ES_SOLICITUD = 0"));
         assertTrue(RendimientoDAO.SQL_CERRADAS.contains("ID_REP LIKE 'A%'"));
     }
+
+    // ── Fotos de cada día (spec 2026-12-29-progreso-tecnicos §3) ──
+
+    static final LocalDate D29 = LocalDate.of(2026, 12, 29);
+    static final java.sql.Date SQL29 = java.sql.Date.valueOf(D29);
+
+    @Test void cerrarDiaSustituyeSusFotosYLuegoLoDaPorCerrado() {
+        dao.cerrarDia(D29, List.of(new FotoDia(1, D29, 104, 12, true, 8.5, 17.25, 16.58),
+                new FotoDia(2, D29, 78, 0, false, 6.0, 9.1, 11.7)));
+        InOrder orden = inOrder(jdbc);
+        orden.verify(jdbc).update(contains("DELETE FROM Progreso_dia WHERE FECHA = ?"), eq(SQL29));
+        orden.verify(jdbc).update(contains("INSERT INTO Progreso_dia (ID_TEC, FECHA, PCT, PCT_PENDIENTE, CON_OBJETIVO, HORAS,"
+                + " PUNTOS, CIEN)"), eq(1), eq(SQL29), eq(104), eq(12), eq(true), eq(8.5), eq(17.25), eq(16.58));
+        orden.verify(jdbc).update(contains("INSERT INTO Progreso_dia"), eq(2), eq(SQL29), eq(78), eq(0), eq(false), eq(6.0),
+                eq(9.1), eq(11.7));
+        orden.verify(jdbc).update(contains("VALUES ('PROGRESO_CERRADO_HASTA', ?)"), eq(20261229));
+        verifyNoMoreInteractions(jdbc);
+    }
+
+    /** Un día sin nadie con horas (un domingo) también se cierra: si no, el cierre se quedaría parado en él. */
+    @Test void unDiaSinFotosTambienQuedaCerrado() {
+        dao.cerrarDia(LocalDate.of(2026, 12, 27), List.of());
+        verify(jdbc).update(contains("DELETE FROM Progreso_dia"), eq(java.sql.Date.valueOf("2026-12-27")));
+        verify(jdbc).update(contains("'PROGRESO_CERRADO_HASTA'"), eq(20261227));
+        verifyNoMoreInteractions(jdbc);
+    }
+
+    @Test void repetirUnDiaViejoNoMueveElParametroHaciaAtras() {
+        dao.cerrarDia(D29, List.of());
+        verify(jdbc).update(contains("ON DUPLICATE KEY UPDATE VALOR = GREATEST(VALOR, VALUES(VALOR))"), eq(20261229));
+    }
+
+    /** Un día de minutos da porcentajes enormes: sin tope no cabrían en SMALLINT y ese día no se cerraría nunca. */
+    @Test void unPorcentajeEnormeCabeEnLaColumna() {
+        dao.cerrarDia(D29, List.of(new FotoDia(1, D29, 40000, 50000, true, 0.02, 12.0, 0.03)));
+        verify(jdbc).update(contains("INSERT INTO Progreso_dia"), eq(1), eq(SQL29), eq(32767), eq(32767), eq(true), eq(0.02),
+                eq(12.0), eq(0.03));
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test void lasFotosVanPorFechaYTecnico() throws Exception {
+        var rs = mock(java.sql.ResultSet.class);
+        when(rs.getInt("ID_TEC")).thenReturn(4);
+        when(rs.getDate("FECHA")).thenReturn(SQL29);
+        when(rs.getInt("PCT")).thenReturn(104);
+        when(rs.getInt("PCT_PENDIENTE")).thenReturn(12);
+        when(rs.getBoolean("CON_OBJETIVO")).thenReturn(true);
+        when(rs.getDouble("HORAS")).thenReturn(8.5);
+        when(rs.getDouble("PUNTOS")).thenReturn(17.25);
+        when(rs.getDouble("CIEN")).thenReturn(16.58);
+        when(jdbc.query(argThat((String q) -> q != null && q.contains("FROM Progreso_dia WHERE FECHA BETWEEN ? AND ?")
+                        && q.endsWith("ORDER BY FECHA, ID_TEC")), any(RowMapper.class),
+                eq(java.sql.Date.valueOf("2026-12-01")), eq(SQL29)))
+                .thenAnswer(inv -> List.of(((RowMapper<FotoDia>) inv.getArgument(1)).mapRow(rs, 0)));
+        assertEquals(List.of(new FotoDia(4, D29, 104, 12, true, 8.5, 17.25, 16.58)), dao.fotos(LocalDate.of(2026, 12, 1), D29));
+    }
+
+    @Test void laPrimeraFotoEsNullSiNoHayNinguna() {
+        assertNull(dao.primeraFoto());
+        when(jdbc.queryForObject(contains("SELECT MIN(FECHA) FROM Progreso_dia"), eq(java.sql.Date.class))).thenReturn(SQL29);
+        assertEquals(D29, dao.primeraFoto());
+    }
+
+    @Test void cerradoHastaLeeElDiaDelParametroYEsNullSinLaMigracion() {
+        assertNull(dao.cerradoHasta());
+        when(jdbc.queryForList(contains("CLAVE = 'PROGRESO_CERRADO_HASTA'"), eq(Integer.class))).thenReturn(List.of(20261229));
+        assertEquals(D29, dao.cerradoHasta());
+        when(jdbc.queryForList(contains("CLAVE = 'PROGRESO_CERRADO_HASTA'"), eq(Integer.class))).thenReturn(List.of(20270101));
+        assertEquals(LocalDate.of(2027, 1, 1), dao.cerradoHasta());
+    }
+
+    private static java.sql.ResultSet nivelDe(String mes, int idTec, double objetivo) throws Exception {
+        var rs = mock(java.sql.ResultSet.class);
+        when(rs.getString("MES")).thenReturn(mes);
+        when(rs.getInt("ID_TEC")).thenReturn(idTec);
+        when(rs.getString("PAPEL")).thenReturn("TALLER");
+        when(rs.getObject("OBJETIVO")).thenReturn(objetivo);
+        when(rs.getDouble("OBJETIVO")).thenReturn(objetivo);
+        return rs;
+    }
+
+    @Test void losNivelesDeVariosMesesVanPorMesYTecnicoEnUnaConsulta() throws Exception {
+        var a = nivelDe("2026-11", 1, 16.0);
+        var b = nivelDe("2026-12", 1, 17.0);
+        var c = nivelDe("2026-12", 2, 18.0);
+        doAnswer(inv -> {
+            RowCallbackHandler h = inv.getArgument(1);
+            h.processRow(a);
+            h.processRow(b);
+            h.processRow(c);
+            return null;
+        }).when(jdbc).query(contains("FROM Objetivo_mes WHERE MES BETWEEN ? AND ?"), any(RowCallbackHandler.class),
+                eq("2026-11"), eq("2026-12"));
+        var m = dao.nivelesEntre(YearMonth.of(2026, 11), DIC);
+        assertEquals(List.of(YearMonth.of(2026, 11), DIC), List.copyOf(m.keySet()));
+        assertEquals(16.0, m.get(YearMonth.of(2026, 11)).get(1).objetivo());
+        assertEquals(17.0, m.get(DIC).get(1).objetivo());
+        assertEquals(18.0, m.get(DIC).get(2).objetivo());
+    }
 }

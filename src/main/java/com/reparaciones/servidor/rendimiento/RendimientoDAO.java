@@ -165,19 +165,24 @@ public class RendimientoDAO {
         }
     }
 
+    private static final String COLUMNAS_NIVEL = "ID_TEC, PAPEL, PUNTOS, JORNADAS, NIVEL, USA_MEDIANA, MEDIA_GRUPO, MEJOR_GRUPO,"
+            + " OBJETIVO, RACHA, RACHA_DESDE, RACHA_HASTA, RACHA_DIAS, SEMANA, SEMANA_DESDE, SEMANA_DIAS, REFERENCIA, ID_TEC_MEJOR,"
+            + " P_PESO_MEDIA, P_PESO_REF, P_RACHA, P_MIN_EQUIPO";
+
+    private static NivelGuardado nivel(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new NivelGuardado(rs.getInt("ID_TEC"),
+                rs.getString("PAPEL"), rs.getDouble("PUNTOS"), rs.getDouble("JORNADAS"), rs.getDouble("NIVEL"),
+                rs.getBoolean("USA_MEDIANA"), dbl(rs, "MEDIA_GRUPO"), dbl(rs, "MEJOR_GRUPO"), dbl(rs, "OBJETIVO"),
+                dbl(rs, "RACHA"), fecha(rs, "RACHA_DESDE"), fecha(rs, "RACHA_HASTA"), entero(rs, "RACHA_DIAS"),
+                dbl(rs, "SEMANA"), fecha(rs, "SEMANA_DESDE"), entero(rs, "SEMANA_DIAS"), dbl(rs, "REFERENCIA"),
+                entero(rs, "ID_TEC_MEJOR"), dbl(rs, "P_PESO_MEDIA"), dbl(rs, "P_PESO_REF"), entero(rs, "P_RACHA"),
+                entero(rs, "P_MIN_EQUIPO"));
+    }
+
     public Map<Integer, NivelGuardado> niveles(YearMonth mes) {
         Map<Integer, NivelGuardado> out = new LinkedHashMap<>();
-        jdbc.query("SELECT ID_TEC, PAPEL, PUNTOS, JORNADAS, NIVEL, USA_MEDIANA, MEDIA_GRUPO, MEJOR_GRUPO, OBJETIVO, RACHA,"
-                        + " RACHA_DESDE, RACHA_HASTA, RACHA_DIAS, SEMANA, SEMANA_DESDE, SEMANA_DIAS, REFERENCIA, ID_TEC_MEJOR,"
-                        + " P_PESO_MEDIA, P_PESO_REF, P_RACHA, P_MIN_EQUIPO FROM Objetivo_mes WHERE MES = ?",
-                (RowCallbackHandler) rs -> out.put(rs.getInt("ID_TEC"), new NivelGuardado(rs.getInt("ID_TEC"),
-                        rs.getString("PAPEL"), rs.getDouble("PUNTOS"), rs.getDouble("JORNADAS"), rs.getDouble("NIVEL"),
-                        rs.getBoolean("USA_MEDIANA"), dbl(rs, "MEDIA_GRUPO"), dbl(rs, "MEJOR_GRUPO"), dbl(rs, "OBJETIVO"),
-                        dbl(rs, "RACHA"), fecha(rs, "RACHA_DESDE"), fecha(rs, "RACHA_HASTA"), entero(rs, "RACHA_DIAS"),
-                        dbl(rs, "SEMANA"), fecha(rs, "SEMANA_DESDE"), entero(rs, "SEMANA_DIAS"), dbl(rs, "REFERENCIA"),
-                        entero(rs, "ID_TEC_MEJOR"), dbl(rs, "P_PESO_MEDIA"), dbl(rs, "P_PESO_REF"), entero(rs, "P_RACHA"),
-                        entero(rs, "P_MIN_EQUIPO"))),
-                mes.toString());
+        jdbc.query("SELECT " + COLUMNAS_NIVEL + " FROM Objetivo_mes WHERE MES = ?",
+                (RowCallbackHandler) rs -> out.put(rs.getInt("ID_TEC"), nivel(rs)), mes.toString());
         return out;
     }
 
@@ -288,28 +293,58 @@ public class RendimientoDAO {
 
     /** Fotos entre dos días (incluidos), por fecha y técnico. */
     public List<FotoDia> fotos(LocalDate desde, LocalDate hasta) {
-        throw new UnsupportedOperationException("Task S1");
+        return jdbc.query("SELECT ID_TEC, FECHA, PCT, PCT_PENDIENTE, CON_OBJETIVO, HORAS, PUNTOS, CIEN"
+                        + " FROM Progreso_dia WHERE FECHA BETWEEN ? AND ? ORDER BY FECHA, ID_TEC",
+                (rs, i) -> new FotoDia(rs.getInt("ID_TEC"), fecha(rs, "FECHA"), rs.getInt("PCT"), rs.getInt("PCT_PENDIENTE"),
+                        rs.getBoolean("CON_OBJETIVO"), rs.getDouble("HORAS"), rs.getDouble("PUNTOS"), rs.getDouble("CIEN")),
+                fecha(desde), fecha(hasta));
     }
 
     /** El primer día con alguna foto; null si no hay ninguna. */
     public LocalDate primeraFoto() {
-        throw new UnsupportedOperationException("Task S1");
+        java.sql.Date d = jdbc.queryForObject("SELECT MIN(FECHA) FROM Progreso_dia", java.sql.Date.class);
+        return d == null ? null : d.toLocalDate();
     }
 
     /** Último día cerrado (parámetro PROGRESO_CERRADO_HASTA); null si falta (sin la migración no se cierra nada). */
     public LocalDate cerradoHasta() {
-        throw new UnsupportedOperationException("Task S1");
+        List<Integer> l = jdbc.queryForList("SELECT VALOR FROM Parametro WHERE CLAVE = 'PROGRESO_CERRADO_HASTA'", Integer.class);
+        if (l.isEmpty()) return null;
+        int v = l.get(0);
+        return LocalDate.of(v / 10000, v / 100 % 100, v % 100);
     }
 
     /** Guarda las fotos de un día y lo da por cerrado, todo o nada. Repetirlo sustituye las fotos de ese día. */
     @Transactional
     public void cerrarDia(LocalDate dia, List<FotoDia> fotos) {
-        throw new UnsupportedOperationException("Task S1");
+        jdbc.update("DELETE FROM Progreso_dia WHERE FECHA = ?", fecha(dia));
+        for (FotoDia f : fotos)
+            jdbc.update("INSERT INTO Progreso_dia (ID_TEC, FECHA, PCT, PCT_PENDIENTE, CON_OBJETIVO, HORAS, PUNTOS, CIEN)"
+                            + " VALUES (?,?,?,?,?,?,?,?)",
+                    f.idTec(), fecha(dia), smallint(f.pct()), smallint(f.pctPendiente()), f.conObjetivo(), f.horas(),
+                    f.puntos(), f.cien());
+        // GREATEST: repetir un día viejo no reabre los de después
+        jdbc.update("INSERT INTO Parametro (CLAVE, VALOR) VALUES ('PROGRESO_CERRADO_HASTA', ?)"
+                + " ON DUPLICATE KEY UPDATE VALOR = GREATEST(VALOR, VALUES(VALOR))", aaaammdd(dia));
+    }
+
+    /** Un día de minutos da porcentajes que no caben en la columna: sin tope, ese día no se cerraría nunca. */
+    private static int smallint(int pct) {
+        return Math.min(pct, Short.MAX_VALUE);
+    }
+
+    private static int aaaammdd(LocalDate dia) {
+        return dia.getYear() * 10000 + dia.getMonthValue() * 100 + dia.getDayOfMonth();
     }
 
     /** Los niveles guardados de cada mes, de {@code desde} a {@code hasta} (incluidos): mes → técnico → nivel, en orden de mes. */
     public SortedMap<YearMonth, Map<Integer, NivelGuardado>> nivelesEntre(YearMonth desde, YearMonth hasta) {
-        throw new UnsupportedOperationException("Task S1");
+        SortedMap<YearMonth, Map<Integer, NivelGuardado>> out = new TreeMap<>();
+        jdbc.query("SELECT MES, " + COLUMNAS_NIVEL + " FROM Objetivo_mes WHERE MES BETWEEN ? AND ? ORDER BY MES, ID_TEC",
+                (RowCallbackHandler) rs -> out.computeIfAbsent(YearMonth.parse(rs.getString("MES")), k -> new LinkedHashMap<>())
+                        .put(rs.getInt("ID_TEC"), nivel(rs)),
+                desde.toString(), hasta.toString());
+        return out;
     }
 
     // ── Papeles y registro ────────────────────────────────────────────────────
