@@ -60,6 +60,38 @@ class AvisosTallerTest {
         assertFalse(a.activo());
     }
 
+    @Test void loDeAntesCorreEnCadaCambioYAntesDeProgramarElAviso() {
+        List<String> orden = new ArrayList<>();
+        when(planificador.schedule(any(Runnable.class), anyLong(), any(TimeUnit.class))).thenAnswer(i -> {
+            orden.add("aviso");
+            return null;
+        });
+        AvisosTaller a = avisos(true);
+        a.antesDeAvisar(() -> orden.add("olvidar"));
+        a.avisarCambio();
+        a.avisarCambio();                                        // misma ventana: no hay otro aviso, pero sí que olvidar
+        assertEquals(List.of("olvidar", "aviso", "olvidar"), orden);
+    }
+
+    @Test void loDeAntesCorreAunqueElCanalEsteApagado() {
+        Runnable olvidar = mock(Runnable.class);
+        AvisosTaller a = avisos(false);
+        a.antesDeAvisar(olvidar);
+        a.avisarCambio();
+        verify(olvidar).run();
+        verifyNoInteractions(planificador);
+    }
+
+    @Test void siLoDeAntesLanzaElAvisoSaleIgual() {
+        Runnable otra = mock(Runnable.class);
+        AvisosTaller a = avisos(true);
+        a.antesDeAvisar(() -> { throw new IllegalStateException("raro"); });
+        a.antesDeAvisar(otra);
+        assertDoesNotThrow(a::avisarCambio);
+        verify(otra).run();
+        verify(planificador).schedule(any(Runnable.class), eq(AvisosTaller.VENTANA_MS), eq(TimeUnit.MILLISECONDS));
+    }
+
     @Test void unEmisorCaidoSeQuitaYLosDemasSiguen() throws IOException {
         AvisosTaller a = avisos(true);
         SseEmitter caido = a.abrir();

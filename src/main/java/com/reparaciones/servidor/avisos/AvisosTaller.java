@@ -9,8 +9,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
@@ -35,6 +37,7 @@ public class AvisosTaller {
     static final long VENTANA_MS = 500;
 
     private final Set<SseEmitter> emisores = ConcurrentHashMap.newKeySet();
+    private final List<Runnable> antes = new CopyOnWriteArrayList<>();
     private final AtomicBoolean pendiente = new AtomicBoolean();
     private final ScheduledExecutorService planificador;
     private final boolean activo;
@@ -88,12 +91,19 @@ public class AvisosTaller {
 
     /** Lo que hay que hacer en cada cambio antes de avisar, esté o no activo el canal (olvidar lo calculado). No debe lanzar. */
     public void antesDeAvisar(Runnable accion) {
-        throw new UnsupportedOperationException("Task S3");
+        antes.add(accion);
     }
 
     /** Algo del taller ha cambiado. Desde cualquier hilo, sin bloquear: lo que llegue en {@value #VENTANA_MS} ms sale en un
-     *  único aviso. */
+     *  único aviso. Lo de {@link #antesDeAvisar} corre aquí mismo en cada cambio, también con el canal apagado. */
     public void avisarCambio() {
+        for (Runnable accion : antes) {
+            try {
+                accion.run();
+            } catch (RuntimeException ex) {
+                log.warn("Falló lo que va antes del aviso del taller", ex);
+            }
+        }
         if (!activo) return;
         if (pendiente.compareAndSet(false, true)) {
             try {
