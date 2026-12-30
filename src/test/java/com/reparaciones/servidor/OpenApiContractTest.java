@@ -832,6 +832,48 @@ class OpenApiContractTest {
         assertNullable(esquemas, "SalidasCambio", "salida", "hasta", "quitar");
     }
 
+    /** 1.21.0 (spec 2026-12-29-progreso-tecnicos §5): el progreso del técnico y los días al 100 % del responsable. */
+    @Test void elContratoPublicaElProgreso() throws Exception {
+        String token = jwtUtil.generateToken(new UsuarioPrincipal(1, "admin", "", "ADMIN", null));
+        var res = mvc.perform(get("/v3/api-docs").header("Authorization", "Bearer " + token)).andReturn().getResponse();
+        assertEquals(200, res.getStatus());
+        JsonNode doc = JSON.readTree(res.getContentAsString());
+        JsonNode paths = doc.get("paths");
+        JsonNode esquemas = doc.path("components").path("schemas");
+
+        // Lo del técnico: sin parámetros (siempre lo suyo) y solo porcentajes (D2).
+        assertCodigos(paths, "/api/mi-progreso", "get", "200", "403", "503");
+        assertTrue(paths.path("/api/mi-progreso").path("get").path("parameters").isMissingNode(), "mi-progreso no tiene parámetros");
+        assertTrue(refDeLaRespuesta(paths, "/api/mi-progreso", "get", "200").endsWith("/MiProgreso"));
+        assertEquals(Set.of("fecha", "visible", "mide", "pct", "terminado", "conObjetivo", "racha", "mejor", "esRecord", "dias"),
+                Set.copyOf(nombres(esquemas.path("MiProgreso").path("properties"))), "ni puntos ni la cifra del objetivo");
+        assertNullable(esquemas, "MiProgreso", "pct");
+        assertNoNullable(esquemas, "MiProgreso", "fecha", "visible", "mide", "terminado", "conObjetivo", "racha", "mejor", "esRecord", "dias");
+        assertNoNullable(esquemas, "MiProgresoDia", "fecha", "resultado");
+        assertEquals(List.of("SUMA", "CORTA", "NEUTRO"), valoresDe(esquemas.path("MiProgresoDia").path("properties").path("resultado")));
+
+        // Lo del responsable.
+        assertCodigos(paths, "/api/rendimiento/dias-100", "get", "200", "422");
+        assertFalse(parametro(paths, "/api/rendimiento/dias-100", "get", "mes").path("required").asBoolean(true), "mes es opcional");
+        assertTrue(refDeLaRespuesta(paths, "/api/rendimiento/dias-100", "get", "200").endsWith("/Dias100"));
+        assertNullable(esquemas, "Dias100", "desde");
+        assertNoNullable(esquemas, "Dias100", "hoy", "mes", "mesActual", "jornadasTramo", "festivos", "tecnicos");
+        // racha, mejorRacha y mejorDia pueden ser null, pero son una $ref: la web lo pone en su tipo (client.ts).
+        assertNullable(esquemas, "Dias100FilaTecnico", "ultimoCorte", "mediaMes");
+        assertNoNullable(esquemas, "Dias100FilaTecnico", "idTec", "nombre", "conObjetivo", "jornadas", "esteMes", "mesAnterior", "rachas",
+                "meses", "dias");
+        assertFalse(esquemas.path("Dias100Tramo").has("nullable"), "Tramo no es nullable como componente: es el elemento de rachas");
+        assertNullable(esquemas, "Dias100Tramo", "corte", "pctCorte");
+        assertNoNullable(esquemas, "Dias100Tramo", "desde", "hasta", "dias");
+        assertNoNullable(esquemas, "Dias100Cuenta", "al100", "medidos");
+        assertNoNullable(esquemas, "Dias100DiaPct", "fecha", "pct");
+        assertNoNullable(esquemas, "Dias100Mes", "mes", "mejorTramo", "desde", "hasta", "objetivo");
+        assertNoNullable(esquemas, "Dias100Dia", "fecha", "resultado");
+        assertNullable(esquemas, "Dias100Dia", "pct");
+        assertEquals(List.of("SUMA", "CORTA", "TERMINADO", "NO_VINO", "FESTIVO", "NO_LABORABLE", "SIN_OBJETIVO", "SIN_FOTO"),
+                valoresDe(esquemas.path("Dias100Dia").path("properties").path("resultado")));
+    }
+
     /** 1.15.0: Estadísticas, subproyecto 1. */
     @Test void elContratoPublicaLasEstadisticas() throws Exception {
         String token = jwtUtil.generateToken(new UsuarioPrincipal(1, "admin", "", "ADMIN", null));
