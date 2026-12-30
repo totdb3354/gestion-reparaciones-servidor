@@ -58,7 +58,8 @@ public final class EstadoUnidad {
         // 04/12: ID solo con ID. A un pedido de ID solo un ID, y un ID solo a un pedido de ID (en Amazon ya es GRADO_NO_VENDIBLE).
         if (GradoId.es(original) != ac.pideId())
             return new Resultado("NO_CUADRA", "GRADO_ID", sim, false, false, SkuNa.esNa(v.grade()) ? "n/a" : original);
-        boolean ms = grado.startsWith("MS");
+        boolean ms = GradoMs.es(grado);
+        if (ac.pideMs()) return deMs(ac, v, sim, ms);
         // 1.5.5: el C va antes que el color, pero si además es de otro color se dice también (pedido Blanco, móvil Negro C: «grado: C
         // · color: Negro»), para que el chasis que le ponga el taller sea el del pedido.
         if (cSinReparar(v)) {
@@ -85,6 +86,15 @@ public final class EstadoUnidad {
         if (colorVale && gradoVale) return new Resultado("NECESITA_TALLER", "COLOR_O_GRADO", sim, false, ms, null);
         return colorVale ? new Resultado("NECESITA_TALLER", "GRADO", sim, false, ms, base)
                 : new Resultado("NECESITA_TALLER", "COLOR", sim, false, ms, v.color());
+    }
+
+    /** 30/12: un pedido de Ms. Solo vale un Ms, y es justo lo pedido: cuadra sin el aviso de Ms, y un MsC no necesita el taller (el
+     *  SKU Ms no distingue la letra). Lo que no es Ms, tampoco un n/a, no cuadra. */
+    private static Resultado deMs(Aceptacion ac, LoQueVale.Valor v, String sim, boolean ms) {
+        if (!ms) return new Resultado("NO_CUADRA", "GRADO", sim, false, false, SkuNa.esNa(v.grade()) ? "n/a" : v.grade().strip());
+        if ((v.sku() == null || !ac.acepta(v.sku())) && !ac.aceptaColor(v.color()))
+            return new Resultado("NECESITA_TALLER", "COLOR", sim, false, false, v.color());
+        return sim != null ? new Resultado("CON_AVISO", null, sim, false, false, null) : new Resultado("CUADRA", null);
     }
 
     /** Un C (con o sin Ms, con o sin «100») que el taller no ha convertido en A: solo el chasis lo hace A, la bateria nueva solo añade «100». Mira el grado que cuenta ahora. */

@@ -65,7 +65,7 @@ public final class Recomendador {
             if (yaPuestos.contains(clave) || clave.equals(reservadaPropia)) continue;
             int nivel = nivel(ac, canal, m, v, trabajos.get(clave));
             if (nivel == 0) continue;
-            validos.add(new Puntuado(m, new Candidato(m.imeiSn(), v.sku(), m.ubicacion(), nivel), esMs(v.grade())));
+            validos.add(new Puntuado(m, new Candidato(m.imeiSn(), v.sku(), m.ubicacion(), nivel), GradoMs.es(v.grade())));
         }
         // Un Ms es una decisión excepcional de una persona (25/11): se propone, pero detrás de todos los demás, sea cual sea
         // su nivel; entre Ms, el orden de siempre.
@@ -93,10 +93,5 @@ public final class Recomendador {
             case "NECESITA_TALLER" -> 3;
             default -> 0;
         };
-    }
-
-    private static boolean esMs(String grado) {
-        String g = grado == null ? "" : grado.strip();
-        return g.length() >= 2 && g.substring(0, 2).equalsIgnoreCase("Ms");
     }
 }
