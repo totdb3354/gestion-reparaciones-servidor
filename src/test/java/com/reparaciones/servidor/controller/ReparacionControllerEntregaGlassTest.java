@@ -6,7 +6,7 @@ import com.reparaciones.servidor.model.EstadoAbrir;
 import com.reparaciones.servidor.model.ReparacionResumen;
 import com.reparaciones.servidor.model.ResultadoEntregaGlass;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
-import com.reparaciones.servidor.service.CargaAsignacionesService;
+import com.reparaciones.servidor.service.CargaPanelService;
 import com.reparaciones.servidor.service.EntregaGlassService;
 import com.reparaciones.servidor.service.GuardadoReparacion;
 import com.reparaciones.servidor.nsys.DescripcionMovil;
@@ -28,8 +28,8 @@ class ReparacionControllerEntregaGlassTest {
     private final EntregaGlassService servicio = mock(EntregaGlassService.class);
     private final ReparacionController ctl = new ReparacionController(
             dao, mock(ReparacionComponenteDAO.class), logDao, mock(BorradorDAO.class), mock(ComponenteDAO.class),
-            mock(TecnicoDAO.class), new RegistroIdempotencia(),
-            mock(CargaAsignacionesService.class), servicio, new GuardadoReparacion(dao, mock(TallerReparaciones.class), mock(com.reparaciones.servidor.service.AusenciaAlRegistrar.class), mock(com.reparaciones.servidor.dao.PantallaRotaDAO.class), mock(com.reparaciones.servidor.dao.LogDAO.class)), mock(DescripcionMovil.class), mock(com.reparaciones.servidor.rendimiento.RendimientoService.class),
+            new RegistroIdempotencia(),
+            mock(CargaPanelService.class), servicio, new GuardadoReparacion(dao, mock(TallerReparaciones.class), mock(com.reparaciones.servidor.service.AusenciaAlRegistrar.class), mock(com.reparaciones.servidor.dao.PantallaRotaDAO.class), mock(com.reparaciones.servidor.dao.LogDAO.class)), mock(DescripcionMovil.class),
             mock(com.reparaciones.servidor.service.PantallaRotaService.class));
     private final UsuarioPrincipal tecnico = new UsuarioPrincipal(42, "tecnico_j", "x", "TECNICO", 7);
 

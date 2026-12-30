@@ -8,7 +8,7 @@ import com.reparaciones.servidor.model.ReparacionResumen;
 import com.reparaciones.servidor.nsys.DescripcionMovil;
 import com.reparaciones.servidor.nsys.TallerReparaciones;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
-import com.reparaciones.servidor.service.CargaAsignacionesService;
+import com.reparaciones.servidor.service.CargaPanelService;
 import com.reparaciones.servidor.service.EntregaGlassService;
 import com.reparaciones.servidor.service.GuardadoReparacion;
 import org.junit.jupiter.api.Test;
@@ -34,10 +34,10 @@ class ReparacionControllerPantallaRotaTest {
     private final PantallaRotaDAO pantallaDao = mock(PantallaRotaDAO.class);
     private final ReparacionController ctl = new ReparacionController(
             dao, mock(ReparacionComponenteDAO.class), logDao, mock(BorradorDAO.class), mock(ComponenteDAO.class),
-            mock(TecnicoDAO.class), new RegistroIdempotencia(),
-            mock(CargaAsignacionesService.class), mock(EntregaGlassService.class),
+            new RegistroIdempotencia(),
+            mock(CargaPanelService.class), mock(EntregaGlassService.class),
             new GuardadoReparacion(dao, mock(TallerReparaciones.class), mock(com.reparaciones.servidor.service.AusenciaAlRegistrar.class), mock(PantallaRotaDAO.class), mock(LogDAO.class)),
-            mock(DescripcionMovil.class), mock(com.reparaciones.servidor.rendimiento.RendimientoService.class),
+            mock(DescripcionMovil.class),
             new com.reparaciones.servidor.service.PantallaRotaService(pantallaDao, logDao));
     private final UsuarioPrincipal tecnico = new UsuarioPrincipal(42, "tecnico_j", "x", "TECNICO", 7);
     private final UsuarioPrincipal logistica = new UsuarioPrincipal(5, "super", "x", "SUPERTECNICO", 3);

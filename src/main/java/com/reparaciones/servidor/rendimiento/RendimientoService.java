@@ -460,14 +460,10 @@ public class RendimientoService {
     public record CargaHoy(Map<Integer, CargaPuntos.Fila> total, Map<Integer, CargaPuntos.Fila> pedidos,
                            Map<Integer, RendimientoDAO.NivelGuardado> niveles, Map<Integer, Double> objetivoDia) {}
 
-    /** La carga de hoy en los dos alcances (spec §5.3, §6 y §7). El 100 % de cada uno es su objetivo del mes
-     *  (a escala de sus horas de hoy); sin objetivo, su nivel, o la mediana del taller si no tiene fila. */
-    public CargaHoy cargaDeHoy(List<Asignacion> abiertas, List<Tecnico> tecnicos, ToDoubleFunction<Integer> horasHoy) {
-        return cargaDe(hoy(), abiertas, tecnicos, horasHoy);
-    }
-
-    /** La misma cuenta para un día cualquiera: los eventos hasta ese día y los niveles del mes de ese día. abiertas son las que
-     *  seguían abiertas al acabarlo (spec 2026-12-29-progreso-tecnicos §3.1). */
+    /** La carga de un día en los dos alcances (spec §5.3, §6 y §7): los eventos hasta ese día y los niveles de su mes. El
+     *  100 % de cada uno es su objetivo del mes (a escala de sus horas); sin objetivo, su nivel, o la mediana del taller si no
+     *  tiene fila. En un día ya acabado, abiertas son las que seguían abiertas al acabarlo (spec 2026-12-29-progreso-tecnicos
+     *  §3.1). */
     public CargaHoy cargaDe(LocalDate hoy, List<Asignacion> abiertas, List<Tecnico> tecnicos,
                             ToDoubleFunction<Integer> horasHoy) {
         Valores v = valores();
