@@ -221,14 +221,16 @@ public class ReparacionDAO {
         return jdbc.query(HISTORIAL_SELECT + ORDER_HISTORIAL, RESUMEN_MAPPER);
     }
 
+    /** Agrupación y orden de la lista del panel ({@link #ASIGNACION_SELECT}). */
+    private static final String GRUPO_ASIGNACION =
+            " GROUP BY r.ID_REP, r.IMEI, t.NOMBRE, r.FECHA_ASIG, r.FECHA_FIN," +
+            " r.ID_REP_ANTERIOR, r.ID_TEC, r.UPDATED_AT, tel.MODELO, r.COMENTARIO_ASIGNACION, tel.OBSERVACION, tel.UPDATED_AT, r.URGENTE, r.ES_CHASIS, r.POR_CERRAR, r.POR_CERRAR_AT, ta.NOMBRE, cli.NOMBRE, cliTel.NOMBRE ORDER BY r.FECHA_ASIG ASC";
+
     public List<ReparacionResumen> getAsignaciones(Integer idTecFilter) {
-        String sql = ASIGNACION_SELECT;
-        String groupBy = " GROUP BY r.ID_REP, r.IMEI, t.NOMBRE, r.FECHA_ASIG, r.FECHA_FIN," +
-                         " r.ID_REP_ANTERIOR, r.ID_TEC, r.UPDATED_AT, tel.MODELO, r.COMENTARIO_ASIGNACION, tel.OBSERVACION, tel.UPDATED_AT, r.URGENTE, r.ES_CHASIS, r.POR_CERRAR, r.POR_CERRAR_AT, ta.NOMBRE, cli.NOMBRE, cliTel.NOMBRE ORDER BY r.FECHA_ASIG ASC";
         if (idTecFilter != null) {
-            return jdbc.query(sql + " AND r.ID_TEC = ?" + groupBy, RESUMEN_MAPPER, idTecFilter);
+            return jdbc.query(ASIGNACION_SELECT + " AND r.ID_TEC = ?" + GRUPO_ASIGNACION, RESUMEN_MAPPER, idTecFilter);
         }
-        return jdbc.query(sql + groupBy, RESUMEN_MAPPER);
+        return jdbc.query(ASIGNACION_SELECT + GRUPO_ASIGNACION, RESUMEN_MAPPER);
     }
 
     /** Asignaciones (A/AG) COMPLETADAS desde el corte dado (inicio de hoy en Madrid):
@@ -258,7 +260,19 @@ public class ReparacionDAO {
     /** Asignaciones de los tres tipos (A, AG y AP) que estaban abiertas en ese instante: creadas antes y sin cerrar o cerradas
      *  después (spec 2026-12-29-progreso-tecnicos §3.1). */
     public List<ReparacionResumen> getAsignacionesAbiertasAl(java.sql.Timestamp instante) {
-        throw new UnsupportedOperationException("Task S1");
+        List<ReparacionResumen> out = new ArrayList<>(jdbc.query(abiertasAl(ASIGNACION_SELECT) + GRUPO_ASIGNACION,
+                RESUMEN_MAPPER, instante, instante));
+        out.addAll(jdbc.query(abiertasAl(GLASS_ASIGNACION_SELECT) + GRUPO_ASIGNACION_GLASS, RESUMEN_MAPPER, instante, instante));
+        out.addAll(jdbc.query(abiertasAl(ASIGNACION_PULIDO_SELECT) + " ORDER BY r.FECHA_ASIG ASC", RESUMEN_MAPPER, instante, instante));
+        return out;
+    }
+
+    /** El SELECT de una lista del panel con «abierta en ese instante» en vez de «abierta ahora»: dos parámetros, los dos el instante. */
+    private static String abiertasAl(String select) {
+        String sql = select.replace("r.FECHA_FIN IS NULL", "r.FECHA_ASIG < ? AND (r.FECHA_FIN IS NULL OR r.FECHA_FIN >= ?)");
+        if (sql.equals(select))
+            throw new IllegalStateException("Un SELECT de asignaciones cambió: revisar getAsignacionesAbiertasAl");
+        return sql;
     }
 
     public Optional<ReparacionResumen> getAsignacionById(String idRep) {
@@ -1257,13 +1271,16 @@ public class ReparacionDAO {
             JOIN_CLIENTES +
             " WHERE r.ID_REP LIKE 'G%'";
 
+    /** Agrupación y orden de la lista del panel ({@link #GLASS_ASIGNACION_SELECT}). */
+    private static final String GRUPO_ASIGNACION_GLASS =
+            " GROUP BY r.ID_REP, r.IMEI, t.NOMBRE, r.FECHA_ASIG, r.FECHA_FIN," +
+            " r.ID_REP_ANTERIOR, r.ID_TEC, r.UPDATED_AT, tel.MODELO, r.COMENTARIO_ASIGNACION," +
+            " tel.OBSERVACION, tel.UPDATED_AT, r.URGENTE, r.ES_CHASIS, r.ENTREGADO_AT, r.ENTREGADO_POR, ta.NOMBRE, cli.NOMBRE, cliTel.NOMBRE ORDER BY r.FECHA_ASIG ASC";
+
     public List<ReparacionResumen> getAsignacionesGlass(Integer idTecFilter) {
-        String groupBy = " GROUP BY r.ID_REP, r.IMEI, t.NOMBRE, r.FECHA_ASIG, r.FECHA_FIN," +
-                " r.ID_REP_ANTERIOR, r.ID_TEC, r.UPDATED_AT, tel.MODELO, r.COMENTARIO_ASIGNACION," +
-                " tel.OBSERVACION, tel.UPDATED_AT, r.URGENTE, r.ES_CHASIS, r.ENTREGADO_AT, r.ENTREGADO_POR, ta.NOMBRE, cli.NOMBRE, cliTel.NOMBRE ORDER BY r.FECHA_ASIG ASC";
         if (idTecFilter != null)
-            return jdbc.query(GLASS_ASIGNACION_SELECT + " AND r.ID_TEC = ?" + groupBy, RESUMEN_MAPPER, idTecFilter);
-        return jdbc.query(GLASS_ASIGNACION_SELECT + groupBy, RESUMEN_MAPPER);
+            return jdbc.query(GLASS_ASIGNACION_SELECT + " AND r.ID_TEC = ?" + GRUPO_ASIGNACION_GLASS, RESUMEN_MAPPER, idTecFilter);
+        return jdbc.query(GLASS_ASIGNACION_SELECT + GRUPO_ASIGNACION_GLASS, RESUMEN_MAPPER);
     }
 
     public List<ReparacionResumen> getHistorialGlass(Integer idTecFilter) {
