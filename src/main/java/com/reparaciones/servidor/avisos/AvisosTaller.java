@@ -86,6 +86,11 @@ public class AvisosTaller {
         return new SseEmitter(VIDA_MS);
     }
 
+    /** Lo que hay que hacer en cada cambio antes de avisar, esté o no activo el canal (olvidar lo calculado). No debe lanzar. */
+    public void antesDeAvisar(Runnable accion) {
+        throw new UnsupportedOperationException("Task S3");
+    }
+
     /** Algo del taller ha cambiado. Desde cualquier hilo, sin bloquear: lo que llegue en {@value #VENTANA_MS} ms sale en un
      *  único aviso. */
     public void avisarCambio() {

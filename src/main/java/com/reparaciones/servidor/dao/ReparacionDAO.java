@@ -255,6 +255,12 @@ public class ReparacionDAO {
         return result;
     }
 
+    /** Asignaciones de los tres tipos (A, AG y AP) que estaban abiertas en ese instante: creadas antes y sin cerrar o cerradas
+     *  después (spec 2026-12-29-progreso-tecnicos §3.1). */
+    public List<ReparacionResumen> getAsignacionesAbiertasAl(java.sql.Timestamp instante) {
+        throw new UnsupportedOperationException("Task S1");
+    }
+
     public Optional<ReparacionResumen> getAsignacionById(String idRep) {
         String sql = ASIGNACION_SELECT + " AND r.ID_REP = ?" +
                 " GROUP BY r.ID_REP, r.IMEI, t.NOMBRE, r.FECHA_ASIG, r.FECHA_FIN," +

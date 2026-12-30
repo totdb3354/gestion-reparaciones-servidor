@@ -284,6 +284,34 @@ public class RendimientoDAO {
         return l.isEmpty() ? null : l.get(0);
     }
 
+    // ── Fotos de cada día (spec 2026-12-29-progreso-tecnicos §3) ──────────────
+
+    /** Fotos entre dos días (incluidos), por fecha y técnico. */
+    public List<FotoDia> fotos(LocalDate desde, LocalDate hasta) {
+        throw new UnsupportedOperationException("Task S1");
+    }
+
+    /** El primer día con alguna foto; null si no hay ninguna. */
+    public LocalDate primeraFoto() {
+        throw new UnsupportedOperationException("Task S1");
+    }
+
+    /** Último día cerrado (parámetro PROGRESO_CERRADO_HASTA); null si falta (sin la migración no se cierra nada). */
+    public LocalDate cerradoHasta() {
+        throw new UnsupportedOperationException("Task S1");
+    }
+
+    /** Guarda las fotos de un día y lo da por cerrado, todo o nada. Repetirlo sustituye las fotos de ese día. */
+    @Transactional
+    public void cerrarDia(LocalDate dia, List<FotoDia> fotos) {
+        throw new UnsupportedOperationException("Task S1");
+    }
+
+    /** Los niveles guardados de cada mes, de {@code desde} a {@code hasta} (incluidos): mes → técnico → nivel, en orden de mes. */
+    public SortedMap<YearMonth, Map<Integer, NivelGuardado>> nivelesEntre(YearMonth desde, YearMonth hasta) {
+        throw new UnsupportedOperationException("Task S1");
+    }
+
     // ── Papeles y registro ────────────────────────────────────────────────────
 
     public Map<Integer, String> papeles() {

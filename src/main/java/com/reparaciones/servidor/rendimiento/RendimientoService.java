@@ -463,7 +463,13 @@ public class RendimientoService {
     /** La carga de hoy en los dos alcances (spec §5.3, §6 y §7). El 100 % de cada uno es su objetivo del mes
      *  (a escala de sus horas de hoy); sin objetivo, su nivel, o la mediana del taller si no tiene fila. */
     public CargaHoy cargaDeHoy(List<Asignacion> abiertas, List<Tecnico> tecnicos, ToDoubleFunction<Integer> horasHoy) {
-        LocalDate hoy = hoy();
+        return cargaDe(hoy(), abiertas, tecnicos, horasHoy);
+    }
+
+    /** La misma cuenta para un día cualquiera: los eventos hasta ese día y los niveles del mes de ese día. abiertas son las que
+     *  seguían abiertas al acabarlo (spec 2026-12-29-progreso-tecnicos §3.1). */
+    public CargaHoy cargaDe(LocalDate hoy, List<Asignacion> abiertas, List<Tecnico> tecnicos,
+                            ToDoubleFunction<Integer> horasHoy) {
         Valores v = valores();
         Datos d = datos(hoy.minusDays(DIAS_CARGA), hoy, v, horarios(), calendario.festivos());
         Map<TipoAsignacion, Double> est = dao.estimacionVigente();
