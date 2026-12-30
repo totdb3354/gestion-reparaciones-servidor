@@ -412,7 +412,9 @@ estadísticas de la 1.15.0.
   (`PUNTOS_FILA`, `ESTIMACION_CARGA`, `OBJETIVOS_RENDIMIENTO`). El registro de `GET /puntos-fila` trae además los cambios
   de grupo (`PAPEL_ESTADISTICA`), los días que no viene (`AUSENCIA`), la calibración y la igualación, y los cambios desde
   «Datos y método» de Estadísticas (`EDITAR_PUNTOS`). Si un `PUT /puntos-fila` falla a medias, lo escrito se queda, se
-  avisa a la foto de las estadísticas y el mes lo rehace la tarea de cada hora.
+  avisa a la foto de las estadísticas y el mes lo rehace la tarea de cada hora. Desde la 1.21.0, `PUT /puntos-fila` y
+  `PUT /estimacion` avisan en directo si terminan bien, para que los paneles se refresquen; `PUT /objetivos` no: sus
+  parámetros entran el día 1.
 - `GET /api/rendimiento/escala-glass?desde=AAAA-MM-DD&hasta=AAAA-MM-DD&v7=true|false` (solo RENDIMIENTO): `{ r, g, diasR,
   diasG, factor }` del rango (puntos por jornada de los días de reparación y de los de glass, y su cociente R/G; `null`
   si no hay días bastantes). Rango de 1 a 400 días; si no, `422`.
@@ -450,10 +452,12 @@ estadísticas de la 1.15.0.
   persona no existe; `422` «Solo las personas con el rol Técnico tienen grupo.» o «Grupo no válido.» (también los cinco
   papeles de la 1.15.0: `REPARACION`, `CRISTAL`, `POSVENTA`, `NO_CUENTA`). Con el mismo grupo no hace nada. Si cambia,
   queda en el registro como `PAPEL_ESTADISTICA`, avisa a la foto de las estadísticas y rehace los niveles del mes en curso.
+  Si termina bien, avisa en directo para que los paneles se refresquen (1.21.0).
 - `GET /api/usuarios` (ADMIN o RENDIMIENTO): cada técnico trae `papelEstadistica` (`TALLER` o `APOYO`), su horario propio
   vigente (`horarioDesde`, `horarioDias`) y sus días que no viene: `ausenteHoy`, y `ausenciaDesde`/`ausenciaHasta` del
   tramo de hoy o el siguiente (nulos si no hay). Si fallan los días que no viene, la lista sale sin ellos.
-- `GET`, `PUT` y `DELETE /api/usuarios/{idUsu}/horario/...`: ADMIN o RENDIMIENTO (antes solo ADMIN).
+- `GET`, `PUT` y `DELETE /api/usuarios/{idUsu}/horario/...`: ADMIN o RENDIMIENTO (antes solo ADMIN). El `PUT` y el `DELETE` que
+  terminan bien avisan en directo para que los paneles se refresquen (1.21.0).
 - `GET /api/usuarios/{idUsu}/ausencias?desde=AAAA-MM-DD&hasta=AAAA-MM-DD` (ADMIN o RENDIMIENTO): `{ ausencias, trabajados,
   festivos, sinHorario, tramos, desdeHoy }`. `trabajados` = días del rango hasta hoy con una reparación registrada en el
   formulario (`{ fecha, primera: "9:15" }`); `tramos` = días marcados desde 90 días atrás agrupados (`{ desde, hasta,
@@ -463,8 +467,9 @@ estadísticas de la 1.15.0.
   `204`. `422` (sin cambiar nada) si una fecha falta, está en las dos listas, cae a más de un año de hoy, es festivo,
   no trabaja según su horario o ya tiene una reparación («Ya ha registrado una reparación el dd/MM a las H:mm: ese día sí
   vino.»). Queda en el registro como `AUSENCIA` («marcó que X no viene …; quitó que …»); si toca un día pasado, rehace
-  el mes. Al registrar una reparación en el formulario, el ERP quita solo la marca de hoy (registro `AUSENCIA`, «quitó
-  que X no viene el dd/MM: ha registrado una reparación a las H:mm»).
+  el mes. Si termina bien, avisa en directo para que los paneles se refresquen (1.21.0). Al registrar una
+  reparación en el formulario, el ERP quita solo la marca de hoy (registro `AUSENCIA`, «quitó que X no viene el dd/MM: ha
+  registrado una reparación a las H:mm»).
 - `GET /api/reparaciones/carga-tecnicos`: LOGISTICA o RENDIMIENTO; los porcentajes van en puntos; los campos `puntos*`,
   `objetivoDia` y `usaMediana` solo llegan con RENDIMIENTO y nunca para quien está `ausente` (`ausente: true` lleva los
   porcentajes a 0). Si no hay nivel ni mediana, vuelven los porcentajes de antes.
@@ -502,4 +507,5 @@ estadísticas de la 1.15.0.
   y, si algo cambia, se avisa a la foto de las estadísticas y se rehace el mes en curso después del commit y fuera de toda
   transacción (el guardado, con su registro `EDITAR_PUNTOS`, va en su propia transacción READ COMMITTED,
   `ValoresDificultadService`; los valores se redondean a tres decimales antes de comparar). Si ese rehacer falla, los
-  valores quedan guardados y el mes lo rehace la tarea de cada hora.
+  valores quedan guardados y el mes lo rehace la tarea de cada hora. Si termina bien, avisa en directo para que los paneles
+  se refresquen (1.21.0).
