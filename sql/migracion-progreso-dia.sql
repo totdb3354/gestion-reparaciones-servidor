@@ -1,6 +1,7 @@
 -- ══════════════════════════════════════════════════════════════════════════════
 -- migracion-progreso-dia.sql — la foto de cada día de cada técnico (spec 2026-12-29-progreso-tecnicos-design §3) sobre una
 -- base que YA TIENE LA 1.20.0. Solo añade: una tabla vacía y un parámetro. Se puede relanzar.
+-- No lanzarla entre las 00:00 y las 02:00 de Madrid (la base va en UTC).
 -- Antes de arrancar el servidor nuevo. El histórico empieza el día en que se lanza: lo de antes se da por cerrado.
 -- Pasos, en orden: 1) Vista previa: COPIAR SU SALIDA AL GUION. 2) Migración. 3) Comprobación.
 -- Vuelta atrás: no hace falta (el servidor anterior no lee ni la tabla ni el parámetro). Si se quieren quitar, con el servidor

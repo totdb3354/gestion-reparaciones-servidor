@@ -113,8 +113,38 @@ class HistoricoProgresoTest {
         assertEquals(new Dia(SIN_FOTO, null), b.get(LUN));
     }
 
-    /** Quien lo pide añade hoy en vivo a su copia. */
-    @Test void losDiasSePuedenCompletarConHoySinTocarLosDeOtraLectura() {
+    /** El fin de año no parte nada: el 1 de enero es festivo y la racha sigue. */
+    @Test void elHistoricoCruzaElAnyo() {
+        LocalDate mie30 = LocalDate.of(2026, 12, 30), jue31 = mie30.plusDays(1), anyoNuevo = mie30.plusDays(2),
+                lun4 = LocalDate.of(2027, 1, 4);
+        when(calendario.festivos()).thenReturn(Set.of(anyoNuevo));
+        when(dao.primeraFoto()).thenReturn(mie30);
+        when(dao.fotos(mie30, lun4)).thenReturn(List.of(foto(A, mie30, 100, 0), foto(A, jue31, 105, 0), foto(A, lun4, 101, 0)));
+        SortedMap<LocalDate, Dia> d = historico.todos(lun4).get(A);
+        assertEquals(List.of(new Dia(SUMA, 100), new Dia(SUMA, 105), new Dia(FESTIVO, null), new Dia(NO_LABORABLE, null),
+                new Dia(NO_LABORABLE, null), new Dia(SUMA, 101)), List.copyOf(d.values()));
+        assertEquals(mie30, d.firstKey());
+        assertEquals(lun4, d.lastKey());
+        assertEquals(3, RachaDias.de(d).diasActual());
+    }
+
+    /** Cada día se mira con el horario que valía ese día: desde el miércoles 23 ya no trabaja los lunes. */
+    @Test void unCambioDeHorarioSoloCuentaDesdeSuFecha() {
+        var f = new Horario.Franja(LocalTime.of(9, 0), LocalTime.of(14, 0));
+        when(horarios.todos()).thenReturn(Map.of(A, new Periodos(List.of(
+                new Periodos.Periodo(LocalDate.of(2026, 1, 1), new Horario(Map.of(DayOfWeek.MONDAY, f, DayOfWeek.TUESDAY, f), true)),
+                new Periodos.Periodo(MIE, new Horario(Map.of(DayOfWeek.TUESDAY, f, DayOfWeek.WEDNESDAY, f), true))))));
+        when(dao.fotos(LUN, LUN2)).thenReturn(List.of(foto(A, LUN, 100, 0), foto(A, MAR, 100, 0), foto(A, MIE, 100, 0),
+                foto(A, LUN2, 100, 0)));
+        SortedMap<LocalDate, Dia> d = historico.todos(LUN2).get(A);
+        assertEquals(new Dia(SUMA, 100), d.get(LUN));
+        assertEquals(new Dia(SUMA, 100), d.get(MIE));                // con el horario de antes no trabajaba los miércoles
+        assertEquals(new Dia(NO_LABORABLE, null), d.get(JUE));
+        assertEquals(new Dia(NO_LABORABLE, 100), d.get(LUN2));
+    }
+
+    /** Cada lectura hace sus propios mapas. */
+    @Test void unaLecturaNoTocaLosDiasDeOtra() {
         when(dao.fotos(LUN, LUN2)).thenReturn(List.of(foto(A, LUN2, 100, 0)));
         SortedMap<LocalDate, Dia> d = historico.todos(LUN2).get(A);
         d.put(LUN2.plusDays(1), new Dia(SUMA, 103));

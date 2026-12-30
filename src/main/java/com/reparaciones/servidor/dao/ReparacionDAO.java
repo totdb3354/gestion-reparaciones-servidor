@@ -257,8 +257,9 @@ public class ReparacionDAO {
         return result;
     }
 
-    /** Asignaciones de los tres tipos (A, AG y AP) que estaban abiertas en ese instante: creadas antes y sin cerrar o cerradas
-     *  después (spec 2026-12-29-progreso-tecnicos §3.1). */
+    /** Asignaciones de los tres tipos (A, AG y AP) que estaban abiertas en ese instante: creadas antes y sin cerrar, o cerradas en él
+     *  o después (spec 2026-12-29-progreso-tecnicos §3.1). El técnico y la solicitud de pieza son los de ahora, no los de aquel
+     *  instante, y las borradas después no salen: el cierre recupera hasta 7 días si el servidor estuvo parado. */
     public List<ReparacionResumen> getAsignacionesAbiertasAl(java.sql.Timestamp instante) {
         List<ReparacionResumen> out = new ArrayList<>(jdbc.query(abiertasAl(ASIGNACION_SELECT) + GRUPO_ASIGNACION,
                 RESUMEN_MAPPER, instante, instante));

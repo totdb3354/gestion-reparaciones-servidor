@@ -37,8 +37,8 @@ public class HistoricoProgreso {
     }
 
     /** Por técnico con alguna foto, todos los días desde la primera foto del taller hasta {@code hasta} (incluido), en orden. Un día
-     *  sin foto sale igual, con su motivo. Vacío si aún no hay ninguna foto. Los días de cada técnico son una copia: quien los pide
-     *  puede añadirles hoy. */
+     *  sin foto sale igual, con su motivo. Vacío si aún no hay ninguna foto. Solo lectura: se comparte entre
+     *  peticiones. */
     public Map<Integer, SortedMap<LocalDate, RachaDias.Dia>> todos(LocalDate hasta) {
         LocalDate primera = dao.primeraFoto();
         if (primera == null || hasta.isBefore(primera)) return Map.of();
