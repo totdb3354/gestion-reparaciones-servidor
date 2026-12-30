@@ -58,6 +58,28 @@ class AvisoEscriturasTallerFilterTest {
         verifyNoInteractions(avisos);
     }
 
+    /** Cambian las horas o quién viene hoy: el % del panel y el de la barra del técnico (1.21.0). */
+    @Test void elHorarioYLasAusenciasDeUnaPersonaAvisan() throws Exception {
+        pasar("PUT", "/api/usuarios/7/horario/2026-12-16", 200);
+        pasar("DELETE", "/api/usuarios/7/horario/2026-12-16", 204);
+        pasar("PUT", "/api/usuarios/7/ausencias", 200);
+        verify(avisos, times(3)).avisarCambio();
+    }
+
+    @Test void loDemasDeUsuariosNoAvisa() throws Exception {
+        pasar("GET", "/api/usuarios/7/horario", 200);
+        pasar("GET", "/api/usuarios/7/ausencias", 200);
+        pasar("PUT", "/api/usuarios/7/horario/2026-12-16", 422);
+        pasar("PUT", "/api/usuarios/7/ausencias", 403);
+        pasar("POST", "/api/usuarios", 201);
+        pasar("PUT", "/api/usuarios/7/roles", 200);
+        pasar("PATCH", "/api/usuarios/7/activar", 200);
+        pasar("DELETE", "/api/usuarios/7", 204);
+        pasar("PUT", "/api/usuarios/x/ausencias", 200);
+        pasar("PUT", "/api/usuarios/7/ausenciasX", 200);
+        verifyNoInteractions(avisos);
+    }
+
     @Test void rutasDelTaller() {
         // la salida del día (1.20.0): los demás paneles de carga se refrescan al guardarla
         assertTrue(AvisoEscriturasTallerFilter.esEscrituraDelTaller("PUT", "/api/tecnicos/21/salidas"));

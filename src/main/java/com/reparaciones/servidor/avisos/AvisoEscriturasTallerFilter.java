@@ -10,6 +10,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /** Spec avisos en directo §3.3: toda escritura que termina bien en una ruta del taller avisa a los canales abiertos. Un
  *  único punto, así ni hay que tocar cada endpoint ni acordarse en los nuevos. No avisan las que no cambian nada que vean
@@ -21,6 +22,8 @@ public class AvisoEscriturasTallerFilter extends OncePerRequestFilter {
     static final Set<String> METODOS = Set.of("POST", "PUT", "PATCH", "DELETE");
     static final List<String> RUTAS = List.of("/api/reparaciones", "/api/glass", "/api/pulidos", "/api/asignaciones",
             "/api/solicitudes", "/api/solicitudes-stock", "/api/reparacion-componentes", "/api/telefonos", "/api/tecnicos");
+    /** De los usuarios, solo su horario y los días que no viene: cambian el % del panel de carga y el de la barra del técnico. */
+    private static final Pattern HORARIO_O_AUSENCIAS = Pattern.compile("/api/usuarios/\\d+/(ausencias|horario(/[^/]+)?)");
 
     private static final String BORRADOR = "/borrador";
     private static final String PREDICCION_GLASS = "/api/glass/prediccion";
@@ -33,7 +36,8 @@ public class AvisoEscriturasTallerFilter extends OncePerRequestFilter {
 
     static boolean esEscrituraDelTaller(String metodo, String ruta) {
         if (ruta.endsWith(BORRADOR) || ruta.equals(PREDICCION_GLASS)) return false;
-        return METODOS.contains(metodo) && RUTAS.stream().anyMatch(r -> ruta.equals(r) || ruta.startsWith(r + "/"));
+        return METODOS.contains(metodo) && (RUTAS.stream().anyMatch(r -> ruta.equals(r) || ruta.startsWith(r + "/"))
+                || HORARIO_O_AUSENCIAS.matcher(ruta).matches());
     }
 
     @Override
