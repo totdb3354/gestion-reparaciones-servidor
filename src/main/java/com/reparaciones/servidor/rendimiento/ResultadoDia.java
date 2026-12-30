@@ -5,10 +5,6 @@ package com.reparaciones.servidor.rendimiento;
 public enum ResultadoDia {
     SUMA, CORTA, TERMINADO, NO_VINO, FESTIVO, NO_LABORABLE, SIN_OBJETIVO, SIN_FOTO;
 
-    public boolean neutro() {
-        return this != SUMA && this != CORTA;
-    }
-
     /** Lo que se sabe hoy de ese día para ese técnico: festivo, con franja en su horario (de lunes a viernes) y si no vino. */
     public record Situacion(boolean festivo, boolean conFranja, boolean ausente) {}
 

@@ -51,8 +51,4 @@ class ResultadoDiaTest {
         assertEquals(NO_LABORABLE, ResultadoDia.de(new Situacion(true, false, true), null));
         assertEquals(FESTIVO, ResultadoDia.de(new Situacion(true, true, true), null));
     }
-
-    @Test void soloSumaYCortaMuevenLaRacha() {
-        for (ResultadoDia r : values()) assertEquals(r != SUMA && r != CORTA, r.neutro(), r.name());
-    }
 }
