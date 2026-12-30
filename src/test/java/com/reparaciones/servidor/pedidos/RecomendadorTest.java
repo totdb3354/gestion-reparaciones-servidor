@@ -216,6 +216,13 @@ class RecomendadorTest {
                 NsysDAO.claveCruce("350000000000055")));
     }
 
+    @Test void unPedidoDeMsSoloProponeMs() {
+        Aceptacion webMs = ACEPTA.para(Canal.DISTRIBUIDORES, "i13128AzulMs");
+        List<MovilNsys> stock = List.of(movil("350000000000071", "n/a", D1), movil("350000000000072", "A", D1),
+                movil("350000000000073", "MsA", D2), movil("350000000000074", "B", D1));
+        assertEquals(List.of("350000000000073"), imeis(de(webMs, Canal.DISTRIBUIDORES, stock, SIN_TRABAJOS, NADIE)));
+    }
+
     @Test void unPedidoDeIdSoloProponeIdYUnoSinIdNuncaUnId() {
         Aceptacion webId = new AceptaSku(List.of(AceptaSkuTest.producto("Azul", "ID", "i13128AzulID", null, null, null)))
                 .para(Canal.DISTRIBUIDORES, "i13128AzulID");

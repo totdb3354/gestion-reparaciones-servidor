@@ -244,7 +244,7 @@ class RepartoTest {
         assertEquals(1, unaFila(Canal.DISTRIBUIDORES, acMaestro(true, "Azul", "A"), movilMaestro("003", true, "Azul", "A", LISTOS)).puesto());
     }
 
-    // ── Ms: nunca se reserva (25/11; lo decide y lo pica una persona) ──
+    // ── Ms: a un pedido que no es de Ms no se le reserva nunca (25/11; lo decide y lo pica una persona) ──
 
     @Test void msNuncaSeReservaNiAEspanaNiComoUltimoRecurso() {
         MovilNsys ms = movil("001", "Azul", "MsA", D1);
@@ -262,13 +262,88 @@ class RepartoTest {
     @Test void unMsASecasTampocoAunqueElPedidoLoAcepte() {
         MovilNsys ms = movil("001", "Azul", "Ms", D1);
         assertNull(puestoAmazon(ac(false, "Azul", "Ms"), "ES", ms));
-        assertNull(puestoWeb(ac(false, "Azul", "Ms"), ms));
     }
 
-    @Test void msNuncaEnLaWeb() {
-        MovilNsys ms = movil("001", "Azul", "MsA", D1);
-        assertNull(puestoWeb(ac(false, "Azul", "MsA"), ms), "ni con el SKU exacto");
-        assertNull(puestoWeb(ac(false, "Azul", "A"), ms));
+    @Test void msNuncaEnUnPedidoWebQueNoEsDeMs() {
+        for (String g : List.of("MsA", "MsB", "MsC", "Ms"))
+            for (String pide : List.of("A", "A100", "B", "C"))
+                assertNull(puestoWeb(ac(false, "Azul", pide), movil("001", "Azul", g, D1)), g + " para un " + pide);
+    }
+
+    // ── 30/12: a un pedido web de Ms, solo un Ms de su mismo SKU; si no, en blanco ──
+
+    /** Como en el maestro: los MsA, MsA-, MsB y MsC de un modelo, color y formato comparten un solo SKU web, que acaba en «Ms». */
+    private static ProductoMaestro productoMs(boolean esim, String color, String grado) {
+        return new ProductoMaestro("clave-" + sku(esim, color, grado), "13", "13", "128GB", color, grado, sku(esim, color, "Ms"),
+                null, "i13128" + color, esim, "Apple iPhone 13 128GB " + color, null, sku(esim, color, "MsP"), null);
+    }
+
+    private static Aceptacion webMs(boolean esim, String color) {
+        return new AceptaSku(java.util.stream.Stream.of("MsA", "MsA-", "MsB", "MsC").map(g -> productoMs(esim, color, g)).toList())
+                .para(Canal.DISTRIBUIDORES, sku(esim, color, "Ms"));
+    }
+
+    private static MovilNsys movilMs(String imei, boolean esim, String color, String grade, String location) {
+        return new MovilNsys(imei, "BT-1", "Apple iPhone 13 128GB", grade, "Available", location, "Proveedor", D1, null,
+                sku(esim, color, "Ms"), "13", "13", "128GB", color, grade, esim, null, null, EstadoMovil.STOCK, null, null);
+    }
+
+    @Test void pedidoDeMsReservaCualquierMsDeSuSku() {
+        for (String g : List.of("MsA", "MsA-", "MsB", "MsC"))
+            assertEquals(1, puestoWeb(webMs(false, "Azul"), movilMs("001", false, "Azul", g, REPARACION)), g);
+        assertEquals(1, puestoWeb(webMs(true, "Azul"), movilMs("002", true, "Azul", "MsC", LISTOS)), "eSIM para un pedido eSIM");
+    }
+
+    @Test void pedidoDeMsDeParticularesTambien() {
+        Aceptacion ac = new AceptaSku(List.of(productoMs(false, "Azul", "MsC"))).para(Canal.PARTICULARES, "i13128AzulMsP");
+        MovilNsys ms = movilMs("001", false, "Azul", "MsC", LISTOS);
+        assertEquals(1, Reparto.puestoWeb(fila(1, Canal.PARTICULARES, "ES", HOY, ac), ms, vale(ms), false));
+    }
+
+    @Test void pedidoDeMsNuncaConUnNaNiConOtroGrado() {
+        for (String g : List.of("n/a", "A", "A-", "A100", "B", "C", "ID"))
+            for (String color : List.of("Azul", "Rojo"))
+                assertNull(puestoWeb(webMs(false, "Azul"), movil("001", color, g, D1)), g + " " + color);
+        assertNull(puestoWeb(webMs(false, "Azul"), movil("002", false, "Azul", "A", SIN_CAJA, D1)), "ni un A sin caja (N/A por la caja)");
+        List<Reparto.Resultado> r = de(List.of(fila(1, Canal.DISTRIBUIDORES, "ES", HOY, webMs(false, "Azul"))),
+                List.of(movil("003", "Azul", "n/a", D1), movil("004", "Azul", "A", D1)));
+        assertEquals(Arrays.asList((String) null), imeis(r), "sin Ms: en blanco");
+    }
+
+    @Test void pedidoDeMsNuncaConUnMsDeOtroColorOFormato() {
+        assertNull(puestoWeb(webMs(false, "Azul"), movilMs("001", false, "Rojo", "MsA", LISTOS)), "otro color");
+        assertNull(puestoWeb(webMs(false, "Azul"), movilMs("002", true, "Azul", "MsA", LISTOS)), "eSIM para un pedido físico");
+        assertNull(puestoWeb(webMs(true, "Azul"), movilMs("003", false, "Azul", "MsA", LISTOS)), "físico para un pedido eSIM");
+    }
+
+    @Test void pedidoDeMsTambienCogeUnMsEnDevolucionOSinCajaPeroElUltimo() {
+        // La web publica esas cajas: si no se reservara, el Ms seguiría a la venta.
+        assertEquals(1, puestoWeb(webMs(false, "Azul"), movilMs("001", false, "Azul", "MsC", SIN_CAJA)));
+        List<Reparto.Resultado> r = de(List.of(fila(1, Canal.DISTRIBUIDORES, "ES", HOY, webMs(false, "Azul"))),
+                List.of(movilMs("001", false, "Azul", "MsA", DEVOLUCION), movilMs("002", false, "Azul", "MsC", REPARACION)));
+        assertEquals(List.of("002"), imeis(r));
+    }
+
+    @Test void pedidoDeMsConTrabajoAbiertoTambien() {
+        MovilNsys ms = movilMs("001", false, "Azul", "MsC", REPARACION);
+        assertEquals(1, Reparto.puestoWeb(fila(1, Canal.DISTRIBUIDORES, "ES", HOY, webMs(false, "Azul")), ms, vale(ms), true));
+    }
+
+    /** El caso del 29 y 30/12: un solo Ms, dos pedidos de Ms y n/a de sobra. */
+    @Test void conUnSoloMsElPrimerPedidoSeLoLlevaYElSegundoSeQuedaSinStock() {
+        List<Reparto.Resultado> r = de(List.of(fila(1, Canal.DISTRIBUIDORES, "ES", HOY.minusDays(1), webMs(false, "Azul")),
+                        fila(2, Canal.DISTRIBUIDORES, "ES", HOY, webMs(false, "Azul"))),
+                List.of(movil("001", "Azul", "n/a", D1), movilMs("002", false, "Azul", "MsC", REPARACION), movil("003", "Azul", "n/a", D2)));
+        assertEquals(Arrays.asList("002", null), imeis(r));
+    }
+
+    /** En el maestro hay SKU de A de BackiPhone cuyas filas son todas Ms: manda lo que compró el cliente, no el grado de las filas. */
+    @Test void unSkuDeACuyasFilasDelMaestroSonTodasMsNoEsUnPedidoDeMs() {
+        ProductoMaestro p = new ProductoMaestro("c", "13", "13", "128GB", "Azul", "MsA", "i13128AzulMs", null, "i13128Azul", false,
+                "Apple iPhone 13 128GB Azul", null, null, "i13128AzulAP");
+        Aceptacion ac = new AceptaSku(List.of(p)).para(Canal.BACKIPHONE, "i13128AzulAP");
+        MovilNsys ms = movilMs("001", false, "Azul", "MsA", LISTOS);
+        assertNull(Reparto.puestoWeb(fila(1, Canal.BACKIPHONE, "ES", HOY, ac), ms, vale(ms), false));
     }
 
     // ── Nunca: ID, F, FD, RMA. Devolución y sin caja = N/A ──
@@ -367,7 +442,7 @@ class RepartoTest {
             assertNull(puestoAmazon(AMZ_AZUL_A, "ES", m), m.imeiSn());
             assertNull(puestoAmazon(AMZ_AZUL_A, "DE", m), m.imeiSn());
         }
-        assertNull(puestoWeb(ac(false, "Azul", "MsA"), msDevolucion));
+        assertNull(puestoWeb(ac(false, "Azul", "A"), msDevolucion));
         assertEquals(Arrays.asList((String) null), imeis(de(List.of(fila(1, Canal.AMAZON, "ES", HOY, AMZ_AZUL_A)),
                 List.of(msDevolucion, msSinCaja, msRojoDevolucion, msEsimDevolucion))));
     }
