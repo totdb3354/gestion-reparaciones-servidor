@@ -14,6 +14,12 @@ public enum ResultadoDia {
 
     /** @param foto la del día, o null si no se guardó */
     public static ResultadoDia de(Situacion s, FotoDia foto) {
-        throw new UnsupportedOperationException("Task S2");
+        if (!s.conFranja()) return NO_LABORABLE;
+        if (s.festivo()) return FESTIVO;
+        if (s.ausente()) return NO_VINO;
+        if (foto == null) return SIN_FOTO;
+        if (!foto.conObjetivo()) return SIN_OBJETIVO;
+        if (foto.pct() >= 100) return SUMA;
+        return foto.pctPendiente() == 0 ? TERMINADO : CORTA;
     }
 }
