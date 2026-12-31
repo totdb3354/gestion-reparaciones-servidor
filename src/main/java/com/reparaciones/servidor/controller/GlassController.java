@@ -59,6 +59,7 @@ public class GlassController {
         return descripcion.rellenar(dao.getAsignacionesGlass(FiltroTecnico.efectivo(principal, tecnico)));
     }
 
+    @PreAuthorize("hasRole('LOGISTICA')")
     @GetMapping("/historial")
     public List<ReparacionResumen> getHistorial(@RequestParam(required = false) Integer tecnico,
                                                 @AuthenticationPrincipal UsuarioPrincipal principal) {

@@ -5,6 +5,7 @@ import com.reparaciones.servidor.idempotencia.RegistroIdempotencia;
 import com.reparaciones.servidor.model.ReparacionResumen;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
 import com.reparaciones.servidor.service.CargaAsignacionesService;
+import com.reparaciones.servidor.service.CargaPanelService;
 import com.reparaciones.servidor.service.EntregaGlassService;
 import com.reparaciones.servidor.service.GuardadoReparacion;
 import com.reparaciones.servidor.nsys.DescripcionMovil;
@@ -28,9 +29,9 @@ class FiltroTecnicoControllersTest {
     private final DescripcionMovil descripcion = mock(DescripcionMovil.class);
     private final ReparacionController rep = new ReparacionController(
             dao, mock(ReparacionComponenteDAO.class), mock(LogDAO.class), mock(BorradorDAO.class),
-            mock(ComponenteDAO.class), mock(TecnicoDAO.class), new RegistroIdempotencia(),
-            mock(CargaAsignacionesService.class), mock(EntregaGlassService.class), new GuardadoReparacion(dao, mock(TallerReparaciones.class), mock(com.reparaciones.servidor.service.AusenciaAlRegistrar.class), mock(com.reparaciones.servidor.dao.PantallaRotaDAO.class), mock(com.reparaciones.servidor.dao.LogDAO.class)),
-            descripcion, mock(com.reparaciones.servidor.rendimiento.RendimientoService.class),
+            mock(ComponenteDAO.class), new RegistroIdempotencia(),
+            mock(CargaPanelService.class), mock(EntregaGlassService.class), new GuardadoReparacion(dao, mock(TallerReparaciones.class), mock(com.reparaciones.servidor.service.AusenciaAlRegistrar.class), mock(com.reparaciones.servidor.dao.PantallaRotaDAO.class), mock(com.reparaciones.servidor.dao.LogDAO.class)),
+            descripcion,
             mock(com.reparaciones.servidor.service.PantallaRotaService.class));
     private final GlassController glass = new GlassController(dao, mock(LogDAO.class), mock(TelefonoDAO.class),
             mock(ModeloNsys.class), mock(TecnicoDAO.class), mock(CargaAsignacionesService.class), descripcion);

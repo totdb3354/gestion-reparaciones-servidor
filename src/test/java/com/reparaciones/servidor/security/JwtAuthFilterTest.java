@@ -57,32 +57,32 @@ class JwtAuthFilterTest {
 
     @Test void tokenSinIdUsuEs401() throws Exception {
         String token = firmar(java.util.Map.of("rol", "TECNICO"));
-        mvc.perform(get("/api/reparaciones/historial").header("Authorization", "Bearer " + token))
+        mvc.perform(get("/api/reparaciones/asignaciones").header("Authorization", "Bearer " + token))
            .andExpect(status().isUnauthorized());
     }
 
     @Test void tokenSinRolEs401() throws Exception {
         String token = firmar(java.util.Map.of("idUsu", 8));
-        mvc.perform(get("/api/reparaciones/historial").header("Authorization", "Bearer " + token))
+        mvc.perform(get("/api/reparaciones/asignaciones").header("Authorization", "Bearer " + token))
            .andExpect(status().isUnauthorized());
     }
 
     @Test void tokenConRolVacioEs401() throws Exception {
         String token = firmar(java.util.Map.of("idUsu", 8, "rol", "  "));
-        mvc.perform(get("/api/reparaciones/historial").header("Authorization", "Bearer " + token))
+        mvc.perform(get("/api/reparaciones/asignaciones").header("Authorization", "Bearer " + token))
            .andExpect(status().isUnauthorized());
     }
 
     /** Un claim con otro tipo del esperado (idUsu como texto) no rompe el filtro: 401, no 500. */
     @Test void tokenConClaimDeTipoEquivocadoEs401() throws Exception {
         String token = firmar(java.util.Map.of("idUsu", "ocho", "rol", "TECNICO"));
-        mvc.perform(get("/api/reparaciones/historial").header("Authorization", "Bearer " + token))
+        mvc.perform(get("/api/reparaciones/asignaciones").header("Authorization", "Bearer " + token))
            .andExpect(status().isUnauthorized());
     }
 
     @Test void tokenCompletoPasa() throws Exception {
         String token = jwtUtil.generateToken(new UsuarioPrincipal(8, "tecnico_n", "", "TECNICO", 4));
-        mvc.perform(get("/api/reparaciones/historial").header("Authorization", "Bearer " + token))
+        mvc.perform(get("/api/reparaciones/asignaciones").header("Authorization", "Bearer " + token))
            .andExpect(status().isOk());
     }
 
@@ -94,6 +94,6 @@ class JwtAuthFilterTest {
      * controlador.
      */
     @Test void sinCabeceraLaRechazaLaSeguridad() throws Exception {
-        mvc.perform(get("/api/reparaciones/historial")).andExpect(status().isForbidden());
+        mvc.perform(get("/api/reparaciones/asignaciones")).andExpect(status().isForbidden());
     }
 }

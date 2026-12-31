@@ -4,7 +4,6 @@ import com.reparaciones.servidor.administracion.Salidas;
 import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.reparaciones.servidor.dao.HorarioDAO;
 import com.reparaciones.servidor.dao.ReparacionDAO;
-import com.reparaciones.servidor.job.UrgenteAutomaticoJob;
 import com.reparaciones.servidor.model.ReparacionResumen;
 import com.reparaciones.servidor.util.Horario;
 import com.reparaciones.servidor.util.Jornada;
@@ -13,11 +12,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.sql.Timestamp;
-import java.time.Clock;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -70,6 +67,12 @@ public class CargaAsignacionesService {
     }
 
     public Estado cargar() {
+        return cargar(LocalDate.now(Jornada.MADRID));
+    }
+
+    /** La de ese día, que tiene que ser hoy: lo abierto es lo de ahora. Con el día fijado por quien llama, todo sale del mismo
+     *  aunque llegue la medianoche. */
+    public Estado cargar(LocalDate hoy) {
         // Las TRES categorías, como el JavaFX (PendientesSuperTecnicoController: la lista que pasa a
         // calcularDia es reparaciones + glass + pulido). getAsignaciones() sola trae solo las A… (su SQL
         // excluye AG% y AP%), así que el tramo pendiente de un técnico de glass saldría a cero mientras
@@ -79,7 +82,7 @@ public class CargaAsignacionesService {
         List<ReparacionResumen> abiertas = new ArrayList<>(dao.getAsignaciones(null));
         abiertas.addAll(dao.getAsignacionesGlass(null));
         abiertas.addAll(dao.getAsignacionesPulido(null));
-        Timestamp corte = UrgenteAutomaticoJob.cutoffInicioDeHoyMadrid(Clock.system(ZoneId.of("Europe/Madrid")));
+        Timestamp corte = inicio(hoy);
         List<ReparacionResumen> cerradasHoy;
         try {
             cerradasHoy = dao.getAsignacionesCompletadasHoy(corte);
@@ -92,7 +95,7 @@ public class CargaAsignacionesService {
         }
         Map<Integer, Horario> horarios;
         try {
-            horarios = horarioDao.vigentes(LocalDate.now(Jornada.MADRID));
+            horarios = horarioDao.vigentes(hoy);
         } catch (RuntimeException e) {
             // degradación deliberada, como la de arriba: con el horario del taller para todos se sigue pudiendo asignar.
             log.warn("HorarioDAO.vigentes() falló; la carga usa el horario del taller para todos", e);
@@ -100,7 +103,7 @@ public class CargaAsignacionesService {
         }
         Set<Integer> ausentes;
         try {
-            ausentes = ausenciaDao.ausentesEl(LocalDate.now(Jornada.MADRID));
+            ausentes = ausenciaDao.ausentesEl(hoy);
         } catch (RuntimeException e) {
             // degradación deliberada: sin los días que no viene, el panel y la glass siguen como antes
             log.warn("AusenciaDAO.ausentesEl() falló; la carga sale sin los días que no viene", e);
@@ -108,12 +111,25 @@ public class CargaAsignacionesService {
         }
         Map<Integer, Salidas.Marca> salidas;
         try {
-            salidas = ausenciaDao.salidasEl(LocalDate.now(Jornada.MADRID));
+            salidas = ausenciaDao.salidasEl(hoy);
         } catch (RuntimeException e) {
             // degradación deliberada: sin las salidas del día, el panel va con el horario de cada uno
             log.warn("AusenciaDAO.salidasEl() falló; la carga sale con el horario de cada uno", e);
             salidas = Map.of();
         }
         return new Estado(abiertas, cerradasHoy, corte.toLocalDateTime(), horarios, ausentes, salidas);
+    }
+
+    /** La de un día ya acabado (spec 2026-12-29-progreso-tecnicos §3.1): lo que seguía abierto a medianoche y los horarios, las
+     *  ausencias y las salidas de ese día. Aquí no se degrada: si algo falla, lanza y ese día no se cierra. cerradasHoy va
+     *  vacío: solo lo usan la fórmula de antes y el desglose del panel. */
+    public Estado cargarCerrado(LocalDate dia) {
+        return new Estado(dao.getAsignacionesAbiertasAl(inicio(dia.plusDays(1))), List.of(), inicio(dia).toLocalDateTime(),
+                horarioDao.vigentes(dia), ausenciaDao.ausentesEl(dia), ausenciaDao.salidasEl(dia));
+    }
+
+    /** Inicio de un día de Madrid, como instante (la base y la JVM del contenedor van en UTC). */
+    private static Timestamp inicio(LocalDate dia) {
+        return Timestamp.from(dia.atStartOfDay(Jornada.MADRID).toInstant());
     }
 }

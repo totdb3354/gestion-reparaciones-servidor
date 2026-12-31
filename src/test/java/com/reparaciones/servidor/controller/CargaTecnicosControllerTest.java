@@ -248,6 +248,14 @@ class CargaTecnicosControllerTest {
         assertEquals(200, status);
     }
 
+    /** El panel calcula en cada petición, como siempre: lo que se comparte es solo la barra del técnico (1.21.0). */
+    @Test void cadaPeticionDelPanelSeCalculaDeNuevo() throws Exception {
+        mockearTecnicosActivos();
+        for (int i = 0; i < 2; i++)
+            mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", supertecnico())).andExpect(status().isOk());
+        verify(dao, org.mockito.Mockito.times(2)).getAsignaciones(null);
+    }
+
     @Test void tecnicoRecibe403() throws Exception {
         int status = mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", tecnico()))
                 .andReturn().getResponse().getStatus();
@@ -290,7 +298,7 @@ class CargaTecnicosControllerTest {
         var fila2 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(2, 0, 0, 16.0, 0, 0, List.of());
         var nivel1 = new com.reparaciones.servidor.rendimiento.RendimientoDAO.NivelGuardado(1, "TALLER", 800, 50, 16.0,
                 false, null, null, 17.0);
-        when(rendimiento.cargaDeHoy(any(), any(), any())).thenReturn(new com.reparaciones.servidor.rendimiento.RendimientoService.CargaHoy(
+        when(rendimiento.cargaDe(any(), any(), any(), any())).thenReturn(new com.reparaciones.servidor.rendimiento.RendimientoService.CargaHoy(
                 java.util.Map.of(1, fila1, 2, fila2), java.util.Map.of(1, fila1, 2, fila2),
                 java.util.Map.of(1, nivel1), java.util.Map.of(1, 19.125)));
     }
@@ -337,7 +345,7 @@ class CargaTecnicosControllerTest {
         // el 2 con % y puntos distintos de cero, para que el «ausente» se note
         var fila1 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(1, 9.0, 3.0, 18.0, 50.0, 16.6667, List.of());
         var fila2 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(2, 4.0, 2.0, 16.0, 25.0, 12.5, List.of());
-        when(rendimiento.cargaDeHoy(any(), any(), any())).thenReturn(new com.reparaciones.servidor.rendimiento.RendimientoService.CargaHoy(
+        when(rendimiento.cargaDe(any(), any(), any(), any())).thenReturn(new com.reparaciones.servidor.rendimiento.RendimientoService.CargaHoy(
                 java.util.Map.of(1, fila1, 2, fila2), java.util.Map.of(1, fila1, 2, fila2), java.util.Map.of(), java.util.Map.of()));
         when(ausenciaDao.ausentesEl(any())).thenReturn(java.util.Set.of(2));
         mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", rendimiento()))
@@ -352,7 +360,7 @@ class CargaTecnicosControllerTest {
     @Test void siLosPuntosFallanVaLaCargaDeAntes() throws Exception {
         mockearTecnicosActivos();
         when(dao.getAsignaciones(any())).thenReturn(List.of(asig("A1", 1, null)));
-        when(rendimiento.cargaDeHoy(any(), any(), any())).thenThrow(new RuntimeException("sin base"));
+        when(rendimiento.cargaDe(any(), any(), any(), any())).thenThrow(new RuntimeException("sin base"));
         mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", admin()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total[?(@.idTec == 1)].puntosHecho").value(org.hamcrest.Matchers.contains((Object) null)));
@@ -384,7 +392,7 @@ class CargaTecnicosControllerTest {
 
         // la carga en puntos recibe esas mismas horas: 9 las del T2 y las de su horario las del T1
         ArgumentCaptor<ToDoubleFunction<Integer>> horasHoy = ArgumentCaptor.captor();
-        verify(rendimiento).cargaDeHoy(any(), any(), horasHoy.capture());
+        verify(rendimiento).cargaDe(any(), any(), any(), horasHoy.capture());
         assertEquals(9.0, horasHoy.getValue().applyAsDouble(2), 1e-9);
         assertEquals(Horario.TALLER.horasDe(CargaTecnicos.diaDeHoy()), horasHoy.getValue().applyAsDouble(1), 1e-9);
     }
@@ -430,7 +438,7 @@ class CargaTecnicosControllerTest {
         var total1 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(1, 9.0, 3.0, 18.0, 50.0, 16.6667, List.of(bat3, cha1));
         var pedidos1 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(1, 5.0, 1.0, 18.0, 27.7778, 5.5556, List.of(bat2));
         var fila2 = new com.reparaciones.servidor.rendimiento.CargaPuntos.Fila(2, 0, 0, 16.0, 0, 0, List.of());
-        when(rendimiento.cargaDeHoy(any(), any(), any())).thenReturn(new com.reparaciones.servidor.rendimiento.RendimientoService.CargaHoy(
+        when(rendimiento.cargaDe(any(), any(), any(), any())).thenReturn(new com.reparaciones.servidor.rendimiento.RendimientoService.CargaHoy(
                 java.util.Map.of(1, total1, 2, fila2), java.util.Map.of(1, pedidos1, 2, fila2),
                 java.util.Map.of(), java.util.Map.of()));
     }
@@ -475,7 +483,7 @@ class CargaTecnicosControllerTest {
     @Test void siLosPuntosFallanNoHayRecuentosDeHoy() throws Exception {
         mockearTecnicosActivos();
         when(dao.getAsignaciones(any())).thenReturn(List.of(asig("A1", 1, null)));
-        when(rendimiento.cargaDeHoy(any(), any(), any())).thenThrow(new RuntimeException("sin base"));
+        when(rendimiento.cargaDe(any(), any(), any(), any())).thenThrow(new RuntimeException("sin base"));
         mvc.perform(get("/api/reparaciones/carga-tecnicos").header("Authorization", admin()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total[0].hechoPorTarea", nullValue()))

@@ -58,13 +58,13 @@ class JwtAuthFilterEstadoTest {
 
     @Test void unUsuarioOperativoPasa() throws Exception {
         when(estado.estaOperativo(anyInt())).thenReturn(true);
-        mvc.perform(get("/api/reparaciones/historial").header("Authorization", token()))
+        mvc.perform(get("/api/reparaciones/asignaciones").header("Authorization", token()))
            .andExpect(status().isOk());
     }
 
     @Test void unUsuarioDesactivadoOBorradoEs401NoEs403() throws Exception {
         when(estado.estaOperativo(anyInt())).thenReturn(false);
-        mvc.perform(get("/api/reparaciones/historial").header("Authorization", token()))
+        mvc.perform(get("/api/reparaciones/asignaciones").header("Authorization", token()))
            .andExpect(status().isUnauthorized());
     }
 
@@ -73,7 +73,7 @@ class JwtAuthFilterEstadoTest {
     @Test void conLosRolesCambiadosEs401ConSuTexto() throws Exception {
         when(estado.estaOperativo(anyInt())).thenReturn(true);
         when(estado.versionRoles(anyInt())).thenReturn(1);   // el token lleva vr = 0
-        var r = mvc.perform(get("/api/reparaciones/historial").header("Authorization", token()))
+        var r = mvc.perform(get("/api/reparaciones/asignaciones").header("Authorization", token()))
                 .andExpect(status().isUnauthorized()).andReturn();
         assertEquals(JwtAuthFilter.MSG_ROLES_CAMBIADOS, r.getResponse().getErrorMessage());
         assertEquals("Tus permisos han cambiado; vuelve a entrar.", JwtAuthFilter.MSG_ROLES_CAMBIADOS);
@@ -84,7 +84,7 @@ class JwtAuthFilterEstadoTest {
         when(estado.estaOperativo(anyInt())).thenReturn(true);
         for (int v : new int[] { 0, -1 }) {
             when(estado.versionRoles(anyInt())).thenReturn(v);
-            mvc.perform(get("/api/reparaciones/historial").header("Authorization", token())).andExpect(status().isOk());
+            mvc.perform(get("/api/reparaciones/asignaciones").header("Authorization", token())).andExpect(status().isOk());
         }
     }
 
@@ -96,7 +96,7 @@ class JwtAuthFilterEstadoTest {
                 .signWith(io.jsonwebtoken.security.Keys.hmacShaKeyFor(
                         "secreto-solo-para-tests-de-32-caracteres-o-mas".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
                 .compact();
-        mvc.perform(get("/api/reparaciones/historial").header("Authorization", "Bearer " + antiguo)).andExpect(status().isOk());
+        mvc.perform(get("/api/reparaciones/asignaciones").header("Authorization", "Bearer " + antiguo)).andExpect(status().isOk());
     }
 
     /** El inicio de sesión no pasa por el filtro: aunque el usuario diera negativo en la comprobación,
@@ -131,7 +131,7 @@ class JwtAuthFilterEstadoTest {
     @Test void conPasswordTemporalUnaRutaCualquieraEs403() throws Exception {
         when(estado.estaOperativo(anyInt())).thenReturn(true);
         when(estado.tienePasswordTemporal(anyInt())).thenReturn(true);
-        mvc.perform(get("/api/reparaciones/historial").header("Authorization", token()))
+        mvc.perform(get("/api/reparaciones/asignaciones").header("Authorization", token()))
            .andExpect(status().isForbidden());
     }
 
@@ -160,7 +160,7 @@ class JwtAuthFilterEstadoTest {
     @Test void conPasswordTemporalOtraRutaDeAuthSigueSiendo403() throws Exception {
         when(estado.estaOperativo(anyInt())).thenReturn(true);
         when(estado.tienePasswordTemporal(anyInt())).thenReturn(true);
-        mvc.perform(get("/api/reparaciones/historial").header("Authorization", token()))
+        mvc.perform(get("/api/reparaciones/asignaciones").header("Authorization", token()))
            .andExpect(status().isForbidden());
     }
 

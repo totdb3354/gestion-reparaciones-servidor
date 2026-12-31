@@ -15,6 +15,7 @@ SET FOREIGN_KEY_CHECKS = 0;
 DROP TABLE IF EXISTS Igualacion_glass;
 DROP TABLE IF EXISTS Ausencia;
 DROP TABLE IF EXISTS Salida_dia;
+DROP TABLE IF EXISTS Progreso_dia;
 DROP TABLE IF EXISTS Objetivo_mes;
 DROP TABLE IF EXISTS Carga_estimacion;
 DROP TABLE IF EXISTS Horario_Dia;
@@ -375,6 +376,10 @@ INSERT INTO Parametro (CLAVE, VALOR) VALUES
     ('OBJ_PESO_MEJOR', 25),
     ('OBJ_MIN_EQUIPO', 60),
     ('OBJ_MIN_OBJETIVO', 20);
+
+-- Último día con la foto de «Progreso_dia» hecha (yyyyMMdd): el histórico empieza el día en que se crea la base.
+INSERT INTO Parametro (CLAVE, VALOR) VALUES
+    ('PROGRESO_CERRADO_HASTA', DATE_FORMAT(CURDATE() - INTERVAL 1 DAY, '%Y%m%d'));
 
 CREATE TABLE Bloque_compra (
     ID_BLOQUE    INT          NOT NULL AUTO_INCREMENT,
@@ -948,6 +953,22 @@ CREATE TABLE Salida_dia (
     PRIMARY KEY (ID_TEC, FECHA),
     KEY idx_salida_dia_fecha (FECHA),
     CONSTRAINT FK_SALIDA_DIA_TEC FOREIGN KEY (ID_TEC) REFERENCES Tecnico (ID_TEC) ON DELETE CASCADE
+);
+
+-- La foto de cada día de cada técnico: lo que ponía el panel de carga al acabarlo (1.21.0, spec 2026-12-29-progreso-tecnicos §3).
+CREATE TABLE Progreso_dia (
+    ID_TEC        INT          NOT NULL,
+    FECHA         DATE         NOT NULL,
+    PCT           SMALLINT     NOT NULL,                   -- «% hecho» del panel, ya redondeado
+    PCT_PENDIENTE SMALLINT     NOT NULL,                   -- lo que le quedaba, ya redondeado
+    CON_OBJETIVO  BOOLEAN      NOT NULL,                   -- false: medido contra su nivel o la mediana
+    HORAS         DECIMAL(4,2) NOT NULL,                   -- las del día, con la salida marcada
+    PUNTOS        DECIMAL(7,2) NOT NULL,                   -- internos: nunca viajan a la vista del técnico
+    CIEN          DECIMAL(7,2) NOT NULL,                   -- los puntos que eran su 100 % ese día
+    CERRADO_AT    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (ID_TEC, FECHA),
+    KEY idx_progreso_dia_fecha (FECHA),
+    CONSTRAINT FK_PROGRESO_DIA_TEC FOREIGN KEY (ID_TEC) REFERENCES Tecnico (ID_TEC) ON DELETE CASCADE
 );
 
 -- Igualación de glass, marco y láser del día 1 (spec §10.3): la medida de cada mes, para la pestaña «Puntos por fila».

@@ -20,9 +20,18 @@ import java.util.List;
 public class RendimientoController {
 
     private final RendimientoService servicio;
+    private final Dias100Service dias100;
 
-    public RendimientoController(RendimientoService servicio) {
+    public RendimientoController(RendimientoService servicio, Dias100Service dias100) {
         this.servicio = servicio;
+        this.dias100 = dias100;
+    }
+
+    /** Pestaña «Días al 100 %» (spec 2026-12-29-progreso-tecnicos §5.2). mes: el del calendario («2026-12»); sin él, el actual. */
+    @GetMapping("/dias-100")
+    @ApiResponses({@ApiResponse(responseCode = "200"), @ApiResponse(responseCode = "422", content = @Content)})
+    public Dias100 dias100(@RequestParam(required = false) @DateTimeFormat(pattern = "yyyy-MM") java.time.YearMonth mes) {
+        return dias100.vista(mes);
     }
 
     @GetMapping("/ritmo")

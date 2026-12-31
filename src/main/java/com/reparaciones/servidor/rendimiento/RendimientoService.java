@@ -460,10 +460,12 @@ public class RendimientoService {
     public record CargaHoy(Map<Integer, CargaPuntos.Fila> total, Map<Integer, CargaPuntos.Fila> pedidos,
                            Map<Integer, RendimientoDAO.NivelGuardado> niveles, Map<Integer, Double> objetivoDia) {}
 
-    /** La carga de hoy en los dos alcances (spec §5.3, §6 y §7). El 100 % de cada uno es su objetivo del mes
-     *  (a escala de sus horas de hoy); sin objetivo, su nivel, o la mediana del taller si no tiene fila. */
-    public CargaHoy cargaDeHoy(List<Asignacion> abiertas, List<Tecnico> tecnicos, ToDoubleFunction<Integer> horasHoy) {
-        LocalDate hoy = hoy();
+    /** La carga de un día en los dos alcances (spec §5.3, §6 y §7): los eventos hasta ese día y los niveles de su mes. El
+     *  100 % de cada uno es su objetivo del mes (a escala de sus horas); sin objetivo, su nivel, o la mediana del taller si no
+     *  tiene fila. En un día ya acabado, abiertas son las que seguían abiertas al acabarlo (spec 2026-12-29-progreso-tecnicos
+     *  §3.1). */
+    public CargaHoy cargaDe(LocalDate hoy, List<Asignacion> abiertas, List<Tecnico> tecnicos,
+                            ToDoubleFunction<Integer> horasHoy) {
         Valores v = valores();
         Datos d = datos(hoy.minusDays(DIAS_CARGA), hoy, v, horarios(), calendario.festivos());
         Map<TipoAsignacion, Double> est = dao.estimacionVigente();
@@ -873,7 +875,7 @@ public class RendimientoService {
             throw regla("Los pesos van de 0 a 100.");
         if (Math.round(o.pesoMedia()) + Math.round(o.pesoMejor()) >= 100)
             throw regla("Los dos pesos juntos tienen que sumar menos de 100.");
-        if (o.minObjetivo() < 5 || o.minObjetivo() > 120) throw regla("Las jornadas de la racha van de 5 a 120.");
+        if (o.minObjetivo() < 5 || o.minObjetivo() > 120) throw regla("Las jornadas del mejor tramo van de 5 a 120.");
         if (o.minEquipo() < 1 || o.minEquipo() > 250)
             throw regla("Las jornadas mínimas para contar en el equipo van de 1 a 250.");
         return new Niveles.Parametros(Math.round(o.pesoMedia()), Math.round(o.pesoMejor()), Math.round(o.minEquipo()),
@@ -883,7 +885,7 @@ public class RendimientoService {
     public void cambiarObjetivos(VistasRendimiento.Objetivos o, int idUsu) {
         Niveles.Parametros nuevo = validar(o), antes = dao.parametros();
         StringBuilder det = new StringBuilder();
-        String[] nombres = {"peso media", "peso referencia", "mínimo equipo", "jornadas de la racha"};
+        String[] nombres = {"peso media", "peso referencia", "mínimo equipo", "jornadas del mejor tramo"};
         double[] a = {antes.pesoMedia(), antes.pesoMejor(), antes.minEquipo(), antes.minObjetivo()};
         double[] d = {nuevo.pesoMedia(), nuevo.pesoMejor(), nuevo.minEquipo(), nuevo.minObjetivo()};
         for (int i = 0; i < 4; i++)

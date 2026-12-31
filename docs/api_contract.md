@@ -23,6 +23,9 @@ de `model/` conservan su nombre.
   pasa por `FiltroTecnico`: un TECNICO solo recibe lo suyo (sin parámetro o con su propio `idTec`) y, si
   pide otro técnico, `403` con el motivo "Solo puedes consultar tus propios trabajos"; SUPERTECNICO y
   ADMIN filtran libremente (sin parámetro, todos). Detalle en `docs/autorizacion_endpoints.md`.
+- Desde la 1.21.0 piden LOGISTICA (el ADMIN la incluye; un TECNICO recibe `403`): `GET /api/reparaciones/historial`,
+  `GET /api/glass/historial`, `GET /api/pulidos/historial` y `GET /api/reparaciones/imei/{imei}/ya-reparados`. Las demás consultas por
+  IMEI siguen abiertas al técnico.
 - Las seis listas del taller (`GET /api/reparaciones/historial`, `/api/reparaciones/asignaciones`, `/api/glass/historial`,
   `/api/glass/asignaciones`, `/api/pulidos/historial`, `/api/pulidos/asignaciones`) traen en `ReparacionResumen` la `capacidad`
   (de `Nsys_movil`) y el `color` que vale (lo del taller vigente o el de NSYS) de la fila más reciente del IMEI en el espejo de
@@ -410,21 +413,52 @@ estadísticas de la 1.15.0.
   (`PUNTOS_FILA`, `ESTIMACION_CARGA`, `OBJETIVOS_RENDIMIENTO`). El registro de `GET /puntos-fila` trae además los cambios
   de grupo (`PAPEL_ESTADISTICA`), los días que no viene (`AUSENCIA`), la calibración y la igualación, y los cambios desde
   «Datos y método» de Estadísticas (`EDITAR_PUNTOS`). Si un `PUT /puntos-fila` falla a medias, lo escrito se queda, se
-  avisa a la foto de las estadísticas y el mes lo rehace la tarea de cada hora.
+  avisa a la foto de las estadísticas y el mes lo rehace la tarea de cada hora. Desde la 1.21.0, `PUT /puntos-fila` y
+  `PUT /estimacion` avisan en directo si terminan bien, para que los paneles se refresquen; `PUT /objetivos` no: sus
+  parámetros entran el día 1.
 - `GET /api/rendimiento/escala-glass?desde=AAAA-MM-DD&hasta=AAAA-MM-DD&v7=true|false` (solo RENDIMIENTO): `{ r, g, diasR,
   diasG, factor }` del rango (puntos por jornada de los días de reparación y de los de glass, y su cociente R/G; `null`
   si no hay días bastantes). Rango de 1 a 400 días; si no, `422`.
 - `GET /api/rendimiento/ritmo?desde=AAAA-MM-DD&hasta=AAAA-MM-DD&v7=true|false` (solo RENDIMIENTO): puntos y jornadas de cada técnico
   activo y de quien tenga trabajo en el rango aunque ya no esté (`idTec`, `nombre`, `papel`, `puntos`, `jornadas`, `puntosExtra`, `horasExtra`) en un rango de hasta 400 días con los dos extremos incluidos (si no, `422`).
   Con `v7=true`, los valores de la migración y no la tabla vigente: sirve para comparar con el programa externo.
+- `GET /api/rendimiento/dias-100?mes=AAAA-MM` (1.21.0; solo RENDIMIENTO): los días al 100 % de cada técnico activo del grupo Taller,
+  por nombre. Sin `mes`, el actual. `422` «Ese mes todavía no ha llegado.» o «No hay datos de ese mes.» (anterior al primer día
+  guardado); `400` si no es un mes. Hoy no entra en ninguna cuenta: sale mañana, con el día cerrado.
+  - `{ hoy, desde, mes, mesActual, jornadasTramo, festivos, tecnicos }`. `desde` = el primer día guardado (`null` si aún no hay
+    ninguno); `jornadasTramo` = las que hacen falta para tener mejor tramo y objetivo; `festivos` = los del mes pedido.
+  - De cada técnico: `racha` (la que sigue abierta) y `mejorRacha`, `null` si no hay; `ultimoCorte`; `rachas`, de la más reciente a
+    la más antigua (`{ desde, hasta, dias, corte, pctCorte }`, con `corte` y `pctCorte` a `null` si sigue); `esteMes` y
+    `mesAnterior` (`{ al100, medidos }`), `mediaMes` y `mejorDia`, `null` sin días medidos. Estas cuentas son siempre las de hoy: `mes`
+    solo cambia `festivos` y `dias`.
+  - Días medidos: laborables para él, con foto, con objetivo y sin ausencia. También cuentan los que acabó sin llegar al 100 %
+    por no tener más trabajo.
+  - `meses` = su mejor tramo y su objetivo guardados cada mes (`{ mes, mejorTramo, desde, hasta, objetivo }`); `conObjetivo` y
+    `jornadas`, los de este mes, que se calculan el día 1.
+  - `dias` = los del mes pedido, desde su primera foto y sin fines de semana: `{ fecha, resultado, pct }`, con `pct` a `null` sin
+    foto. `resultado`: `SUMA`, `CORTA` y, sin sumar ni cortar, `TERMINADO`, `NO_VINO`, `FESTIVO`, `NO_LABORABLE` (no trabaja ese
+    día según su horario), `SIN_OBJETIVO` y `SIN_FOTO`. Se decide al leer, con las ausencias, los festivos y los horarios de
+    ahora: marcar que un día pasado no vino arregla su racha.
+- `GET /api/mi-progreso` (1.21.0; rol TECNICO con ficha de técnico; `403` para los demás): el día del técnico del token. No tiene
+  parámetros. `{ fecha, visible, mide, pct, terminado, conObjetivo, racha, mejor, esRecord, dias }`.
+  - `pct` es el «% hecho» del panel de carga en el alcance Total, con su mismo cálculo y redondeado (99,5 es 100). `null` si `mide`
+    es `false`: hoy no viene o no tiene horas. No lleva puntos ni la cifra del objetivo.
+  - `visible: false` para el grupo Apoyo y para quien no está activo: lo demás va vacío. `terminado`: ha hecho algo hoy, no llega al
+    100 % y no le queda nada pendiente (lo que espera pieza no cuenta). `conObjetivo: false`: va contra su nivel o la mediana.
+  - `racha` y `mejor` son días seguidos al 100 %; ya incluyen hoy si hoy suma. `esRecord`: hoy estrena su mejor racha. `dias` = los
+    nueve días anteriores a hoy, del más antiguo al más nuevo, con `SUMA`, `CORTA` o `NEUTRO`.
+  - `503` «No se puede calcular tu progreso ahora.» si falla la carga en puntos: aquí no se vuelve a los porcentajes de antes.
+  - La carga se comparte entre todos: vale hasta la siguiente escritura del taller y 10 s como mucho.
 - `PUT /api/usuarios/{idUsu}/papel-estadistica` (solo ADMIN) con `{ "papel": "TALLER" }` o `"APOYO"`: `204`; `404` si la
   persona no existe; `422` «Solo las personas con el rol Técnico tienen grupo.» o «Grupo no válido.» (también los cinco
   papeles de la 1.15.0: `REPARACION`, `CRISTAL`, `POSVENTA`, `NO_CUENTA`). Con el mismo grupo no hace nada. Si cambia,
   queda en el registro como `PAPEL_ESTADISTICA`, avisa a la foto de las estadísticas y rehace los niveles del mes en curso.
+  Si termina bien, avisa en directo para que los paneles se refresquen (1.21.0).
 - `GET /api/usuarios` (ADMIN o RENDIMIENTO): cada técnico trae `papelEstadistica` (`TALLER` o `APOYO`), su horario propio
   vigente (`horarioDesde`, `horarioDias`) y sus días que no viene: `ausenteHoy`, y `ausenciaDesde`/`ausenciaHasta` del
   tramo de hoy o el siguiente (nulos si no hay). Si fallan los días que no viene, la lista sale sin ellos.
-- `GET`, `PUT` y `DELETE /api/usuarios/{idUsu}/horario/...`: ADMIN o RENDIMIENTO (antes solo ADMIN).
+- `GET`, `PUT` y `DELETE /api/usuarios/{idUsu}/horario/...`: ADMIN o RENDIMIENTO (antes solo ADMIN). El `PUT` y el `DELETE` que
+  terminan bien avisan en directo para que los paneles se refresquen (1.21.0).
 - `GET /api/usuarios/{idUsu}/ausencias?desde=AAAA-MM-DD&hasta=AAAA-MM-DD` (ADMIN o RENDIMIENTO): `{ ausencias, trabajados,
   festivos, sinHorario, tramos, desdeHoy }`. `trabajados` = días del rango hasta hoy con una reparación registrada en el
   formulario (`{ fecha, primera: "9:15" }`); `tramos` = días marcados desde 90 días atrás agrupados (`{ desde, hasta,
@@ -434,8 +468,9 @@ estadísticas de la 1.15.0.
   `204`. `422` (sin cambiar nada) si una fecha falta, está en las dos listas, cae a más de un año de hoy, es festivo,
   no trabaja según su horario o ya tiene una reparación («Ya ha registrado una reparación el dd/MM a las H:mm: ese día sí
   vino.»). Queda en el registro como `AUSENCIA` («marcó que X no viene …; quitó que …»); si toca un día pasado, rehace
-  el mes. Al registrar una reparación en el formulario, el ERP quita solo la marca de hoy (registro `AUSENCIA`, «quitó
-  que X no viene el dd/MM: ha registrado una reparación a las H:mm»).
+  el mes. Si termina bien, avisa en directo para que los paneles se refresquen (1.21.0). Al registrar una
+  reparación en el formulario, el ERP quita solo la marca de hoy (registro `AUSENCIA`, «quitó que X no viene el dd/MM: ha
+  registrado una reparación a las H:mm»).
 - `GET /api/reparaciones/carga-tecnicos`: LOGISTICA o RENDIMIENTO; los porcentajes van en puntos; los campos `puntos*`,
   `objetivoDia` y `usaMediana` solo llegan con RENDIMIENTO y nunca para quien está `ausente` (`ausente: true` lleva los
   porcentajes a 0). Si no hay nivel ni mediana, vuelven los porcentajes de antes.
@@ -473,4 +508,5 @@ estadísticas de la 1.15.0.
   y, si algo cambia, se avisa a la foto de las estadísticas y se rehace el mes en curso después del commit y fuera de toda
   transacción (el guardado, con su registro `EDITAR_PUNTOS`, va en su propia transacción READ COMMITTED,
   `ValoresDificultadService`; los valores se redondean a tres decimales antes de comparar). Si ese rehacer falla, los
-  valores quedan guardados y el mes lo rehace la tarea de cada hora.
+  valores quedan guardados y el mes lo rehace la tarea de cada hora. Si termina bien, avisa en directo para que los paneles
+  se refresquen (1.21.0).

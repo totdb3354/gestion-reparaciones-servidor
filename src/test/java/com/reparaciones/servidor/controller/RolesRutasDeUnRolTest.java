@@ -3,6 +3,7 @@ package com.reparaciones.servidor.controller;
 import com.reparaciones.servidor.dao.AusenciaDAO;
 import com.reparaciones.servidor.dao.*;
 import com.reparaciones.servidor.security.JwtUtil;
+import com.reparaciones.servidor.security.Rol;
 import com.reparaciones.servidor.security.UsuarioPrincipal;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,6 +16,12 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.util.List;
+import java.util.Set;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -48,6 +55,11 @@ class RolesRutasDeUnRolTest {
     private String tecnico()      { return "Bearer " + jwtUtil.generateToken(new UsuarioPrincipal(8, "tecnico_n", "", "TECNICO", 4)); }
     private String supertecnico() { return "Bearer " + jwtUtil.generateToken(new UsuarioPrincipal(7, "tecnico_f", "", "SUPERTECNICO", 3)); }
     private String admin()        { return "Bearer " + jwtUtil.generateToken(new UsuarioPrincipal(1, "admin", "", "ADMIN", null)); }
+
+    /** Usuario con esos roles marcados (los efectivos los calcula el principal). */
+    private String con(Integer idTec, Rol... roles) {
+        return "Bearer " + jwtUtil.generateToken(new UsuarioPrincipal(9, "usuario_prueba", "", Set.of(roles), idTec, 0));
+    }
 
     @Test void laCampanaEsDelSupertecnico() throws Exception {
         mvc.perform(get("/api/solicitudes").header("Authorization", tecnico())).andExpect(status().isForbidden());
@@ -101,5 +113,30 @@ class RolesRutasDeUnRolTest {
            .andExpect(status().isOk());
         mvc.perform(patch("/api/solicitudes/701/limpiar").header("Authorization", supertecnico()))
            .andExpect(status().isOk());
+    }
+
+    /** 1.21.0 (spec progreso-tecnicos §5.3): los historiales y lo ya reparado de un IMEI son de LOGISTICA; el ADMIN la incluye. */
+    @Test void losHistorialesYLoYaReparadoSonDeLogistica() throws Exception {
+        List<String> rutas = List.of("/api/reparaciones/historial", "/api/glass/historial", "/api/pulidos/historial",
+                "/api/reparaciones/imei/355400000000111/ya-reparados?excluir=R20260928_1");
+        List<String> sin = List.of(tecnico(), con(null, Rol.RENDIMIENTO), con(4, Rol.TECNICO, Rol.RENDIMIENTO));
+        for (String ruta : rutas)
+            for (String token : sin)
+                mvc.perform(get(ruta).header("Authorization", token)).andExpect(status().isForbidden());
+        verify(reparacionDao, never()).getHistorial(any());
+        verify(reparacionDao, never()).getHistorialGlass(any());
+        verify(reparacionDao, never()).getHistorialPulido(any());
+        verify(reparacionDao, never()).getIdComsYaReparados(any(), any());
+
+        for (String ruta : rutas)
+            for (String token : List.of(con(null, Rol.LOGISTICA), supertecnico(), admin()))
+                mvc.perform(get(ruta).header("Authorization", token)).andExpect(status().isOk());
+    }
+
+    /** Lo que el formulario del técnico pregunta de un IMEI sigue abierto. */
+    @Test void lasDemasConsultasDelImeiSiguenAbiertasAlTecnico() throws Exception {
+        for (String fin : List.of("", "/acciones", "/incidencia-activa", "/asignaciones-activas"))
+            mvc.perform(get("/api/reparaciones/imei/355400000000111" + fin).header("Authorization", tecnico()))
+               .andExpect(status().isOk());
     }
 }

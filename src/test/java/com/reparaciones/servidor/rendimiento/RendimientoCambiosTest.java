@@ -188,7 +188,7 @@ class RendimientoCambiosTest {
         assertThrows(ResponseStatusException.class, () -> s.cambiarObjetivos(new VistasRendimiento.Objetivos(10, 20, 0, 20), 7));
         s.cambiarObjetivos(new VistasRendimiento.Objetivos(10, 30, 90, 40), 7);
         verify(logDao).insertar(7, "OBJETIVOS_RENDIMIENTO",
-                "peso referencia: 25 -> 30, mínimo equipo: 60 -> 90, jornadas de la racha: 20 -> 40");
+                "peso referencia: 25 -> 30, mínimo equipo: 60 -> 90, jornadas del mejor tramo: 20 -> 40");
     }
 
     /** Cada técnico con baterías (1 punto) cada laborable de noviembre de 2026 a {@code ritmo} puntos por jornada de 8 h

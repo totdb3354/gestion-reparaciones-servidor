@@ -93,7 +93,7 @@ class RendimientoServiceTest {
         assertEquals("Los dos pesos juntos tienen que sumar menos de 100.", e.getReason());
         var r = assertThrows(ResponseStatusException.class,
                 () -> s.previaObjetivos(new VistasRendimiento.Objetivos(10, 25, 60, 4)));
-        assertEquals("Las jornadas de la racha van de 5 a 120.", r.getReason());
+        assertEquals("Las jornadas del mejor tramo van de 5 a 120.", r.getReason());
         assertThrows(ResponseStatusException.class, () -> s.previaObjetivos(new VistasRendimiento.Objetivos(10, 25, 60, 121)));
         assertThrows(ResponseStatusException.class, () -> s.previaObjetivos(new VistasRendimiento.Objetivos(10, 25, 0, 20)));
         when(dao.niveles(DIC)).thenReturn(Map.of());
@@ -338,7 +338,7 @@ class RendimientoServiceTest {
         when(dao.filas(HOY.minusDays(14), HOY)).thenReturn(List.of(new RendimientoDAO.Fila(
                 new FilaTrabajo("R9", 1, A, HOY.atTime(9, 30), "bati13", null), true)));
         var abierta = new Asignacion("A9", 1, "350000000000002", HOY.atTime(9, 0), null, TipoAsignacion.NORMAL, false, false);
-        var c = s.cargaDeHoy(List.of(abierta), tecnicoDao.getAllActivos(), id -> 9.0);
+        var c = s.cargaDe(HOY, List.of(abierta), tecnicoDao.getAllActivos(), id -> 9.0);
         var t1 = c.total().get(1);
         assertEquals(17.0 * 9 / 8, t1.cien(), 1e-9);      // su objetivo (17) × 9 / 8, no su nivel (16)
         assertEquals(1.0, t1.hecho(), 1e-9);
@@ -359,7 +359,7 @@ class RendimientoServiceTest {
                 1, new RendimientoDAO.NivelGuardado(1, "TALLER", 800, 50, 16.0, false, 16.0, 16.0, null),
                 2, new RendimientoDAO.NivelGuardado(2, "TALLER", 800, 50, 15.0, false, 15.0, 15.0, 20.0)));
         when(dao.estimacionVigente()).thenReturn(Map.of());
-        var c = s.cargaDeHoy(List.of(), tecnicoDao.getAllActivos(), id -> 4.0);
+        var c = s.cargaDe(HOY, List.of(), tecnicoDao.getAllActivos(), id -> 4.0);
         assertEquals(16.0 * 4 / 8, c.total().get(1).cien(), 1e-9);    // sin objetivo: su nivel
         assertFalse(c.objetivoDia().containsKey(1));
         assertEquals(20.0 * 4 / 8, c.total().get(2).cien(), 1e-9);    // con objetivo: el objetivo
@@ -370,7 +370,7 @@ class RendimientoServiceTest {
         when(dao.niveles(DIC)).thenReturn(Map.of(
                 1, new RendimientoDAO.NivelGuardado(1, "TALLER", 800, 50, 16.0, false, null, null, 16.0)));
         when(dao.estimacionVigente()).thenReturn(Map.of());
-        var c = s.cargaDeHoy(List.of(), tecnicoDao.getAllActivos(), id -> 8.0);
+        var c = s.cargaDe(HOY, List.of(), tecnicoDao.getAllActivos(), id -> 8.0);
         assertEquals(16.0, c.total().get(2).cien(), 1e-9);
     }
 
@@ -492,7 +492,7 @@ class RendimientoServiceTest {
                 2, new RendimientoDAO.NivelGuardado(2, "TALLER", 300, 30, 10.0, false, null, null, null),
                 3, new RendimientoDAO.NivelGuardado(3, "APOYO", 4000, 100, 40.0, false, null, null, null)));
         when(dao.estimacionVigente()).thenReturn(Map.of());
-        var c = s.cargaDeHoy(List.of(), tecnicoDao.getAllActivos(), id -> 8.0);
+        var c = s.cargaDe(HOY, List.of(), tecnicoDao.getAllActivos(), id -> 8.0);
         assertEquals(16.0, c.total().get(4).cien(), 1e-9);
     }
 
@@ -506,7 +506,7 @@ class RendimientoServiceTest {
                 2, new RendimientoDAO.NivelGuardado(2, "TALLER", 300, 30, 10.0, false, null, null, null,
                         null, null, null, null, null, null, null, null, null, 10.0, 25.0, 20, 25)));
         when(dao.estimacionVigente()).thenReturn(Map.of());
-        var c = s.cargaDeHoy(List.of(), tecnicoDao.getAllActivos(), id -> 8.0);
+        var c = s.cargaDe(HOY, List.of(), tecnicoDao.getAllActivos(), id -> 8.0);
         assertEquals(13.0, c.total().get(4).cien(), 1e-9);                   // con 25 jornadas del mes cuentan los dos
     }
 
@@ -516,7 +516,7 @@ class RendimientoServiceTest {
                 9, new RendimientoDAO.NivelGuardado(9, "TALLER", 5000, 100, 50.0, false, null, null, null),
                 8, new RendimientoDAO.NivelGuardado(8, "TALLER", 5000, 100, 52.0, false, null, null, null)));
         when(dao.estimacionVigente()).thenReturn(Map.of());
-        var c = s.cargaDeHoy(List.of(), tecnicoDao.getAllActivos(), id -> 8.0);
+        var c = s.cargaDe(HOY, List.of(), tecnicoDao.getAllActivos(), id -> 8.0);
         assertEquals(16.0, c.total().get(2).cien(), 1e-9);                   // mediana de solo el activo, no 50 ni 52
         assertFalse(c.niveles().containsKey(9));
     }
@@ -576,7 +576,7 @@ class RendimientoServiceTest {
     @Test void sinNivelesNiMedianaLaCargaNoSeInventaYLanza() {
         when(dao.niveles(DIC)).thenReturn(Map.of());
         when(dao.estimacionVigente()).thenReturn(Map.of());
-        assertThrows(IllegalStateException.class, () -> s.cargaDeHoy(List.of(), tecnicoDao.getAllActivos(), id -> 8.0));
+        assertThrows(IllegalStateException.class, () -> s.cargaDe(HOY, List.of(), tecnicoDao.getAllActivos(), id -> 8.0));
     }
 
     @Test void elDiaUnoIgualaYRehaceElMes() {
